@@ -146,12 +146,24 @@ export function App() {
         return { title: 'Broadcast Campaigns', subtitle: 'Live status and history of classroom broadcasts' };
       case 'campaign-detail':
         return { title: `Campaign #${selectedCampaignId || ''}`, subtitle: 'Live message delivery breakdown' };
-      case 'accounts':
-        return { title: 'Chart of Accounts (COA) Structure', subtitle: 'Standard Chart of Accounts, General Ledger & Double-Entry Postings' };
       case 'fee-counter':
-        return { title: 'Cash Collection & Receipt Desk', subtitle: 'Anti-fraud OTP verification & live cash receipting' };
+        return { title: 'Cash & OTP Counter', subtitle: 'Anti-fraud OTP verification & live cash receipting' };
+      case 'quarter-due-list':
+        return { title: 'Quarter Due List & Defaulters', subtitle: 'Live quarterly fee dues, defaulters tracking & late fee cutoff' };
+      case 'student-passbook':
+        return { title: 'Student Fee Passbook', subtitle: 'Complete running ledger statement, payments & balance audit' };
+      case 'accounts':
+        return { title: 'Chart of Accounts (COA)', subtitle: 'Standard Chart of Accounts, General Ledger & Double-Entry Postings' };
+      case 'fee-student-ledger':
+        return { title: 'Fee Students Ledger Roster', subtitle: 'Individual sub-ledger receivables (1100-xxx) & live balances' };
+      case 'fee-classes':
+        return { title: 'Fee Classes Directory', subtitle: 'Official academic class sections and fee mappings' };
+      case 'fee-students-mgmt':
+        return { title: 'Fee Students', subtitle: 'Manage fee students, Excel/CSV bulk import & sub-ledger accounts' };
       case 'fee-management':
         return { title: 'Fee Slabs & Schedulers', subtitle: 'Quarterly fee structures and billing automation' };
+      case 'post-active-fees':
+        return { title: 'Post All Active Fees', subtitle: 'Automated double-entry quarterly fee billing engine' };
       case 'logs':
         return { title: 'Delivery Audit Logs', subtitle: 'Granular logs and WhatsApp message receipts' };
       case 'settings':
@@ -209,7 +221,7 @@ export function App() {
           title={title}
           subtitle={subtitle}
           onQuickSendClick={
-            !['accounts', 'fee-counter', 'fee-management'].includes(activeTab) && activeTab !== 'send-message'
+            !['accounts', 'fee-counter', 'quarter-due-list', 'student-passbook', 'fee-student-ledger', 'fee-classes', 'fee-students-mgmt', 'fee-management'].includes(activeTab) && activeTab !== 'send-message'
               ? () => setActiveTab('send-message')
               : undefined
           }
@@ -227,19 +239,31 @@ export function App() {
                 showToast={addToast}
               />
             )}
-            {activeTab === 'accounts' && (
-              <AccountsPage
-                showToast={addToast}
-              />
-            )}
-            {activeTab === 'fee-counter' && (
+            {(activeTab === 'fee-counter' || activeTab === 'quarter-due-list' || activeTab === 'student-passbook') && (
               <FeeCounterPage
+                key={activeTab}
+                initialTab={activeTab === 'quarter-due-list' ? 'defaulters' : activeTab === 'student-passbook' ? 'passbook' : 'counter'}
+                standaloneMode={true}
                 showToast={addToast}
+                onNavigate={handleNavigate}
               />
             )}
-            {activeTab === 'fee-management' && (
-              <FeeManagementPage
+            {(activeTab === 'accounts' || activeTab === 'fee-student-ledger' || activeTab === 'fee-classes') && (
+              <AccountsPage
+                key={activeTab}
+                initialSubTab={activeTab === 'fee-student-ledger' ? 'STUDENTS' : activeTab === 'fee-classes' ? 'CLASSES' : 'COA'}
+                standaloneMode={true}
                 showToast={addToast}
+                onNavigate={handleNavigate}
+              />
+            )}
+            {(activeTab === 'fee-management' || activeTab === 'fee-students-mgmt' || activeTab === 'post-active-fees') && (
+              <FeeManagementPage
+                key={activeTab}
+                initialTab={activeTab === 'fee-students-mgmt' ? 'students' : activeTab === 'post-active-fees' ? 'billing' : 'slabs'}
+                standaloneMode={true}
+                showToast={addToast}
+                onNavigate={handleNavigate}
               />
             )}
             {activeTab === 'send-message' && (

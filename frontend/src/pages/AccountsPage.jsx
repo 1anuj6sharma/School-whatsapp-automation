@@ -38,8 +38,8 @@ const coaMemoryCache = {
   academicYear: '2026-2027',
 };
 
-export const AccountsPage = ({ showToast }) => {
-  const [activeSubTab, setActiveSubTab] = useState('COA'); // 'COA' | 'JOURNAL' | 'STUDENTS' | 'CLASSES'
+export const AccountsPage = ({ showToast, initialSubTab = 'COA', standaloneMode = false }) => {
+  const [activeSubTab, setActiveSubTab] = useState(initialSubTab); // 'COA' | 'JOURNAL' | 'STUDENTS' | 'CLASSES'
   const [academicYear, setAcademicYear] = useState('2026-2027');
   const [searchQuery, setSearchQuery] = useState('');
   const [showOnlyStandard, setShowOnlyStandard] = useState(true);
@@ -147,9 +147,9 @@ export const AccountsPage = ({ showToast }) => {
   };
 
   // Fetch Fee Classes
-  const loadFeeClasses = async () => {
+  const loadFeeClasses = async (force = false) => {
     try {
-      const res = await api.getFeeClasses();
+      const res = await api.getFeeClasses(force);
       const list = Array.isArray(res) ? res : (res?.results || []);
       coaMemoryCache.feeClasses = list;
       setFeeClasses(list);
@@ -162,8 +162,15 @@ export const AccountsPage = ({ showToast }) => {
     loadAccounts();
     loadJournalEntries();
     loadFeeStudents();
-    loadFeeClasses();
+    loadFeeClasses(true);
   }, [academicYear]);
+
+  // Always refresh classes when opening Classes tab or standalone mode
+  useEffect(() => {
+    if (activeSubTab === 'CLASSES' || standaloneMode === 'fee-classes') {
+      loadFeeClasses(true);
+    }
+  }, [activeSubTab, standaloneMode]);
 
   // Reset pagination on filter change
   useEffect(() => {
@@ -383,10 +390,13 @@ export const AccountsPage = ({ showToast }) => {
 
           <button
             onClick={() => {
+              if (api.clearFeeClassesCache) api.clearFeeClassesCache();
+              coaMemoryCache.feeClasses = null;
+              coaMemoryCache.feeStudents = null;
               loadAccounts();
               loadJournalEntries();
               loadFeeStudents();
-              loadFeeClasses();
+              loadFeeClasses(true);
             }}
             disabled={loading && accounts.length === 0}
             className="p-2 text-slate-500 hover:text-slate-800 bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded-xl transition-colors cursor-pointer"
@@ -474,83 +484,91 @@ export const AccountsPage = ({ showToast }) => {
 
       {/* Navigation Sub-Tabs */}
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-3">
-        <div className="flex items-center gap-1.5 bg-slate-100/80 p-1 rounded-xl">
-          <button
-            onClick={() => setActiveSubTab('COA')}
-            className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center gap-2 ${
-              activeSubTab === 'COA'
-                ? 'bg-white text-slate-900 shadow-2xs border border-slate-200/60'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            <BookOpen className="w-3.5 h-3.5 text-emerald-600" />
-            Chart of Accounts (COA)
-            {loading && accounts.length === 0 ? (
-              <span className="ml-1 w-4 h-3 bg-slate-200 animate-pulse rounded-full inline-block" />
-            ) : (
-              <span className="ml-1 px-1.5 py-0.2 rounded-full text-[10px] bg-slate-100 text-slate-700">
-                {filteredAccounts.length}
-              </span>
-            )}
-          </button>
+        {standaloneMode && (activeSubTab === 'STUDENTS' || activeSubTab === 'CLASSES') ? (
+          <div className="flex items-center gap-2">
+            <span className="px-2.5 py-1 rounded-lg text-xs font-bold bg-slate-900 text-white flex items-center gap-1.5 shadow-2xs">
+              {activeSubTab === 'STUDENTS' ? <Users className="w-3.5 h-3.5 text-emerald-400" /> : <GraduationCap className="w-3.5 h-3.5 text-amber-400" />}
+              <span>{activeSubTab === 'STUDENTS' ? 'Fee Students Ledger Roster' : 'Fee Classes Directory'}</span>
+            </span>
+            <span className="text-xs font-semibold text-slate-500">
+              Total {activeSubTab === 'STUDENTS' ? feeStudents.length : feeClasses.length} records
+            </span>
+          </div>
+        ) : (
+          <div className="flex items-center gap-1.5 bg-slate-100/80 p-1 rounded-xl">
+            <button
+              onClick={() => setActiveSubTab('COA')}
+              className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center gap-2 ${
+                activeSubTab === 'COA'
+                  ? 'bg-white text-slate-900 shadow-2xs border border-slate-200/60'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <BookOpen className="w-3.5 h-3.5 text-emerald-600" />
+              Chart of Accounts (COA)
+              {loading && accounts.length === 0 ? (
+                <span className="ml-1 w-4 h-3 bg-slate-200 animate-pulse rounded-full inline-block" />
+              ) : (
+                <span className="ml-1 px-1.5 py-0.2 rounded-full text-[10px] bg-slate-100 text-slate-700">
+                  {filteredAccounts.length}
+                </span>
+              )}
+            </button>
 
-          <button
-            onClick={() => setActiveSubTab('JOURNAL')}
-            className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center gap-2 ${
-              activeSubTab === 'JOURNAL'
-                ? 'bg-white text-slate-900 shadow-2xs border border-slate-200/60'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            <Receipt className="w-3.5 h-3.5 text-sky-600" />
-            General Journal (Audit Log)
-            {loading && journalEntries.length === 0 ? (
-              <span className="ml-1 w-4 h-3 bg-slate-200 animate-pulse rounded-full inline-block" />
-            ) : (
-              <span className="ml-1 px-1.5 py-0.2 rounded-full text-[10px] bg-slate-100 text-slate-700">
-                {journalEntries.length}
-              </span>
-            )}
-          </button>
+            <button
+              onClick={() => setActiveSubTab('JOURNAL')}
+              className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center gap-2 ${
+                activeSubTab === 'JOURNAL'
+                  ? 'bg-white text-slate-900 shadow-2xs border border-slate-200/60'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <Receipt className="w-3.5 h-3.5 text-sky-600" />
+              General Journal (Audit Log)
+              {loading && journalEntries.length === 0 ? (
+                <span className="ml-1 w-4 h-3 bg-slate-200 animate-pulse rounded-full inline-block" />
+              ) : (
+                <span className="ml-1 px-1.5 py-0.2 rounded-full text-[10px] bg-slate-100 text-slate-700">
+                  {journalEntries.length}
+                </span>
+              )}
+            </button>
 
-          <button
-            onClick={() => setActiveSubTab('STUDENTS')}
-            className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center gap-2 ${
-              activeSubTab === 'STUDENTS'
-                ? 'bg-white text-slate-900 shadow-2xs border border-slate-200/60'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            <Users className="w-3.5 h-3.5 text-indigo-600" />
-            Fee Students Ledger Roster
-            {loading && feeStudents.length === 0 ? (
-              <span className="ml-1 w-4 h-3 bg-slate-200 animate-pulse rounded-full inline-block" />
-            ) : (
-              <span className="ml-1 px-1.5 py-0.2 rounded-full text-[10px] bg-slate-100 text-slate-700">
-                {feeStudents.length}
-              </span>
-            )}
-          </button>
+            {!standaloneMode && (
+              <>
+                <button
+                  onClick={() => setActiveSubTab('STUDENTS')}
+                  className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center gap-2 ${
+                    activeSubTab === 'STUDENTS'
+                      ? 'bg-white text-slate-900 shadow-2xs border border-slate-200/60'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  <Users className="w-3.5 h-3.5 text-indigo-600" />
+                  Fee Students Ledger Roster
+                  <span className="ml-1 px-1.5 py-0.2 rounded-full text-[10px] bg-slate-100 text-slate-700">
+                    {feeStudents.length}
+                  </span>
+                </button>
 
-          <button
-            onClick={() => setActiveSubTab('CLASSES')}
-            className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center gap-2 ${
-              activeSubTab === 'CLASSES'
-                ? 'bg-white text-slate-900 shadow-2xs border border-slate-200/60'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            <GraduationCap className="w-3.5 h-3.5 text-amber-600" />
-            Fee Classes
-            {loading && feeClasses.length === 0 ? (
-              <span className="ml-1 w-4 h-3 bg-slate-200 animate-pulse rounded-full inline-block" />
-            ) : (
-              <span className="ml-1 px-1.5 py-0.2 rounded-full text-[10px] bg-slate-100 text-slate-700">
-                {feeClasses.length}
-              </span>
+                <button
+                  onClick={() => setActiveSubTab('CLASSES')}
+                  className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center gap-2 ${
+                    activeSubTab === 'CLASSES'
+                      ? 'bg-white text-slate-900 shadow-2xs border border-slate-200/60'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  <GraduationCap className="w-3.5 h-3.5 text-amber-600" />
+                  Fee Classes
+                  <span className="ml-1 px-1.5 py-0.2 rounded-full text-[10px] bg-slate-100 text-slate-700">
+                    {feeClasses.length}
+                  </span>
+                </button>
+              </>
             )}
-          </button>
-        </div>
+          </div>
+        )}
 
         {/* Search & Filter Controls */}
         <div className="flex items-center gap-2 w-full sm:w-auto">
@@ -1015,7 +1033,10 @@ export const AccountsPage = ({ showToast }) => {
                         {cls.description || `Fee Class ${cls.name}`}
                       </td>
                       <td className="py-3.5 px-4 text-center font-bold text-slate-800">
-                        {cls.student_count || 0} students
+                        {(cls.student_count !== undefined && cls.student_count !== null && cls.student_count > 0)
+                          ? cls.student_count
+                          : feeStudents.filter((s) => s.class_id === cls.id || s.fee_class_id === cls.id).length
+                        } students
                       </td>
                       <td className="py-3.5 px-4 text-center">
                         <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">

@@ -32,9 +32,9 @@ const defaultersMemoryCache = {
   totalPages: 1,
 };
 
-export function FeeCounterPage({ showToast }) {
-  // Sub-tabs: 'counter' | 'defaulters'
-  const [activeTab, setActiveTab] = useState('counter');
+export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMode = false, onNavigate }) {
+  // Sub-tabs: 'counter' | 'defaulters' | 'passbook'
+  const [activeTab, setActiveTab] = useState(initialTab);
 
   const [searchQuery, setSearchQuery] = useState('');
   const [classes, setClasses] = useState([]);
@@ -500,15 +500,33 @@ export function FeeCounterPage({ showToast }) {
         <div>
           <div className="flex items-center gap-2">
             <span className="px-2.5 py-0.5 rounded-md text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
-              OPERATOR CASH DESK
+              {activeTab === 'counter'
+                ? 'OPERATOR CASH DESK'
+                : activeTab === 'defaulters'
+                ? 'QUARTER DUE LIST & DEFAULTERS'
+                : 'STUDENT FEE PASSBOOK'}
             </span>
-            <span className="text-xs font-semibold text-slate-500">Anti-Fraud OTP Verification</span>
+            <span className="text-xs font-semibold text-slate-500">
+              {activeTab === 'counter'
+                ? 'Anti-Fraud OTP Verification'
+                : activeTab === 'defaulters'
+                ? 'Live Outstanding Dues'
+                : 'Audit Trail Statement'}
+            </span>
           </div>
           <h1 className="text-xl font-black text-slate-900 tracking-tight mt-1">
-            Cash Collection Counter &amp; Receipt Desk
+            {activeTab === 'counter'
+              ? 'Cash Collection Counter & Receipt Desk'
+              : activeTab === 'defaulters'
+              ? 'Quarter Due List & Defaulters Tracking'
+              : 'Student Fee Passbook Statement'}
           </h1>
           <p className="text-xs text-slate-500 mt-0.5">
-            Accept physical cash with parent OTP verification. Every payment is automatically recorded in the Double-Entry General Ledger.
+            {activeTab === 'counter'
+              ? 'Accept physical cash with parent OTP verification. Every payment is automatically recorded in the Double-Entry General Ledger.'
+              : activeTab === 'defaulters'
+              ? 'Filter students with pending quarterly balances, track overdue cutoffs, and collect fees directly.'
+              : 'Complete running balance ledger statement with official receipt numbers and voucher breakdown.'}
           </p>
         </div>
 
@@ -520,7 +538,8 @@ export function FeeCounterPage({ showToast }) {
         </div>
       </div>
 
-      {/* Sub-Tabs Navigation */}
+      {/* Sub-Tabs Navigation (Hidden in standaloneMode since left sidebar has dedicated items) */}
+      {!standaloneMode && (
       <div className="flex items-center gap-2 border-b border-slate-200 pb-3">
         <button
           onClick={() => setActiveTab('counter')}
@@ -568,6 +587,7 @@ export function FeeCounterPage({ showToast }) {
           <span>Student Fee Passbook</span>
         </button>
       </div>
+      )}
 
       {/* ── Tab 1: Main 2-Column Interface (Search & Counter Desk) ── */}
       {activeTab === 'counter' && (

@@ -17,18 +17,31 @@ import {
   MessageSquareQuote,
   X,
   LogOut,
-  User
+  User,
+  Clock,
 } from 'lucide-react';
+
+const ACCOUNTING_TABS = [
+  'accounts',
+  'fee-counter',
+  'quarter-due-list',
+  'student-passbook',
+  'fee-student-ledger',
+  'fee-classes',
+  'fee-students-mgmt',
+  'fee-management',
+  'post-active-fees',
+];
 
 export const Sidebar = ({ activeTab, setActiveTab, isOpen, onClose, currentUser, onLogout }) => {
   // Detect active module from current activeTab
   const [activeModule, setActiveModule] = useState(() => {
-    return ['accounts', 'fee-counter', 'fee-management'].includes(activeTab) ? 'ACCOUNTING' : 'BROADCAST';
+    return ACCOUNTING_TABS.includes(activeTab) ? 'ACCOUNTING' : 'BROADCAST';
   });
 
   // Keep activeModule in sync if activeTab changes externally
   useEffect(() => {
-    if (['accounts', 'fee-counter', 'fee-management'].includes(activeTab)) {
+    if (ACCOUNTING_TABS.includes(activeTab)) {
       setActiveModule('ACCOUNTING');
     } else {
       setActiveModule('BROADCAST');
@@ -55,11 +68,17 @@ export const Sidebar = ({ activeTab, setActiveTab, isOpen, onClose, currentUser,
   // ── MODULE 2: FEE ACCOUNTING NAVIGATION ─────────────────────────────────────
   const operatorNavItems = [
     { id: 'fee-counter', label: 'Cash & OTP Counter', icon: Receipt, highlight: true },
+    { id: 'quarter-due-list', label: 'Quarter Due List', icon: Clock },
+    { id: 'student-passbook', label: 'Student Passbook', icon: BookOpen },
     { id: 'accounts', label: 'Chart of Accounts (COA)', icon: Scale },
+    { id: 'fee-student-ledger', label: 'Fee Students Ledger Roster', icon: Users },
+    { id: 'fee-classes', label: 'Fee Classes', icon: GraduationCap },
   ];
 
   const managementNavItems = [
+    { id: 'fee-students-mgmt', label: 'Fee Students', icon: Users },
     { id: 'fee-management', label: 'Fee Slabs & Schedulers', icon: IndianRupee },
+    { id: 'post-active-fees', label: 'Post All Active Fees', icon: Send },
   ];
 
   // Shared System Navigation
@@ -224,7 +243,9 @@ export const Sidebar = ({ activeTab, setActiveTab, isOpen, onClose, currentUser,
               type="button"
               onClick={() => {
                 setActiveModule('ACCOUNTING');
-                setActiveTab('accounts');
+                if (!ACCOUNTING_TABS.includes(activeTab)) {
+                  setActiveTab('fee-counter');
+                }
                 if (onClose) onClose();
               }}
               className={`p-2.5 rounded-xl border text-left transition-all duration-150 cursor-pointer flex flex-col justify-between ${

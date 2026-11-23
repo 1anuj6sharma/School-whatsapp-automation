@@ -591,6 +591,7 @@ export const api = {
   },
 
   async createFeeStudent(data) {
+    _feeClassesCache = null;
     const res = await fetch(`${API_BASE}/api/fees/management/students`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -600,6 +601,7 @@ export const api = {
   },
 
   async importFeeStudents(fileOrFormData) {
+    _feeClassesCache = null;
     let body;
     let headers = {};
     if (fileOrFormData instanceof FormData) {
@@ -620,6 +622,7 @@ export const api = {
   },
 
   async deleteFeeStudent(studentId) {
+    _feeClassesCache = null;
     const res = await fetch(`${API_BASE}/api/fees/management/students/${studentId}`, {
       method: 'DELETE',
     });
@@ -627,6 +630,7 @@ export const api = {
   },
 
   async bulkDeleteFeeStudents(studentIds) {
+    _feeClassesCache = null;
     const res = await fetch(`${API_BASE}/api/fees/management/students/bulk-delete`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },

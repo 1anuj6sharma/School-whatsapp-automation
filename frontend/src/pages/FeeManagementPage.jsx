@@ -34,9 +34,9 @@ import { api } from '../services/api';
 import { sortClassesAscending } from '../utils/classSort';
 import { ACADEMIC_YEARS } from '../utils/academicYears';
 
-export function FeeManagementPage({ showToast }) {
+export function FeeManagementPage({ showToast, initialTab = 'slabs', standaloneMode = false }) {
   // Active Tab: 'slabs' | 'students'
-  const [activeTab, setActiveTab] = useState('slabs');
+  const [activeTab, setActiveTab] = useState(initialTab);
 
   // Slabs State
   const [slabs, setSlabs] = useState([]);
@@ -491,20 +491,32 @@ export function FeeManagementPage({ showToast }) {
         <div>
           <div className="flex items-center gap-2">
             <span className="px-2.5 py-0.5 rounded-md text-[10px] font-bold bg-teal-50 text-teal-700 border border-teal-200">
-              FEE SLABS CONFIGURATION
+              {activeTab === 'slabs'
+                ? 'FEE SLABS CONFIGURATION'
+                : activeTab === 'billing'
+                ? 'QUARTERLY FEE BILLING ENGINE'
+                : 'FEE STUDENTS ROSTER'}
             </span>
             <span className="text-xs font-semibold text-slate-500">Academic Year: {academicYear}</span>
           </div>
           <h1 className="text-xl font-black text-slate-900 tracking-tight mt-1">
-            Fee Slabs &amp; Tuition Schedulers
+            {activeTab === 'slabs'
+              ? 'Fee Slabs & Tuition Schedulers'
+              : activeTab === 'billing'
+              ? 'Post All Active Fees'
+              : 'Fee Students Accounts Roster'}
           </h1>
           <p className="text-xs text-slate-500 mt-0.5">
-            Configure class tuition fee slabs, set annual fee amounts, and post quarterly fees to student ledgers.
+            {activeTab === 'slabs'
+              ? 'Configure class tuition fee slabs, set annual fee amounts, and post quarterly fees to student ledgers.'
+              : activeTab === 'billing'
+              ? 'Automated double-entry tuition fee posting to student ledgers with duplicate-safe idempotency.'
+              : 'Isolated double-entry student accounts, Excel/CSV bulk importer, and sub-ledger directory.'}
           </p>
         </div>
 
         <div className="flex items-center gap-2.5">
-          {activeTab === 'slabs' ? (
+          {activeTab === 'slabs' && (
             <button
               onClick={handleOpenCreateModal}
               className="px-4 py-2.5 bg-teal-600 hover:bg-teal-700 text-white rounded-xl text-xs font-bold shadow-xs flex items-center gap-1.5 transition-all cursor-pointer"
@@ -512,7 +524,9 @@ export function FeeManagementPage({ showToast }) {
               <Plus className="w-4 h-4" />
               <span>Create Fee Slab</span>
             </button>
-          ) : (
+          )}
+
+          {activeTab === 'students' && (
             <div className="flex items-center gap-2">
               <button
                 type="button"
@@ -550,9 +564,8 @@ export function FeeManagementPage({ showToast }) {
         </div>
       </div>
 
-      {/* ═════════════════════════════════════════════════════════════════════ */}
-      {/* MODULE NAVIGATION SUB-TABS: SLABS & STUDENTS ROSTER                   */}
-      {/* ═════════════════════════════════════════════════════════════════════ */}
+      {/* MODULE NAVIGATION SUB-TABS (hidden in standaloneMode since left sidebar has dedicated items) */}
+      {!standaloneMode && (
       <div className="flex items-center gap-2 border-b border-slate-200 pb-2">
         <button
           type="button"
@@ -594,6 +607,7 @@ export function FeeManagementPage({ showToast }) {
           </span>
         </button>
       </div>
+      )}
 
       {/* ═════════════════════════════════════════════════════════════════════ */}
       {/* TAB 1: FEE SLABS STRUCTURE & BILLING ENGINE                           */}
@@ -846,7 +860,7 @@ export function FeeManagementPage({ showToast }) {
                   }}
                   className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-700 outline-hidden focus:border-teal-500 cursor-pointer"
                 >
-                  <option value="">All Classes ({feeStudents.length})</option>
+                  <option value="">{classes.length > 0 ? `All Classes (${classes.length})` : 'All Classes'}</option>
                   {sortClassesAscending(classes).map((cls) => (
                     <option key={cls.id} value={cls.id}>
                       {cls.name} {cls.section ? `(${cls.section})` : ''}
@@ -1094,6 +1108,89 @@ export function FeeManagementPage({ showToast }) {
         </div>
       )}
 
+      {/* ═════════════════════════════════════════════════════════════════════ */}
+      {/* TAB 3: DEDICATED POST ALL ACTIVE FEES (QUARTERLY BILLING ENGINE)      */}
+      {/* ═════════════════════════════════════════════════════════════════════ */}
+      {activeTab === 'billing' && (
+        <div className="space-y-6">
+          {/* Post Quarterly Fees Banner */}
+          <div className="bg-gradient-to-r from-teal-50 via-emerald-50 to-slate-50 border border-teal-200/80 p-5 rounded-2xl flex flex-col md:flex-row items-start md:items-center justify-between gap-4 shadow-xs">
+            <div className="space-y-1">
+              <span className="text-sm font-bold text-teal-900 flex items-center gap-2">
+                <Send className="w-4 h-4 text-teal-600" />
+                <span>Quarterly Fee Billing Engine</span>
+              </span>
+              <p className="text-xs text-teal-800">
+                Post tuition fees to student ledgers. Duplicates for the same quarter are automatically updated with double-entry integrity.
+              </p>
+            </div>
+
+            <div className="flex items-center gap-2 shrink-0 w-full md:w-auto">
+              <select
+                value={selectedQuarterToBill}
+                onChange={(e) => setSelectedQuarterToBill(e.target.value)}
+                className="px-3 py-2.5 bg-white border border-teal-300 rounded-xl text-xs font-bold text-slate-800 outline-hidden cursor-pointer"
+              >
+                <option value="ALL">All Active Quarters (Oct - Mar: Q3 &amp; Q4) • Recommended</option>
+                <option value="Q3">Q3 (Oct - Dec) • Portal Launch Quarter (Cutoff 10-Nov)</option>
+                <option value="Q4">Q4 (Jan - Mar) • Cutoff 10-Feb</option>
+                <option value="ALL_YEAR">All 4 Quarters (Full Year: Q1 to Q4)</option>
+                <option value="Q1">Q1 (Apr - Jun) • Pre-Portal Legacy</option>
+                <option value="Q2">Q2 (Jul - Sep) • Pre-Portal Legacy</option>
+              </select>
+
+              <button
+                onClick={handlePostQuarterlyFees}
+                disabled={postingQuarter}
+                className="px-5 py-2.5 bg-teal-700 hover:bg-teal-800 disabled:opacity-50 text-white rounded-xl text-xs font-bold shadow-xs flex items-center gap-1.5 transition-all cursor-pointer whitespace-nowrap"
+              >
+                {postingQuarter ? (
+                  <>
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    <span>Posting...</span>
+                  </>
+                ) : (
+                  <>
+                    <Send className="w-3.5 h-3.5" />
+                    <span>Post {selectedQuarterToBill === 'ALL' ? 'All Active' : selectedQuarterToBill} Fees</span>
+                  </>
+                )}
+              </button>
+            </div>
+          </div>
+
+          {/* Quick Metrics */}
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div className="bg-white p-4 rounded-2xl border border-slate-200/90 shadow-2xs">
+              <div className="flex items-center gap-2 text-xs font-semibold text-slate-500">
+                <Layers className="w-4 h-4 text-teal-600" />
+                <span>Configured Fee Slabs</span>
+              </div>
+              <p className="text-xl font-bold text-slate-900 mt-1">{slabs.length}</p>
+              <p className="text-[11px] text-slate-400 mt-0.5">Slabs active for {academicYear}</p>
+            </div>
+
+            <div className="bg-white p-4 rounded-2xl border border-slate-200/90 shadow-2xs">
+              <div className="flex items-center gap-2 text-xs font-semibold text-slate-500">
+                <GraduationCap className="w-4 h-4 text-emerald-600" />
+                <span>Classes Covered</span>
+              </div>
+              <p className="text-xl font-bold text-slate-900 mt-1">{classes.length}</p>
+              <p className="text-[11px] text-slate-400 mt-0.5">Academic class sections</p>
+            </div>
+
+            <div className="bg-white p-4 rounded-2xl border border-slate-200/90 shadow-2xs">
+              <div className="flex items-center gap-2 text-xs font-semibold text-slate-500">
+                <Users className="w-4 h-4 text-indigo-600" />
+                <span>Enrolled Fee Students</span>
+              </div>
+              <p className="text-xl font-bold text-slate-900 mt-1">{feeStudents.length}</p>
+              <p className="text-[11px] text-slate-400 mt-0.5">Eligible student sub-ledgers</p>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* ─── MODAL: View Fee Slab Details ──────────────────────────────────── */}
       {selectedViewSlab && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4">
@@ -1232,6 +1329,7 @@ export function FeeManagementPage({ showToast }) {
         </div>
       )}
 
+
       {/* ─── MODAL: Create / Edit Fee Slab ──────────────────────────────────── */}
       {showModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4">
@@ -1363,6 +1461,7 @@ export function FeeManagementPage({ showToast }) {
           </div>
         </div>
       )}
+
 
       {/* ─── MODAL: Student Fee Passbook ──────────────────────────────────── */}
       {selectedStudentPassbook && (
@@ -1546,6 +1645,7 @@ export function FeeManagementPage({ showToast }) {
         </div>
       )}
 
+
       {/* ─── MODAL: Add New Fee Student ──────────────────────────────────── */}
       {showAddStudentModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4">
@@ -1682,6 +1782,7 @@ export function FeeManagementPage({ showToast }) {
           </div>
         </div>
       )}
+
 
       {/* ─── MODAL: Import Fee Students (Excel / CSV) ───────────────────── */}
       {showImportModal && (
@@ -1833,6 +1934,7 @@ export function FeeManagementPage({ showToast }) {
           </div>
         </div>
       )}
+
     </div>
   );
 }

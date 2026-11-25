@@ -20,6 +20,15 @@ from .views import (
     OperatorDefaultersListView,
     OperatorStudentPassbookView,
     OperatorRecordOfflinePaymentView,
+    # Phase 2 Endpoints
+    ActivityFeeListCreateView,
+    ActivityFeeDetailView,
+    ActivityFeePostView,
+    AnnualAdvanceDiscountCalculationView,
+    CashDrawerSummaryView,
+    CashDrawerCloseView,
+    CashDrawerSignView,
+    CashDrawerHistoryView,
 )
 
 urlpatterns = [
@@ -65,4 +74,26 @@ urlpatterns = [
     path("operator/defaulters/", OperatorDefaultersListView.as_view(), name="operator-defaulters-slash"),
     path("operator/record-offline-payment", OperatorRecordOfflinePaymentView.as_view(), name="operator-record-offline-payment"),
     path("operator/record-offline-payment/", OperatorRecordOfflinePaymentView.as_view(), name="operator-record-offline-payment-slash"),
+
+    # ── Phase 2: Extracurricular Activities ──
+    path("management/activities", ActivityFeeListCreateView.as_view(), name="activity-fees-list-create"),
+    path("management/activities/", ActivityFeeListCreateView.as_view(), name="activity-fees-list-create-slash"),
+    path("management/activities/<int:pk>", ActivityFeeDetailView.as_view(), name="activity-fee-detail"),
+    path("management/activities/<int:pk>/", ActivityFeeDetailView.as_view(), name="activity-fee-detail-slash"),
+    path("management/activities/<int:pk>/post", ActivityFeePostView.as_view(), name="activity-fee-post"),
+    path("management/activities/<int:pk>/post/", ActivityFeePostView.as_view(), name="activity-fee-post-slash"),
+
+    # ── Phase 2: 10% Annual Advance Discount ──
+    path("operator/annual-discount/<int:student_id>", AnnualAdvanceDiscountCalculationView.as_view(), name="operator-annual-discount"),
+    path("operator/annual-discount/<int:student_id>/", AnnualAdvanceDiscountCalculationView.as_view(), name="operator-annual-discount-slash"),
+
+    # ── Phase 2: Day-End Cash Drawer Closing Report ──
+    path("cash-drawer/summary", CashDrawerSummaryView.as_view(), name="cash-drawer-summary"),
+    path("cash-drawer/summary/", CashDrawerSummaryView.as_view(), name="cash-drawer-summary-slash"),
+    path("cash-drawer/close", CashDrawerCloseView.as_view(), name="cash-drawer-close"),
+    path("cash-drawer/close/", CashDrawerCloseView.as_view(), name="cash-drawer-close-slash"),
+    path("cash-drawer/<int:pk>/sign", CashDrawerSignView.as_view(), name="cash-drawer-sign"),
+    path("cash-drawer/<int:pk>/sign/", CashDrawerSignView.as_view(), name="cash-drawer-sign-slash"),
+    path("cash-drawer/history", CashDrawerHistoryView.as_view(), name="cash-drawer-history"),
+    path("cash-drawer/history/", CashDrawerHistoryView.as_view(), name="cash-drawer-history-slash"),
 ]

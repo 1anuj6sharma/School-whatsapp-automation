@@ -19,6 +19,8 @@ import { ParentInboxPage } from './pages/ParentInboxPage';
 import { FeeManagementPage } from './pages/FeeManagementPage';
 import { FeeCounterPage } from './pages/FeeCounterPage';
 import { AccountsPage } from './pages/AccountsPage';
+import { ActivityFeesPage } from './pages/ActivityFeesPage';
+import { CashDrawerPage } from './pages/CashDrawerPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { ErrorBoundary } from './components/ErrorBoundary';
 
@@ -148,6 +150,8 @@ export function App() {
         return { title: `Campaign #${selectedCampaignId || ''}`, subtitle: 'Live message delivery breakdown' };
       case 'fee-counter':
         return { title: 'Cash & OTP Counter', subtitle: 'Anti-fraud OTP verification & live cash receipting' };
+      case 'cash-drawer':
+        return { title: 'Day-End Cash Drawer Closing', subtitle: 'Reconcile physical counter cash vs verified receipts with Principal sign-off' };
       case 'quarter-due-list':
         return { title: 'Quarter Due List & Defaulters', subtitle: 'Live quarterly fee dues, defaulters tracking & late fee cutoff' };
       case 'student-passbook':
@@ -162,6 +166,8 @@ export function App() {
         return { title: 'Fee Students', subtitle: 'Manage fee students, Excel/CSV bulk import & sub-ledger accounts' };
       case 'fee-management':
         return { title: 'Fee Slabs & Schedulers', subtitle: 'Quarterly fee structures and billing automation' };
+      case 'activity-fees':
+        return { title: 'Activity & Event Fees', subtitle: 'Extracurricular and event charges with automated ledger posting' };
       case 'post-active-fees':
         return { title: 'Post All Active Fees', subtitle: 'Automated double-entry quarterly fee billing engine' };
       case 'logs':
@@ -221,7 +227,7 @@ export function App() {
           title={title}
           subtitle={subtitle}
           onQuickSendClick={
-            !['accounts', 'fee-counter', 'quarter-due-list', 'student-passbook', 'fee-student-ledger', 'fee-classes', 'fee-students-mgmt', 'fee-management'].includes(activeTab) && activeTab !== 'send-message'
+            !['accounts', 'fee-counter', 'cash-drawer', 'quarter-due-list', 'student-passbook', 'fee-student-ledger', 'fee-classes', 'fee-students-mgmt', 'fee-management', 'activity-fees', 'post-active-fees'].includes(activeTab) && activeTab !== 'send-message'
               ? () => setActiveTab('send-message')
               : undefined
           }
@@ -238,6 +244,12 @@ export function App() {
                 initialContact={selectedInboxContact}
                 showToast={addToast}
               />
+            )}
+            {activeTab === 'cash-drawer' && (
+              <CashDrawerPage showToast={addToast} />
+            )}
+            {activeTab === 'activity-fees' && (
+              <ActivityFeesPage showToast={addToast} />
             )}
             {(activeTab === 'fee-counter' || activeTab === 'quarter-due-list' || activeTab === 'student-passbook') && (
               <FeeCounterPage

@@ -1,0 +1,1009 @@
+import React, { useState, useEffect } from 'react';
+import {
+  Calendar,
+  IndianRupee,
+  ShieldCheck,
+  CheckCircle,
+  AlertTriangle,
+  Clock,
+  Printer,
+  X,
+  Loader2,
+  RefreshCw,
+  FileText,
+  Calculator,
+  UserCheck,
+  Flag,
+  ArrowRight,
+  TrendingUp,
+  Receipt,
+  Eye,
+  History,
+} from 'lucide-react';
+import { api } from '../services/api';
+import { ACADEMIC_YEARS } from '../utils/academicYears';
+
+export function CashDrawerPage({ showToast }) {
+  const [academicYear, setAcademicYear] = useState('2026-2027');
+  const [selectedDate, setSelectedDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [summaryData, setSummaryData] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+
+  // Sub-tabs: 'DRAWER' | 'HISTORY'
+  const [viewTab, setViewTab] = useState('DRAWER');
+  const [historyList, setHistoryList] = useState([]);
+  const [loadingHistory, setLoadingHistory] = useState(false);
+
+  // Denominations State
+  const [notes500, setNotes500] = useState(0);
+  const [notes200, setNotes200] = useState(0);
+  const [notes100, setNotes100] = useState(0);
+  const [notes50, setNotes50] = useState(0);
+  const [notes20, setNotes20] = useState(0);
+  const [notes10, setNotes10] = useState(0);
+  const [coinsTotal, setCoinsTotal] = useState(0);
+  const [operatorNotes, setOperatorNotes] = useState('');
+  const [operatorName, setOperatorName] = useState('Fee Counter Operator');
+  const [submitting, setSubmitting] = useState(false);
+
+  // Principal Sign-off Modal
+  const [showSignModal, setShowSignModal] = useState(false);
+  const [principalName, setPrincipalName] = useState('Principal');
+  const [principalRemarks, setPrincipalRemarks] = useState('');
+  const [signingStatus, setSigningStatus] = useState('APPROVED');
+  const [signing, setSigning] = useState(false);
+
+  // Print Slip Preview Modal
+  const [showPrintSlip, setShowPrintSlip] = useState(false);
+
+  // Fetch Day Summary
+  const loadDaySummary = async (silent = false) => {
+    if (!silent) setLoading(true);
+    else setRefreshing(true);
+
+    try {
+      const data = await api.getCashDrawerSummary({
+        date: selectedDate,
+        academic_year: academicYear,
+      });
+      setSummaryData(data);
+
+      // If existing closing exists, initialize denominations
+      if (data.closing?.denominations) {
+        const d = data.closing.denominations;
+        setNotes500(d['500'] || 0);
+        setNotes200(d['200'] || 0);
+        setNotes100(d['100'] || 0);
+        setNotes50(d['50'] || 0);
+        setNotes20(d['20'] || 0);
+        setNotes10(d['10'] || 0);
+        setCoinsTotal(d['coins'] || 0);
+        setOperatorNotes(data.closing.closing_notes || '');
+      } else {
+        // Reset denominations on date change
+        setNotes500(0);
+        setNotes200(0);
+        setNotes100(0);
+        setNotes50(0);
+        setNotes20(0);
+        setNotes10(0);
+        setCoinsTotal(0);
+        setOperatorNotes('');
+      }
+    } catch (err) {
+      console.error('Failed to load cash drawer summary:', err);
+      showToast?.({ type: 'error', title: 'Error', message: 'Could not fetch cash drawer summary.' });
+    } finally {
+      setLoading(false);
+      setRefreshing(false);
+    }
+  };
+
+  // Fetch History
+  const loadHistory = async () => {
+    setLoadingHistory(true);
+    try {
+      const list = await api.getCashDrawerHistory(academicYear);
+      setHistoryList(Array.isArray(list) ? list : list?.results || []);
+    } catch (err) {
+      console.error('Failed to load history:', err);
+    } finally {
+      setLoadingHistory(false);
+    }
+  };
+
+  useEffect(() => {
+    if (viewTab === 'DRAWER') {
+      loadDaySummary();
+    } else {
+      loadHistory();
+    }
+  }, [selectedDate, academicYear, viewTab]);
+
+  // Denominations Total Calculation
+  const countedFromNotes =
+    notes500 * 500 +
+    notes200 * 200 +
+    notes100 * 100 +
+    notes50 * 50 +
+    notes20 * 20 +
+    notes10 * 10 +
+    Number(coinsTotal || 0);
+
+  const expectedDrawerCash = summaryData ? Number(summaryData.expected_drawer_cash || 0) : 0;
+  const variance = countedFromNotes - expectedDrawerCash;
+
+  // Submit Day-End Closing
+  const handleSubmitClosing = async (e) => {
+    e.preventDefault();
+    setSubmitting(true);
+    try {
+      const payload = {
+        date: selectedDate,
+        academic_year: academicYear,
+        physical_cash_counted: countedFromNotes,
+        denominations: {
+          500: notes500,
+          200: notes200,
+          100: notes100,
+          50: notes50,
+          20: notes20,
+          10: notes10,
+          coins: Number(coinsTotal || 0),
+        },
+        operator_name: operatorName,
+        closing_notes: operatorNotes,
+      };
+
+      await api.submitCashDrawerClosing(payload);
+      showToast?.({
+        type: 'success',
+        title: 'Drawer Closing Submitted',
+        message: `Day-end cash drawer report for ${selectedDate} submitted for Principal sign-off.`,
+      });
+      loadDaySummary(true);
+    } catch (err) {
+      showToast?.({ type: 'error', title: 'Submission Failed', message: err.message });
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  // Principal Sign-Off
+  const handlePrincipalSign = async () => {
+    if (!summaryData?.closing?.id) return;
+    setSigning(true);
+    try {
+      await api.signCashDrawerClosing(summaryData.closing.id, {
+        principal_name: principalName,
+        principal_remarks: principalRemarks,
+        status: signingStatus,
+      });
+
+      showToast?.({
+        type: 'success',
+        title: 'Signed & Approved',
+        message: `Day-end closing report signed by ${principalName}.`,
+      });
+      setShowSignModal(false);
+      loadDaySummary(true);
+    } catch (err) {
+      showToast?.({ type: 'error', title: 'Sign-off Failed', message: err.message });
+    } finally {
+      setSigning(false);
+    }
+  };
+
+  return (
+    <div className="space-y-6">
+      {/* ─── Header ────────────────────────────────────────────────────────── */}
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 bg-white p-5 rounded-2xl border border-slate-200/90 shadow-2xs">
+        <div>
+          <div className="flex items-center gap-2">
+            <span className="px-2.5 py-0.5 rounded-md text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+              PHASE 2: PRINCIPAL CASH OVERSIGHT
+            </span>
+            <span className="text-xs font-semibold text-slate-500">Academic Year: {academicYear}</span>
+          </div>
+          <h1 className="text-xl font-black text-slate-900 tracking-tight mt-1 flex items-center gap-2">
+            <ShieldCheck className="w-5 h-5 text-emerald-600" />
+            <span>Day-End Cash Drawer Closing Report</span>
+          </h1>
+          <p className="text-xs text-slate-500 mt-0.5">
+            Physical counter cash reconciliation vs verified OTP receipts. Signed by Operator and Principal.
+          </p>
+        </div>
+
+        <div className="flex items-center gap-2.5">
+          {/* Sub-tab switcher */}
+          <div className="flex items-center bg-slate-100 p-1 rounded-xl text-xs font-bold text-slate-600">
+            <button
+              onClick={() => setViewTab('DRAWER')}
+              className={`px-3 py-1.5 rounded-lg transition-all cursor-pointer ${
+                viewTab === 'DRAWER' ? 'bg-white text-slate-900 shadow-2xs' : 'hover:text-slate-900'
+              }`}
+            >
+              Today's Drawer
+            </button>
+            <button
+              onClick={() => setViewTab('HISTORY')}
+              className={`px-3 py-1.5 rounded-lg transition-all cursor-pointer ${
+                viewTab === 'HISTORY' ? 'bg-white text-slate-900 shadow-2xs' : 'hover:text-slate-900'
+              }`}
+            >
+              Closing History
+            </button>
+          </div>
+
+          {/* Date Picker */}
+          {viewTab === 'DRAWER' && (
+            <div className="flex items-center gap-1.5 px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-700">
+              <Calendar className="w-3.5 h-3.5 text-slate-400" />
+              <input
+                type="date"
+                value={selectedDate}
+                onChange={(e) => setSelectedDate(e.target.value)}
+                className="bg-transparent outline-hidden cursor-pointer"
+              />
+            </div>
+          )}
+
+          <button
+            onClick={() => loadDaySummary(true)}
+            className="p-2 text-slate-500 hover:text-slate-800 bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded-xl transition-colors cursor-pointer"
+            title="Refresh Drawer"
+          >
+            <RefreshCw className={`w-4 h-4 ${refreshing ? 'animate-spin text-emerald-600' : ''}`} />
+          </button>
+
+          <button
+            onClick={() => setShowPrintSlip(true)}
+            disabled={!summaryData}
+            className="px-4 py-2 bg-slate-800 hover:bg-slate-900 text-white rounded-xl text-xs font-bold shadow-xs flex items-center gap-1.5 transition-all cursor-pointer"
+          >
+            <Printer className="w-4 h-4" />
+            <span>Print Closing Slip</span>
+          </button>
+        </div>
+      </div>
+
+      {viewTab === 'DRAWER' ? (
+        <>
+          {/* ─── Metric Cards ──────────────────────────────────────────────── */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            <div className="bg-white p-4 rounded-2xl border border-slate-200/90 shadow-2xs">
+              <div className="flex items-center gap-2 text-xs font-semibold text-slate-500">
+                <IndianRupee className="w-4 h-4 text-slate-600" />
+                <span>Opening Cash in Drawer</span>
+              </div>
+              <p className="text-xl font-bold text-slate-900 mt-1">
+                ₹{Number(summaryData?.opening_balance || 0).toLocaleString('en-IN')}
+              </p>
+              <p className="text-[11px] text-slate-400 mt-0.5">Brought forward from prior closing</p>
+            </div>
+
+            <div className="bg-white p-4 rounded-2xl border border-slate-200/90 shadow-2xs">
+              <div className="flex items-center gap-2 text-xs font-semibold text-slate-500">
+                <Receipt className="w-4 h-4 text-emerald-600" />
+                <span>Physical Cash Collected Today</span>
+              </div>
+              <p className="text-xl font-bold text-emerald-700 mt-1">
+                ₹{Number(summaryData?.system_cash_collected || 0).toLocaleString('en-IN')}
+              </p>
+              <p className="text-[11px] text-emerald-600 font-medium mt-0.5">
+                {summaryData?.total_receipts_count || 0} verified counter receipts
+              </p>
+            </div>
+
+            <div className="bg-white p-4 rounded-2xl border border-slate-200/90 shadow-2xs">
+              <div className="flex items-center gap-2 text-xs font-semibold text-slate-500">
+                <Calculator className="w-4 h-4 text-indigo-600" />
+                <span>Expected Drawer Total</span>
+              </div>
+              <p className="text-xl font-bold text-indigo-700 mt-1">
+                ₹{Number(summaryData?.expected_drawer_cash || 0).toLocaleString('en-IN')}
+              </p>
+              <p className="text-[11px] text-slate-400 mt-0.5">Opening Balance + Cash Collected</p>
+            </div>
+
+            <div className="bg-white p-4 rounded-2xl border border-slate-200/90 shadow-2xs">
+              <div className="flex items-center gap-2 text-xs font-semibold text-slate-500">
+                <TrendingUp className="w-4 h-4 text-amber-600" />
+                <span>Online / Bank Collections</span>
+              </div>
+              <p className="text-xl font-bold text-slate-900 mt-1">
+                ₹{Number(summaryData?.system_online_collected || 0).toLocaleString('en-IN')}
+              </p>
+              <p className="text-[11px] text-slate-400 mt-0.5">Direct bank / online settlements</p>
+            </div>
+          </div>
+
+          {/* ─── Reconciliation & Denomination Counter Form ─────────────────── */}
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+            {/* Left 2 Cols: Physical Cash Denominations */}
+            <div className="lg:col-span-2 bg-white rounded-2xl border border-slate-200/90 p-5 space-y-5 shadow-xs">
+              <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+                <div className="flex items-center gap-2">
+                  <Calculator className="w-5 h-5 text-emerald-600" />
+                  <div>
+                    <h2 className="text-sm font-bold text-slate-900">Physical Cash Denomination Counter</h2>
+                    <p className="text-xs text-slate-500">Count physical currency notes currently in the cash drawer</p>
+                  </div>
+                </div>
+
+                <div className="text-right">
+                  <span className="text-[10px] text-slate-400 block uppercase font-bold tracking-wider">Physical Counted</span>
+                  <span className="text-lg font-black text-slate-900 font-mono">
+                    ₹{countedFromNotes.toLocaleString('en-IN')}
+                  </span>
+                </div>
+              </div>
+
+              {/* Denominations Grid */}
+              <form onSubmit={handleSubmitClosing} className="space-y-4">
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+                  {/* ₹500 */}
+                  <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
+                    <div className="flex justify-between items-center mb-1 text-xs font-bold text-slate-700">
+                      <span>₹500 Notes</span>
+                      <span className="text-slate-400 font-mono text-[11px]">₹{(notes500 * 500).toLocaleString('en-IN')}</span>
+                    </div>
+                    <input
+                      type="number"
+                      min="0"
+                      value={notes500 || ''}
+                      placeholder="0"
+                      onChange={(e) => setNotes500(Math.max(0, parseInt(e.target.value) || 0))}
+                      className="w-full px-3 py-1.5 bg-white border border-slate-200 rounded-lg text-xs font-bold text-slate-900 outline-hidden"
+                    />
+                  </div>
+
+                  {/* ₹200 */}
+                  <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
+                    <div className="flex justify-between items-center mb-1 text-xs font-bold text-slate-700">
+                      <span>₹200 Notes</span>
+                      <span className="text-slate-400 font-mono text-[11px]">₹{(notes200 * 200).toLocaleString('en-IN')}</span>
+                    </div>
+                    <input
+                      type="number"
+                      min="0"
+                      value={notes200 || ''}
+                      placeholder="0"
+                      onChange={(e) => setNotes200(Math.max(0, parseInt(e.target.value) || 0))}
+                      className="w-full px-3 py-1.5 bg-white border border-slate-200 rounded-lg text-xs font-bold text-slate-900 outline-hidden"
+                    />
+                  </div>
+
+                  {/* ₹100 */}
+                  <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
+                    <div className="flex justify-between items-center mb-1 text-xs font-bold text-slate-700">
+                      <span>₹100 Notes</span>
+                      <span className="text-slate-400 font-mono text-[11px]">₹{(notes100 * 100).toLocaleString('en-IN')}</span>
+                    </div>
+                    <input
+                      type="number"
+                      min="0"
+                      value={notes100 || ''}
+                      placeholder="0"
+                      onChange={(e) => setNotes100(Math.max(0, parseInt(e.target.value) || 0))}
+                      className="w-full px-3 py-1.5 bg-white border border-slate-200 rounded-lg text-xs font-bold text-slate-900 outline-hidden"
+                    />
+                  </div>
+
+                  {/* ₹50 */}
+                  <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
+                    <div className="flex justify-between items-center mb-1 text-xs font-bold text-slate-700">
+                      <span>₹50 Notes</span>
+                      <span className="text-slate-400 font-mono text-[11px]">₹{(notes50 * 50).toLocaleString('en-IN')}</span>
+                    </div>
+                    <input
+                      type="number"
+                      min="0"
+                      value={notes50 || ''}
+                      placeholder="0"
+                      onChange={(e) => setNotes50(Math.max(0, parseInt(e.target.value) || 0))}
+                      className="w-full px-3 py-1.5 bg-white border border-slate-200 rounded-lg text-xs font-bold text-slate-900 outline-hidden"
+                    />
+                  </div>
+
+                  {/* ₹20 */}
+                  <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
+                    <div className="flex justify-between items-center mb-1 text-xs font-bold text-slate-700">
+                      <span>₹20 Notes</span>
+                      <span className="text-slate-400 font-mono text-[11px]">₹{(notes20 * 20).toLocaleString('en-IN')}</span>
+                    </div>
+                    <input
+                      type="number"
+                      min="0"
+                      value={notes20 || ''}
+                      placeholder="0"
+                      onChange={(e) => setNotes20(Math.max(0, parseInt(e.target.value) || 0))}
+                      className="w-full px-3 py-1.5 bg-white border border-slate-200 rounded-lg text-xs font-bold text-slate-900 outline-hidden"
+                    />
+                  </div>
+
+                  {/* ₹10 & Coins */}
+                  <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
+                    <div className="flex justify-between items-center mb-1 text-xs font-bold text-slate-700">
+                      <span>₹10 &amp; Coins</span>
+                      <span className="text-slate-400 font-mono text-[11px]">
+                        ₹{(notes10 * 10 + Number(coinsTotal || 0)).toLocaleString('en-IN')}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <input
+                        type="number"
+                        min="0"
+                        value={notes10 || ''}
+                        placeholder="10s"
+                        title="Count of ₹10 notes"
+                        onChange={(e) => setNotes10(Math.max(0, parseInt(e.target.value) || 0))}
+                        className="w-full px-2 py-1.5 bg-white border border-slate-200 rounded-lg text-xs font-bold text-slate-900 outline-hidden"
+                      />
+                      <input
+                        type="number"
+                        min="0"
+                        value={coinsTotal || ''}
+                        placeholder="Coins ₹"
+                        title="Total rupees in coins"
+                        onChange={(e) => setCoinsTotal(Math.max(0, parseFloat(e.target.value) || 0))}
+                        className="w-full px-2 py-1.5 bg-white border border-slate-200 rounded-lg text-xs font-bold text-slate-900 outline-hidden"
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                {/* Operator Notes & Name */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2">
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">Operator Name:</label>
+                    <input
+                      type="text"
+                      value={operatorName}
+                      onChange={(e) => setOperatorName(e.target.value)}
+                      required
+                      className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-900 outline-hidden"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">Closing Notes / Remarks:</label>
+                    <input
+                      type="text"
+                      placeholder="e.g. Clean drawer, handed over ₹15,000 cash to Principal"
+                      value={operatorNotes}
+                      onChange={(e) => setOperatorNotes(e.target.value)}
+                      className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-900 outline-hidden"
+                    />
+                  </div>
+                </div>
+
+                {/* Submit Button */}
+                <div className="pt-2 flex items-center justify-between">
+                  <div className="text-xs text-slate-500">
+                    Last Saved:{' '}
+                    <span className="font-semibold text-slate-800">
+                      {summaryData?.closing ? `${summaryData.closing.status}` : 'Not submitted yet'}
+                    </span>
+                  </div>
+
+                  <button
+                    type="submit"
+                    disabled={submitting}
+                    className="px-5 py-2.5 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white rounded-xl text-xs font-bold shadow-xs flex items-center gap-2 cursor-pointer transition-all"
+                  >
+                    {submitting ? (
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                    ) : (
+                      <>
+                        <ShieldCheck className="w-4 h-4" />
+                        <span>Submit Drawer Closing for Principal</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+              </form>
+            </div>
+
+            {/* Right 1 Col: Reconciliation & Sign-off Status Card */}
+            <div className="space-y-4">
+              <div className="bg-white rounded-2xl border border-slate-200/90 p-5 space-y-4 shadow-xs">
+                <h3 className="text-xs font-bold text-slate-900 uppercase tracking-wider flex items-center gap-1.5">
+                  <ShieldCheck className="w-4 h-4 text-emerald-600" />
+                  <span>Drawer Reconciliation</span>
+                </h3>
+
+                <div className="space-y-2.5 text-xs">
+                  <div className="flex justify-between text-slate-600">
+                    <span>Expected Drawer Total:</span>
+                    <span className="font-bold text-slate-900 font-mono">₹{expectedDrawerCash.toLocaleString('en-IN')}</span>
+                  </div>
+                  <div className="flex justify-between text-slate-600">
+                    <span>Physical Cash Counted:</span>
+                    <span className="font-bold text-slate-900 font-mono">₹{countedFromNotes.toLocaleString('en-IN')}</span>
+                  </div>
+
+                  <div className="pt-2 border-t border-slate-200">
+                    <div className="flex justify-between items-center">
+                      <span className="font-bold text-slate-800">Variance / Difference:</span>
+                      <span
+                        className={`text-sm font-black font-mono px-2 py-0.5 rounded-lg ${
+                          variance === 0
+                            ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                            : variance < 0
+                            ? 'bg-rose-50 text-rose-700 border border-rose-200'
+                            : 'bg-indigo-50 text-indigo-700 border border-indigo-200'
+                        }`}
+                      >
+                        {variance >= 0 ? `+₹${variance.toLocaleString('en-IN')}` : `-₹${Math.abs(variance).toLocaleString('en-IN')}`}
+                      </span>
+                    </div>
+
+                    <div className="mt-2">
+                      {variance === 0 ? (
+                        <div className="flex items-center gap-1.5 text-[11px] font-bold text-emerald-700 bg-emerald-50/60 p-2 rounded-xl border border-emerald-200">
+                          <CheckCircle className="w-4 h-4 shrink-0" />
+                          <span>Drawer Perfectly Balanced! Zero discrepancy.</span>
+                        </div>
+                      ) : variance < 0 ? (
+                        <div className="flex items-center gap-1.5 text-[11px] font-bold text-rose-700 bg-rose-50/60 p-2 rounded-xl border border-rose-200">
+                          <AlertTriangle className="w-4 h-4 shrink-0" />
+                          <span>Cash Shortage: ₹{Math.abs(variance).toLocaleString('en-IN')} missing from drawer!</span>
+                        </div>
+                      ) : (
+                        <div className="flex items-center gap-1.5 text-[11px] font-bold text-indigo-700 bg-indigo-50/60 p-2 rounded-xl border border-indigo-200">
+                          <TrendingUp className="w-4 h-4 shrink-0" />
+                          <span>Cash Excess: ₹{variance.toLocaleString('en-IN')} surplus in drawer.</span>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Principal Sign-Off Status */}
+                <div className="pt-3 border-t border-slate-200 space-y-2.5">
+                  <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider block">
+                    Principal Sign-Off Status
+                  </span>
+
+                  {summaryData?.closing?.principal_signed_by ? (
+                    <div className="p-3 bg-emerald-50/80 rounded-xl border border-emerald-200 space-y-1 text-xs">
+                      <div className="flex items-center gap-1.5 text-emerald-800 font-bold">
+                        <CheckCircle className="w-4 h-4 text-emerald-600" />
+                        <span>Signed by {summaryData.closing.principal_signed_by}</span>
+                      </div>
+                      <p className="text-[11px] text-slate-600">
+                        Status: <strong className="text-emerald-700">{summaryData.closing.status}</strong> on{' '}
+                        {summaryData.closing.signed_at}
+                      </p>
+                      {summaryData.closing.principal_remarks && (
+                        <p className="text-[11px] text-slate-500 italic mt-1">
+                          "{summaryData.closing.principal_remarks}"
+                        </p>
+                      )}
+                    </div>
+                  ) : summaryData?.closing ? (
+                    <div className="space-y-2">
+                      <div className="flex items-center gap-1.5 text-amber-700 bg-amber-50 p-2.5 rounded-xl border border-amber-200 text-xs font-semibold">
+                        <Clock className="w-4 h-4 shrink-0" />
+                        <span>Report submitted. Awaiting Principal review &amp; signature.</span>
+                      </div>
+                      <button
+                        onClick={() => setShowSignModal(true)}
+                        className="w-full py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer shadow-xs"
+                      >
+                        <UserCheck className="w-4 h-4 text-emerald-400" />
+                        <span>Sign as Principal</span>
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="text-xs text-slate-400 italic">
+                      Submit drawer closing above before requesting Principal sign-off.
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* ─── Day's Transaction Receipts Table ────────────────────────────── */}
+          <div className="bg-white rounded-2xl border border-slate-200/90 shadow-xs overflow-hidden">
+            <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
+              <div>
+                <h3 className="text-sm font-bold text-slate-900">Verified Payment Receipts for {selectedDate}</h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Transactions verifying physical cash collection against issued vouchers
+                </p>
+              </div>
+              <span className="text-xs font-bold text-slate-600">
+                {summaryData?.receipts?.length || 0} Receipts
+              </span>
+            </div>
+
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs border-collapse">
+                <thead>
+                  <tr className="bg-slate-900 text-white font-semibold text-[11px] tracking-wide uppercase">
+                    <th className="py-3 px-4">Time</th>
+                    <th className="py-3 px-4">Receipt #</th>
+                    <th className="py-3 px-4">Student Name</th>
+                    <th className="py-3 px-4">Class</th>
+                    <th className="py-3 px-4 text-center">Payment Mode</th>
+                    <th className="py-3 px-4 text-right">Cash Received</th>
+                    <th className="py-3 px-4 text-center">Discount / Concession</th>
+                    <th className="py-3 px-4">Operator</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {!summaryData?.receipts || summaryData.receipts.length === 0 ? (
+                    <tr>
+                      <td colSpan="8" className="py-10 text-center text-slate-400">
+                        No receipts recorded on {selectedDate}.
+                      </td>
+                    </tr>
+                  ) : (
+                    summaryData.receipts.map((r, idx) => (
+                      <tr key={idx} className="hover:bg-slate-50/80 transition-colors">
+                        <td className="py-3 px-4 font-mono text-slate-500 text-[11px]">{r.time}</td>
+                        <td className="py-3 px-4 font-mono font-bold text-slate-900">{r.receipt_number}</td>
+                        <td className="py-3 px-4 font-bold text-slate-900">{r.student_name}</td>
+                        <td className="py-3 px-4 text-slate-600">
+                          {r.class_name} {r.section ? `(${r.section})` : ''}
+                        </td>
+                        <td className="py-3 px-4 text-center">
+                          <span
+                            className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                              r.payment_mode === 'CASH'
+                                ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                                : 'bg-indigo-50 text-indigo-700 border border-indigo-200'
+                            }`}
+                          >
+                            {r.payment_mode}
+                          </span>
+                        </td>
+                        <td className="py-3 px-4 text-right font-black text-slate-900 font-mono">
+                          ₹{Number(r.amount).toLocaleString('en-IN')}
+                        </td>
+                        <td className="py-3 px-4 text-center">
+                          {Number(r.discount_amount) > 0 ? (
+                            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-700 border border-amber-200">
+                              -₹{Number(r.discount_amount).toLocaleString('en-IN')} (10% Advance)
+                            </span>
+                          ) : (
+                            <span className="text-slate-400 text-[11px]">-</span>
+                          )}
+                        </td>
+                        <td className="py-3 px-4 text-slate-600 text-[11px]">{r.collected_by}</td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </>
+      ) : (
+        /* ─── Closing History & Audit Log ─────────────────────────────────── */
+        <div className="bg-white rounded-2xl border border-slate-200/90 shadow-xs overflow-hidden">
+          <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
+            <div>
+              <h2 className="text-sm font-bold text-slate-900">Historical Day-End Cash Drawer Closings</h2>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Audit trail of daily cash reconciliation reports signed by Principal
+              </p>
+            </div>
+            <div className="text-xs text-slate-500">
+              Total <span className="font-bold text-slate-800">{historyList.length}</span> daily reports
+            </div>
+          </div>
+
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs border-collapse">
+              <thead>
+                <tr className="bg-slate-900 text-white font-semibold text-[11px] tracking-wide uppercase">
+                  <th className="py-3 px-4">Closing Date</th>
+                  <th className="py-3 px-4 text-right">Opening Bal</th>
+                  <th className="py-3 px-4 text-right">Cash Collected</th>
+                  <th className="py-3 px-4 text-right">Physical Counted</th>
+                  <th className="py-3 px-4 text-center">Variance</th>
+                  <th className="py-3 px-4 text-center">Status</th>
+                  <th className="py-3 px-4">Operator</th>
+                  <th className="py-3 px-4">Principal Sign-Off</th>
+                  <th className="py-3 px-4 text-center">Action</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {loadingHistory ? (
+                  <tr>
+                    <td colSpan="9" className="py-10 text-center text-slate-400">
+                      <Loader2 className="w-5 h-5 animate-spin mx-auto text-emerald-600 mb-1" />
+                      <span>Loading closing history...</span>
+                    </td>
+                  </tr>
+                ) : historyList.length === 0 ? (
+                  <tr>
+                    <td colSpan="9" className="py-12 text-center text-slate-400">
+                      No cash drawer closings recorded yet.
+                    </td>
+                  </tr>
+                ) : (
+                  historyList.map((c) => {
+                    const varNum = Number(c.variance || 0);
+                    return (
+                      <tr key={c.id} className="hover:bg-slate-50/80 transition-colors">
+                        <td className="py-3 px-4 font-mono font-bold text-slate-900">{c.date}</td>
+                        <td className="py-3 px-4 text-right font-mono text-slate-600">
+                          ₹{Number(c.opening_balance).toLocaleString('en-IN')}
+                        </td>
+                        <td className="py-3 px-4 text-right font-mono font-bold text-emerald-700">
+                          ₹{Number(c.system_cash_collected).toLocaleString('en-IN')}
+                        </td>
+                        <td className="py-3 px-4 text-right font-mono font-bold text-slate-900">
+                          ₹{Number(c.physical_cash_counted).toLocaleString('en-IN')}
+                        </td>
+                        <td className="py-3 px-4 text-center">
+                          <span
+                            className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                              varNum === 0
+                                ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                                : varNum < 0
+                                ? 'bg-rose-50 text-rose-700 border border-rose-200'
+                                : 'bg-indigo-50 text-indigo-700 border border-indigo-200'
+                            }`}
+                          >
+                            {varNum === 0 ? 'Balanced' : `₹${varNum.toLocaleString('en-IN')}`}
+                          </span>
+                        </td>
+                        <td className="py-3 px-4 text-center">
+                          <span
+                            className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                              c.status === 'APPROVED'
+                                ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                                : c.status === 'FLAGGED'
+                                ? 'bg-rose-50 text-rose-700 border border-rose-200'
+                                : 'bg-amber-50 text-amber-700 border border-amber-200'
+                            }`}
+                          >
+                            {c.status}
+                          </span>
+                        </td>
+                        <td className="py-3 px-4 text-slate-600 text-[11px]">{c.operator_name}</td>
+                        <td className="py-3 px-4 text-[11px]">
+                          {c.principal_signed_by ? (
+                            <span className="font-bold text-slate-800">{c.principal_signed_by}</span>
+                          ) : (
+                            <span className="text-amber-600 italic">Pending</span>
+                          )}
+                        </td>
+                        <td className="py-3 px-4 text-center">
+                          <button
+                            onClick={() => {
+                              setSelectedDate(c.date);
+                              setViewTab('DRAWER');
+                            }}
+                            className="text-emerald-700 hover:underline font-bold text-[11px] cursor-pointer"
+                          >
+                            View Day
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* ─── Modal 1: Principal Sign-off Dialog ────────────────────────────── */}
+      {showSignModal && summaryData?.closing && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4">
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-md overflow-hidden animate-in fade-in zoom-in-95 duration-150">
+            <div className="px-5 py-4 bg-slate-900 text-white flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <UserCheck className="w-5 h-5 text-emerald-400" />
+                <h3 className="font-bold text-sm">Principal Drawer Sign-Off &amp; Approval</h3>
+              </div>
+              <button
+                onClick={() => setShowSignModal(false)}
+                className="p-1 rounded-lg hover:bg-white/10 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-4 text-xs">
+              <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl space-y-1.5">
+                <div className="flex justify-between">
+                  <span className="text-slate-500">Date:</span>
+                  <span className="font-bold text-slate-900">{selectedDate}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-500">Physical Cash Counted:</span>
+                  <span className="font-bold text-slate-900">
+                    ₹{Number(summaryData.closing.physical_cash_counted).toLocaleString('en-IN')}
+                  </span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-500">Variance:</span>
+                  <span className="font-bold text-slate-900">
+                    {Number(summaryData.closing.variance) === 0
+                      ? 'Balanced (₹0)'
+                      : `₹${summaryData.closing.variance}`}
+                  </span>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">Principal Name:</label>
+                <input
+                  type="text"
+                  value={principalName}
+                  onChange={(e) => setPrincipalName(e.target.value)}
+                  required
+                  className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-900 outline-hidden"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">Decision / Status:</label>
+                <select
+                  value={signingStatus}
+                  onChange={(e) => setSigningStatus(e.target.value)}
+                  className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-800 outline-hidden cursor-pointer"
+                >
+                  <option value="APPROVED">Approve &amp; Sign-Off (Cash Handed Over)</option>
+                  <option value="FLAGGED">Flag Discrepancy for Audit</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">Principal Remarks:</label>
+                <textarea
+                  placeholder="Optional notes regarding physical count or handover..."
+                  value={principalRemarks}
+                  onChange={(e) => setPrincipalRemarks(e.target.value)}
+                  rows={2}
+                  className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-900 outline-hidden resize-none"
+                />
+              </div>
+
+              <div className="pt-2 flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowSignModal(false)}
+                  className="px-4 py-2 border border-slate-200 rounded-xl font-bold text-slate-600 hover:bg-slate-50 cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={handlePrincipalSign}
+                  disabled={signing}
+                  className="px-5 py-2 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white rounded-xl font-bold shadow-xs flex items-center gap-1.5 cursor-pointer"
+                >
+                  {signing ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <>
+                      <CheckCircle className="w-4 h-4" />
+                      <span>Confirm &amp; Sign Report</span>
+                    </>
+                  )}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ─── Modal 2: Official Printable Closing Slip ────────────────────────── */}
+      {showPrintSlip && summaryData && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4">
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-lg max-h-[90vh] flex flex-col overflow-hidden animate-in fade-in zoom-in-95 duration-150">
+            <div className="px-5 py-3 border-b border-slate-100 flex items-center justify-between bg-slate-900 text-white">
+              <span className="font-bold text-xs uppercase tracking-wider">Day-End Cash Drawer Closing Slip</span>
+              <button
+                onClick={() => setShowPrintSlip(false)}
+                className="p-1 rounded-lg hover:bg-white/10 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-6 overflow-y-auto space-y-4 print:p-0 text-slate-900 font-sans" id="printable-slip">
+              {/* Slip Header */}
+              <div className="text-center pb-3 border-b border-dashed border-slate-300">
+                <h2 className="text-base font-black uppercase tracking-wide">World Wonder English School</h2>
+                <p className="text-xs text-slate-500 mt-0.5">Fee Counter Cash Drawer Closing Slip</p>
+                <p className="text-xs font-bold font-mono mt-1 text-slate-800">
+                  Date: {summaryData.date_display} ({summaryData.academic_year})
+                </p>
+              </div>
+
+              {/* Financial Figures */}
+              <div className="space-y-1.5 text-xs">
+                <div className="flex justify-between">
+                  <span className="text-slate-600">Opening Drawer Balance:</span>
+                  <span className="font-mono font-bold">₹{Number(summaryData.opening_balance).toLocaleString('en-IN')}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-600">Total Cash Collected:</span>
+                  <span className="font-mono font-bold text-emerald-700">
+                    ₹{Number(summaryData.system_cash_collected).toLocaleString('en-IN')}
+                  </span>
+                </div>
+                <div className="flex justify-between border-t border-slate-200 pt-1 font-bold">
+                  <span>Expected Physical Cash:</span>
+                  <span className="font-mono">₹{Number(summaryData.expected_drawer_cash).toLocaleString('en-IN')}</span>
+                </div>
+                <div className="flex justify-between font-bold">
+                  <span>Physical Cash Counted:</span>
+                  <span className="font-mono">₹{countedFromNotes.toLocaleString('en-IN')}</span>
+                </div>
+                <div className="flex justify-between border-t border-dashed border-slate-300 pt-1 font-black">
+                  <span>Variance / Discrepancy:</span>
+                  <span className={`font-mono ${variance === 0 ? 'text-emerald-700' : 'text-rose-700'}`}>
+                    {variance >= 0 ? `+₹${variance}` : `-₹${Math.abs(variance)}`}
+                  </span>
+                </div>
+              </div>
+
+              {/* Denominations Breakdown */}
+              <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 text-[11px] space-y-1">
+                <span className="font-bold text-slate-700 block">Currency Denominations Counted:</span>
+                <div className="grid grid-cols-3 gap-1 text-slate-600 font-mono">
+                  <span>₹500 x {notes500}</span>
+                  <span>₹200 x {notes200}</span>
+                  <span>₹100 x {notes100}</span>
+                  <span>₹50 x {notes50}</span>
+                  <span>₹20 x {notes20}</span>
+                  <span>₹10 x {notes10}</span>
+                </div>
+                <div className="text-slate-600 font-mono pt-1 border-t border-slate-200">
+                  Coins: ₹{coinsTotal}
+                </div>
+              </div>
+
+              {/* Signature Lines */}
+              <div className="pt-8 grid grid-cols-2 gap-6 text-center text-xs">
+                <div>
+                  <div className="border-t border-slate-400 pt-1 font-bold text-slate-800">
+                    {operatorName || 'Fee Counter Operator'}
+                  </div>
+                  <span className="text-[10px] text-slate-400">Cashier Signature</span>
+                </div>
+                <div>
+                  <div className="border-t border-slate-400 pt-1 font-bold text-slate-800">
+                    {summaryData.closing?.principal_signed_by || 'Principal'}
+                  </div>
+                  <span className="text-[10px] text-slate-400">Principal Signature</span>
+                </div>
+              </div>
+
+              <div className="pt-4 flex items-center justify-end gap-2 print:hidden">
+                <button
+                  type="button"
+                  onClick={() => setShowPrintSlip(false)}
+                  className="px-4 py-2 border border-slate-200 rounded-xl font-bold text-xs text-slate-600 hover:bg-slate-50 cursor-pointer"
+                >
+                  Close
+                </button>
+                <button
+                  type="button"
+                  onClick={() => window.print()}
+                  className="px-5 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-xl font-bold text-xs flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Printer className="w-4 h-4" />
+                  <span>Print Slip</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

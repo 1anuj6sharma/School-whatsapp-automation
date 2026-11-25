@@ -19,17 +19,20 @@ import {
   LogOut,
   User,
   Clock,
+  Sparkles,
 } from 'lucide-react';
 
 const ACCOUNTING_TABS = [
   'accounts',
   'fee-counter',
+  'cash-drawer',
   'quarter-due-list',
   'student-passbook',
   'fee-student-ledger',
   'fee-classes',
   'fee-students-mgmt',
   'fee-management',
+  'activity-fees',
   'post-active-fees',
 ];
 
@@ -68,6 +71,7 @@ export const Sidebar = ({ activeTab, setActiveTab, isOpen, onClose, currentUser,
   // ── MODULE 2: FEE ACCOUNTING NAVIGATION ─────────────────────────────────────
   const operatorNavItems = [
     { id: 'fee-counter', label: 'Cash & OTP Counter', icon: Receipt, highlight: true },
+    { id: 'cash-drawer', label: 'Day-End Drawer Closing', icon: ShieldCheck },
     { id: 'quarter-due-list', label: 'Quarter Due List', icon: Clock },
     { id: 'student-passbook', label: 'Student Passbook', icon: BookOpen },
     { id: 'accounts', label: 'Chart of Accounts (COA)', icon: Scale },
@@ -78,6 +82,7 @@ export const Sidebar = ({ activeTab, setActiveTab, isOpen, onClose, currentUser,
   const managementNavItems = [
     { id: 'fee-students-mgmt', label: 'Fee Students', icon: Users },
     { id: 'fee-management', label: 'Fee Slabs & Schedulers', icon: IndianRupee },
+    { id: 'activity-fees', label: 'Activity & Event Fees', icon: Sparkles },
     { id: 'post-active-fees', label: 'Post All Active Fees', icon: Send },
   ];
 

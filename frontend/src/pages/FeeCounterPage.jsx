@@ -22,6 +22,9 @@ import {
   FileText,
   ChevronLeft,
   ChevronRight,
+  Percent,
+  Sparkles,
+  Tag,
 } from 'lucide-react';
 import { api } from '../services/api';
 import { sortClassesAscending } from '../utils/classSort';
@@ -51,6 +54,11 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
   const [cashAmount, setCashAmount] = useState('');
   const [selectedQuarter, setSelectedQuarter] = useState('Q3');
   const [initiatingSession, setInitiatingSession] = useState(false);
+
+  // Phase 2: 10% Upfront Annual Advance Payment Discount
+  const [applyAnnualDiscount, setApplyAnnualDiscount] = useState(false);
+  const [annualDiscountInfo, setAnnualDiscountInfo] = useState(null);
+  const [loadingDiscount, setLoadingDiscount] = useState(false);
 
   // OTP Verification Modal
   const [showOtpModal, setShowOtpModal] = useState(false);
@@ -366,6 +374,8 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
     setSelectedStudent(st);
     setFeeSummary(null);
     setCashAmount('');
+    setApplyAnnualDiscount(false);
+    setAnnualDiscountInfo(null);
     setLoadingSummary(true);
 
     try {
@@ -409,6 +419,37 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
     }
   };
 
+  // Phase 2: Toggle 10% Upfront Annual Advance Payment Discount
+  const handleToggleAnnualDiscount = async (checked) => {
+    setApplyAnnualDiscount(checked);
+    if (!checked) {
+      setAnnualDiscountInfo(null);
+      if (feeSummary) {
+        setCashAmount(feeSummary.total_payable_now || feeSummary.current_due || '');
+      }
+      return;
+    }
+    if (!selectedStudent) return;
+    setLoadingDiscount(true);
+    try {
+      const info = await api.getAnnualAdvanceDiscount(selectedStudent.id);
+      setAnnualDiscountInfo(info);
+      setCashAmount(info.grand_total_with_penalty || info.net_payable);
+      setSelectedQuarter('ANNUAL');
+      showToast?.({
+        type: 'success',
+        title: '10% Annual Discount Applied',
+        message: `₹${Number(info.discount_amount).toLocaleString('en-IN')} saved on advance full-year payment!`
+      });
+    } catch (err) {
+      console.error('Failed to load annual discount:', err);
+      showToast?.({ type: 'error', title: 'Discount Calculation Failed', message: err.message });
+      setApplyAnnualDiscount(false);
+    } finally {
+      setLoadingDiscount(false);
+    }
+  };
+
   // Step 1: Initiate Cash Collection & Send OTP to Parent WhatsApp
   const handleInitiateCashPayment = async (e) => {
     e.preventDefault();
@@ -425,6 +466,9 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
         quarter: selectedQuarter,
         academic_year: '2026-2027',
         operator_name: 'Fee Counter Operator',
+        is_annual_advance: applyAnnualDiscount,
+        discount_amount: applyAnnualDiscount && annualDiscountInfo ? annualDiscountInfo.discount_amount : 0,
+        gross_amount: applyAnnualDiscount && annualDiscountInfo ? (annualDiscountInfo.remaining_tuition || annualDiscountInfo.annual_tuition) : null,
       });
 
       setOtpSession(res);
@@ -891,6 +935,71 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
                       />
                     </div>
                   </div>
+                </div>
+
+                {/* Phase 2: 10% Upfront Annual Advance Payment Discount Card */}
+                <div className="p-3 bg-amber-50/70 border border-amber-200/80 rounded-xl space-y-2">
+                  <div className="flex items-center justify-between">
+                    <label className="flex items-center gap-2 cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={applyAnnualDiscount}
+                        onChange={(e) => handleToggleAnnualDiscount(e.target.checked)}
+                        className="w-4 h-4 text-emerald-600 rounded-sm border-slate-300 focus:ring-emerald-500 cursor-pointer"
+                      />
+                      <span className="text-xs font-bold text-amber-950 flex items-center gap-1.5">
+                        <Sparkles className="w-3.5 h-3.5 text-amber-600" />
+                        <span>Apply 10% Upfront Annual Advance Discount</span>
+                      </span>
+                    </label>
+                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-200/80 text-amber-800">
+                      10% OFF
+                    </span>
+                  </div>
+
+                  {applyAnnualDiscount && (
+                    <div className="pt-2 border-t border-amber-200/60 text-xs">
+                      {loadingDiscount ? (
+                        <div className="flex items-center gap-2 text-amber-700 py-1">
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          <span>Calculating annual advance discount...</span>
+                        </div>
+                      ) : annualDiscountInfo ? (
+                        <div className="space-y-1.5 text-[11px]">
+                          <div className="flex justify-between text-slate-600">
+                            <span>Annual Tuition Fee:</span>
+                            <span className="font-semibold text-slate-900">
+                              ₹{Number(annualDiscountInfo.annual_tuition).toLocaleString('en-IN')}
+                            </span>
+                          </div>
+                          {Number(annualDiscountInfo.already_paid) > 0 && (
+                            <div className="flex justify-between text-slate-600">
+                              <span>Already Paid This Year:</span>
+                              <span className="font-semibold text-emerald-600">
+                                -₹{Number(annualDiscountInfo.already_paid).toLocaleString('en-IN')}
+                              </span>
+                            </div>
+                          )}
+                          <div className="flex justify-between text-amber-700 font-bold bg-amber-100/70 p-1.5 rounded-lg border border-amber-200">
+                            <span className="flex items-center gap-1">
+                              <Tag className="w-3 h-3 text-amber-600" />
+                              <span>10% Upfront Advance Discount:</span>
+                            </span>
+                            <span>-₹{Number(annualDiscountInfo.discount_amount).toLocaleString('en-IN')}</span>
+                          </div>
+                          <div className="flex justify-between text-slate-900 font-black text-xs pt-1 border-t border-amber-200">
+                            <span>Net Cash Payable by Parent:</span>
+                            <span className="text-emerald-700">
+                              ₹{Number(annualDiscountInfo.grand_total_with_penalty || annualDiscountInfo.net_payable).toLocaleString('en-IN')}
+                            </span>
+                          </div>
+                          <p className="text-[10px] text-amber-800 italic">
+                            Full-year tuition will be cleared on the student's ledger with automated credit to Account 4090.
+                          </p>
+                        </div>
+                      ) : null}
+                    </div>
+                  )}
                 </div>
 
                 <button
@@ -1453,6 +1562,8 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
                                 ? 'bg-emerald-50/30 hover:bg-emerald-50/60'
                                 : entry.type === 'PENALTY'
                                 ? 'bg-amber-50/30 hover:bg-amber-50/60'
+                                : entry.type === 'ACTIVITY_FEE'
+                                ? 'bg-purple-50/30 hover:bg-purple-50/60'
                                 : 'hover:bg-slate-50'
                             }
                           >
@@ -1476,6 +1587,8 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
                                     ? 'bg-emerald-100 text-emerald-800'
                                     : entry.type === 'PENALTY'
                                     ? 'bg-amber-100 text-amber-800'
+                                    : entry.type === 'ACTIVITY_FEE'
+                                    ? 'bg-purple-100 text-purple-800'
                                     : 'bg-blue-100 text-blue-800'
                                 }`}
                               >
@@ -1625,6 +1738,12 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
                   <span className="text-slate-500">Cash Received:</span>
                   <span className="font-bold text-emerald-700">₹{Number(verifiedReceipt.amount_paid).toLocaleString('en-IN')}</span>
                 </div>
+                {verifiedReceipt.discount_amount && Number(verifiedReceipt.discount_amount) > 0 && (
+                  <div className="flex justify-between text-amber-700 bg-amber-50 p-1.5 rounded-lg border border-amber-200">
+                    <span className="font-semibold">10% Advance Discount:</span>
+                    <span className="font-bold">-₹{Number(verifiedReceipt.discount_amount).toLocaleString('en-IN')}</span>
+                  </div>
+                )}
                 <div className="flex justify-between">
                   <span className="text-slate-500">New Due Balance:</span>
                   <span className="font-bold text-slate-900">

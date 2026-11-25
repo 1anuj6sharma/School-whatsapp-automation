@@ -1451,21 +1451,32 @@ export const AccountsPage = ({ showToast, initialSubTab = 'COA', standaloneMode 
                               <tr key={idx} className="hover:bg-slate-50 transition-colors">
                                 <td className="py-2.5 px-3 text-slate-600 font-mono text-[11px]">
                                   {row.date}
+                                  {row.time && <span className="block text-[10px] text-slate-400 font-normal">{row.time}</span>}
                                 </td>
                                 <td className="py-2.5 px-3 font-mono font-bold text-emerald-700 text-[11px]">
-                                  {row.receipt_number || row.entry_number || '—'}
+                                  {row.reference_no || row.receipt_number || row.entry_number || '—'}
                                 </td>
                                 <td className="py-2.5 px-3 text-slate-800">
-                                  {row.description}
+                                  <div className="font-medium">{row.particulars || row.description || '—'}</div>
+                                  {row.type === 'ACTIVITY_FEE' && (
+                                    <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-bold bg-purple-50 text-purple-700 border border-purple-200 mt-0.5">
+                                      Activity Fee
+                                    </span>
+                                  )}
+                                  {row.type === 'PENALTY' && (
+                                    <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-bold bg-amber-50 text-amber-700 border border-amber-200 mt-0.5">
+                                      Late Fee Penalty
+                                    </span>
+                                  )}
                                 </td>
                                 <td className="py-2.5 px-3 text-right font-mono text-slate-800">
-                                  {parseFloat(row.debit) > 0 ? formatINR(row.debit) : '—'}
+                                  {parseFloat(row.debit || 0) > 0 ? formatINR(row.debit) : '—'}
                                 </td>
                                 <td className="py-2.5 px-3 text-right font-mono text-emerald-700 font-bold">
-                                  {parseFloat(row.credit) > 0 ? formatINR(row.credit) : '—'}
+                                  {parseFloat(row.credit || 0) > 0 ? formatINR(row.credit) : '—'}
                                 </td>
                                 <td className="py-2.5 px-3 text-right font-mono font-bold text-slate-900">
-                                  {formatINR(row.running_balance)}
+                                  {formatINR(row.balance || row.running_balance || 0)}
                                 </td>
                               </tr>
                             ))

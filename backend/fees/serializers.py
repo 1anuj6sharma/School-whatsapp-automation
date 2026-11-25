@@ -1,5 +1,9 @@
+from django.utils import timezone
 from rest_framework import serializers
-from .models import FeeClass, FeeStudent, FeeSlab, Account, JournalEntry, JournalItem, FeePaymentSession
+from .models import (
+    FeeClass, FeeStudent, FeeSlab, Account, JournalEntry, JournalItem,
+    FeePaymentSession, ActivityFee, CashDrawerClosing
+)
 
 
 class FeeClassSerializer(serializers.ModelSerializer):
@@ -120,7 +124,8 @@ class FeePaymentSessionSerializer(serializers.ModelSerializer):
         model = FeePaymentSession
         fields = [
             "id", "session_id", "student_id", "student_name", "class_name",
-            "amount", "parent_phone", "quarter", "academic_year", "status",
+            "amount", "gross_amount", "discount_amount", "is_annual_advance",
+            "parent_phone", "quarter", "academic_year", "status",
             "receipt_number", "otp_expires_at", "collected_by", "created_at"
         ]
         read_only_fields = [
@@ -131,3 +136,38 @@ class FeePaymentSessionSerializer(serializers.ModelSerializer):
         if not obj.student or not obj.student.fee_class:
             return "General Class"
         return f"{obj.student.fee_class.name} ({obj.student.fee_class.section})" if obj.student.fee_class.section else obj.student.fee_class.name
+
+
+class ActivityFeeSerializer(serializers.ModelSerializer):
+    classes = FeeClassSerializer(many=True, read_only=True)
+    class_ids = serializers.PrimaryKeyRelatedField(
+        many=True, queryset=FeeClass.objects.all(), write_only=True, source="classes", required=False
+    )
+    due_date = serializers.DateField(required=False, default=timezone.now)
+    target_students_count = serializers.SerializerMethodField()
+
+    class Meta:
+        model = ActivityFee
+        fields = [
+            "id", "title", "description", "academic_year", "amount", "due_date",
+            "classes", "class_ids", "is_posted", "posted_at", "posted_by",
+            "target_students_count", "created_at", "updated_at"
+        ]
+        read_only_fields = ["is_posted", "posted_at", "posted_by", "created_at", "updated_at"]
+
+    def get_target_students_count(self, obj):
+        class_ids = obj.classes.values_list("id", flat=True)
+        return FeeStudent.objects.filter(fee_class_id__in=class_ids, is_active=True).count()
+
+
+class CashDrawerClosingSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = CashDrawerClosing
+        fields = [
+            "id", "date", "academic_year", "opening_balance", "system_cash_collected",
+            "system_online_collected", "total_receipts_count", "total_discounts_granted",
+            "physical_cash_counted", "denominations", "variance", "status",
+            "operator_name", "closing_notes", "principal_signed_by", "principal_remarks",
+            "signed_at", "created_at", "updated_at"
+        ]
+        read_only_fields = ["created_at", "updated_at"]

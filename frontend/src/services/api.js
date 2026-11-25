@@ -717,6 +717,87 @@ export const api = {
     const res = await fetch(url.pathname + url.search);
     return handleResponse(res);
   },
+
+  // ─── PHASE 2: Extracurricular Activities, 10% Discount, Cash Drawer ───────
+  async getAnnualAdvanceDiscount(studentId, params = {}) {
+    const url = new URL(`${API_BASE}/api/fees/operator/annual-discount/${studentId}`, window.location.origin);
+    Object.keys(params).forEach(k => {
+      if (params[k] !== undefined && params[k] !== null && params[k] !== '') url.searchParams.append(k, params[k]);
+    });
+    const res = await fetch(url.pathname + url.search);
+    return handleResponse(res);
+  },
+
+  async getActivityFees(academicYear = '2026-2027') {
+    const res = await fetch(`${API_BASE}/api/fees/management/activities?academic_year=${encodeURIComponent(academicYear)}`);
+    return handleResponse(res);
+  },
+
+  async createActivityFee(data) {
+    const res = await fetch(`${API_BASE}/api/fees/management/activities`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(data),
+    });
+    return handleResponse(res);
+  },
+
+  async updateActivityFee(id, data) {
+    const res = await fetch(`${API_BASE}/api/fees/management/activities/${id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(data),
+    });
+    return handleResponse(res);
+  },
+
+  async deleteActivityFee(id) {
+    const res = await fetch(`${API_BASE}/api/fees/management/activities/${id}`, {
+      method: 'DELETE',
+    });
+    return handleResponse(res);
+  },
+
+  async postActivityFee(id, data = {}) {
+    const res = await fetch(`${API_BASE}/api/fees/management/activities/${id}/post`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(data),
+    });
+    return handleResponse(res);
+  },
+
+  async getCashDrawerSummary(params = {}) {
+    const url = new URL(`${API_BASE}/api/fees/cash-drawer/summary`, window.location.origin);
+    Object.keys(params).forEach(k => {
+      if (params[k] !== undefined && params[k] !== null && params[k] !== '') url.searchParams.append(k, params[k]);
+    });
+    const res = await fetch(url.pathname + url.search);
+    return handleResponse(res);
+  },
+
+  async submitCashDrawerClosing(data) {
+    const res = await fetch(`${API_BASE}/api/fees/cash-drawer/close`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(data),
+    });
+    return handleResponse(res);
+  },
+
+  async signCashDrawerClosing(id, data) {
+    const res = await fetch(`${API_BASE}/api/fees/cash-drawer/${id}/sign`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(data),
+    });
+    return handleResponse(res);
+  },
+
+  async getCashDrawerHistory(academicYear = '2026-2027') {
+    const res = await fetch(`${API_BASE}/api/fees/cash-drawer/history?academic_year=${encodeURIComponent(academicYear)}`);
+    return handleResponse(res);
+  },
 };
 
 export default api;

@@ -235,6 +235,9 @@ class FeePaymentSession(models.Model):
         FeeStudent, on_delete=models.CASCADE, related_name="payment_sessions"
     )
     amount = models.DecimalField(max_digits=10, decimal_places=2)
+    gross_amount = models.DecimalField(max_digits=10, decimal_places=2, default=0.00, help_text="Amount before discount")
+    discount_amount = models.DecimalField(max_digits=10, decimal_places=2, default=0.00, help_text="10% annual advance discount")
+    is_annual_advance = models.BooleanField(default=False, help_text="True if 10% annual advance discount applied")
     otp_code = models.CharField(max_length=6)
     parent_phone = models.CharField(max_length=20)
     quarter = models.CharField(max_length=10, default="Q1")
@@ -259,3 +262,79 @@ class FeePaymentSession(models.Model):
 
     def __str__(self):
         return f"Payment #{self.session_id} - ₹{self.amount} ({self.status})"
+
+
+# ─── 7. PHASE 2: Extracurricular Activity & Event Fees ────────────────────────
+
+class ActivityFee(models.Model):
+    """
+    Class-wise Activity and Event Fee Head (e.g. Annual Sports Day, Science Exhibition, Picnic).
+    Charges are debited to student accounts (1100-xxx) and credited to 4020 Activity & Event Fee Revenue.
+    """
+    title = models.CharField(max_length=200, help_text="e.g. Annual Sports Day 2026, Science Fair")
+    description = models.TextField(blank=True, default="")
+    academic_year = models.CharField(max_length=20, default="2026-2027", db_index=True)
+    amount = models.DecimalField(max_digits=10, decimal_places=2, default=0.00, help_text="Fee per student")
+    due_date = models.DateField(default=timezone.now, db_index=True)
+    classes = models.ManyToManyField(
+        FeeClass, related_name="activity_fees", blank=True,
+        help_text="Target classes charged for this activity"
+    )
+    is_posted = models.BooleanField(default=False, help_text="Whether fee has been posted to student ledgers")
+    posted_at = models.DateTimeField(null=True, blank=True)
+    posted_by = models.CharField(max_length=150, default="Admin", blank=True)
+    created_at = models.DateTimeField(default=timezone.now)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "fee_activity_fees"
+        verbose_name = "Activity / Event Fee"
+        verbose_name_plural = "Activity / Event Fees"
+        ordering = ["-due_date", "-id"]
+
+    def __str__(self):
+        return f"{self.title} - ₹{self.amount} ({self.academic_year})"
+
+
+# ─── 8. PHASE 2: Day-End Cash Drawer Closing Report for Principal ─────────────
+
+class CashDrawerClosing(models.Model):
+    """
+    Day-End Cash Drawer Closing Report for Principal oversight.
+    Reconciles physical counter cash vs verified system receipts.
+    """
+    STATUS_CHOICES = [
+        ("DRAFT", "Draft"),
+        ("SUBMITTED", "Submitted to Principal"),
+        ("APPROVED", "Approved by Principal"),
+        ("FLAGGED", "Discrepancy Flagged"),
+    ]
+
+    date = models.DateField(default=timezone.now, db_index=True)
+    academic_year = models.CharField(max_length=20, default="2026-2027")
+    opening_balance = models.DecimalField(max_digits=12, decimal_places=2, default=0.00)
+    system_cash_collected = models.DecimalField(max_digits=12, decimal_places=2, default=0.00)
+    system_online_collected = models.DecimalField(max_digits=12, decimal_places=2, default=0.00)
+    total_receipts_count = models.IntegerField(default=0)
+    total_discounts_granted = models.DecimalField(max_digits=12, decimal_places=2, default=0.00)
+    physical_cash_counted = models.DecimalField(max_digits=12, decimal_places=2, default=0.00)
+    denominations = models.JSONField(default=dict, blank=True, help_text="Count per note: 500, 200, 100, 50, 20, 10, coins")
+    variance = models.DecimalField(max_digits=12, decimal_places=2, default=0.00, help_text="physical_cash - expected_cash")
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default="SUBMITTED")
+    operator_name = models.CharField(max_length=150, default="Fee Counter Operator")
+    closing_notes = models.TextField(blank=True, default="")
+    principal_signed_by = models.CharField(max_length=150, blank=True, null=True)
+    principal_remarks = models.TextField(blank=True, default="")
+    signed_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(default=timezone.now)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "fee_cash_drawer_closings"
+        verbose_name = "Cash Drawer Closing"
+        verbose_name_plural = "Cash Drawer Closings"
+        ordering = ["-date", "-id"]
+        unique_together = ("date", "academic_year")
+
+    def __str__(self):
+        return f"Drawer Closing: {self.date} - Cash: ₹{self.system_cash_collected} (Status: {self.status})"

@@ -10,10 +10,14 @@ from django.db.models import Sum, Count, Q
 from django.db import transaction
 from decimal import Decimal
 
-from .models import FeeClass, FeeStudent, FeeSlab, Account, JournalEntry, JournalItem, FeePaymentSession
+from .models import (
+    FeeClass, FeeStudent, FeeSlab, Account, JournalEntry, JournalItem,
+    FeePaymentSession, ActivityFee, CashDrawerClosing
+)
 from .serializers import (
     FeeClassSerializer, FeeStudentSerializer, FeeSlabSerializer, AccountSerializer,
-    JournalEntrySerializer, JournalItemSerializer, FeePaymentSessionSerializer
+    JournalEntrySerializer, JournalItemSerializer, FeePaymentSessionSerializer,
+    ActivityFeeSerializer, CashDrawerClosingSerializer
 )
 from .services import (
     ensure_default_accounts,
@@ -25,7 +29,12 @@ from .services import (
     verify_counter_payment_otp_and_commit,
     record_offline_direct_payment,
     post_journal_entry,
-    get_or_create_student_receivable_account
+    get_or_create_student_receivable_account,
+    calculate_annual_advance_discount,
+    post_activity_fee_to_classes,
+    get_cash_drawer_day_summary,
+    record_cash_drawer_closing,
+    principal_sign_cash_drawer
 )
 from api.services.whatsapp_service import whatsapp_service
 from api.utils.logger import logger
@@ -997,6 +1006,9 @@ class OperatorSendCashPaymentOTPView(APIView):
         operator_name = request.data.get("operator_name", "Counter Operator")
         payment_date = request.data.get("payment_date")
         waive_penalty = bool(request.data.get("waive_penalty", False))
+        is_annual_advance = bool(request.data.get("is_annual_advance", False))
+        discount_amount = request.data.get("discount_amount", 0)
+        gross_amount = request.data.get("gross_amount", None)
 
         if not student_id or not amount:
             return Response({"error": "student_id and amount are required."}, status=status.HTTP_400_BAD_REQUEST)
@@ -1015,7 +1027,10 @@ class OperatorSendCashPaymentOTPView(APIView):
                 quarter=quarter,
                 academic_year=academic_year,
                 payment_date=payment_date,
-                waive_penalty=waive_penalty
+                waive_penalty=waive_penalty,
+                is_annual_advance=is_annual_advance,
+                discount_amount=Decimal(str(discount_amount or 0)),
+                gross_amount=Decimal(str(gross_amount)) if gross_amount is not None else None
             )
 
             # Local Indian Standard Time (IST) formatting
@@ -1221,6 +1236,9 @@ class OperatorRecordOfflinePaymentView(APIView):
         waive_raw = request.data.get("waive_penalty")
         waive_penalty = True if waive_raw is None else (str(waive_raw).lower() in ("true", "1", "yes"))
         operator_name = request.data.get("operator_name", "Fee Counter Operator")
+        is_annual_advance = bool(request.data.get("is_annual_advance", False))
+        discount_amount = request.data.get("discount_amount", 0)
+        gross_amount = request.data.get("gross_amount", None)
 
         if not student_id or not amount:
             return Response({"error": "student_id and amount are required."}, status=status.HTTP_400_BAD_REQUEST)
@@ -1235,7 +1253,10 @@ class OperatorRecordOfflinePaymentView(APIView):
                 payment_mode=payment_mode,
                 offline_receipt_number=receipt_number,
                 waive_penalty=waive_penalty,
-                operator_name=operator_name
+                operator_name=operator_name,
+                is_annual_advance=is_annual_advance,
+                discount_amount=Decimal(str(discount_amount or 0)),
+                gross_amount=Decimal(str(gross_amount)) if gross_amount is not None else None
             )
 
             student = session.student
@@ -1339,6 +1360,42 @@ class OperatorStudentPassbookView(APIView):
                         "status": "BILLED"
                     })
 
+            # 1b. Activity & Event Fee debits
+            activity_entries = JournalEntry.objects.filter(
+                academic_year=academic_year,
+                reference_type="ACTIVITY_FEE",
+                items__student_id=student.id
+            ).distinct().order_by("date", "id")
+
+            for act_je in activity_entries:
+                item = act_je.items.filter(student_id=student.id, debit__gt=0).first()
+                if item:
+                    je_date = act_je.date
+                    event_dt = timezone.datetime.combine(
+                        je_date, 
+                        timezone.datetime.min.time(), 
+                        tzinfo=timezone.get_current_timezone()
+                    ).replace(hour=10, minute=0)
+                    
+                    particulars = act_je.narration
+                    if "[Activity" in particulars:
+                        particulars = particulars.split("[Activity")[0].strip()
+
+                    events.append({
+                        "sort_key": event_dt,
+                        "date": je_date.strftime("%d-%b-%Y"),
+                        "time": "10:00 AM",
+                        "quarter": act_je.quarter or "EVENT",
+                        "particulars": particulars,
+                        "reference_no": act_je.entry_number,
+                        "type": "ACTIVITY_FEE",
+                        "debit": item.debit,
+                        "credit": Decimal("0.00"),
+                        "payment_mode": "Event Charge",
+                        "handled_by": act_je.created_by or "Admin",
+                        "status": "BILLED"
+                    })
+
             # 2. Payment entries from verified FeePaymentSession
             sessions = FeePaymentSession.objects.filter(
                 student_id=student.id,
@@ -1405,11 +1462,14 @@ class OperatorStudentPassbookView(APIView):
                     "particulars": ev["particulars"],
                     "description": ev["particulars"],
                     "reference_no": ev["reference_no"],
+                    "receipt_number": ev["reference_no"],
+                    "entry_number": ev["reference_no"],
                     "voucher_number": ev["reference_no"],
                     "type": ev["type"],
                     "debit": str(ev["debit"]),
                     "credit": str(ev["credit"]),
                     "running_balance": str(running_bal),
+                    "balance": str(running_bal),
                     "payment_mode": ev["payment_mode"],
                     "handled_by": ev["handled_by"],
                     "status": ev["status"],
@@ -1447,3 +1507,170 @@ class OperatorStudentPassbookView(APIView):
         except Exception as e:
             logger.error(f"[Passbook Error] {e}", exc_info=True)
             return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# 4. PHASE 2: EXTRACURRICULAR ACTIVITIES, 10% ADVANCE DISCOUNT, CASH DRAWER
+# ═══════════════════════════════════════════════════════════════════════════════
+
+class AnnualAdvanceDiscountCalculationView(APIView):
+    """
+    Operator API: Calculates 10% upfront annual advance payment discount for a student.
+    Returns: annual_tuition, already_paid, remaining_tuition, discount_amount, net_payable.
+    """
+    def get(self, request, student_id):
+        academic_year = request.query_params.get("academic_year", "2026-2027")
+        try:
+            data = calculate_annual_advance_discount(student_id, academic_year=academic_year)
+            return Response(data, status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+
+class ActivityFeeListCreateView(APIView):
+    """
+    Management API: List and create class-wise Activity / Event Fees.
+    """
+    def get(self, request):
+        academic_year = request.query_params.get("academic_year", "2026-2027")
+        qs = ActivityFee.objects.prefetch_related("classes").filter(academic_year=academic_year)
+        serializer = ActivityFeeSerializer(qs, many=True)
+        return Response(serializer.data, status=status.HTTP_200_OK)
+
+    def post(self, request):
+        serializer = ActivityFeeSerializer(data=request.data)
+        if serializer.is_valid():
+            activity = serializer.save()
+            return Response(ActivityFeeSerializer(activity).data, status=status.HTTP_201_CREATED)
+        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+
+
+class ActivityFeeDetailView(APIView):
+    """
+    Management API: Retrieve, update, or delete an Activity / Event Fee.
+    """
+    def get(self, request, pk):
+        activity = get_object_or_404(ActivityFee.objects.prefetch_related("classes"), pk=pk)
+        return Response(ActivityFeeSerializer(activity).data, status=status.HTTP_200_OK)
+
+    def patch(self, request, pk):
+        activity = get_object_or_404(ActivityFee, pk=pk)
+        if activity.is_posted:
+            return Response(
+                {"error": "Cannot edit an activity fee that has already been posted to student ledgers."},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+        serializer = ActivityFeeSerializer(activity, data=request.data, partial=True)
+        if serializer.is_valid():
+            serializer.save()
+            return Response(ActivityFeeSerializer(activity).data, status=status.HTTP_200_OK)
+        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+
+    def delete(self, request, pk):
+        activity = get_object_or_404(ActivityFee, pk=pk)
+        if activity.is_posted:
+            return Response(
+                {"error": "Cannot delete an activity fee that has already been posted. Please reverse postings first."},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+        activity.delete()
+        return Response({"message": "Activity fee deleted successfully."}, status=status.HTTP_200_OK)
+
+
+class ActivityFeePostView(APIView):
+    """
+    Management API: Post class-wise activity fee to all active students in assigned classes.
+    Double-Entry: Debit Student Receivables (1100-xxx) / Credit 4020 Activity Revenue.
+    """
+    def post(self, request, pk):
+        operator_name = request.data.get("operator_name", "School Administrator")
+        try:
+            result = post_activity_fee_to_classes(pk, operator_name=operator_name)
+            return Response(result, status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+
+class CashDrawerSummaryView(APIView):
+    """
+    Principal / Operator API: Day-End Cash Drawer summary & reconciliation for a specific date.
+    Calculates: opening balance, system physical cash collected, online/bank collections,
+    receipts list, discounts granted, and expected cash in drawer.
+    """
+    def get(self, request):
+        date_str = request.query_params.get("date")
+        academic_year = request.query_params.get("academic_year", "2026-2027")
+        try:
+            summary = get_cash_drawer_day_summary(date_val=date_str, academic_year=academic_year)
+            return Response(summary, status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+
+class CashDrawerCloseView(APIView):
+    """
+    Operator API: Submits or updates the day-end cash drawer closing report.
+    Reconciles physical cash counted against system cash.
+    """
+    def post(self, request):
+        date_val = request.data.get("date")
+        physical_cash = request.data.get("physical_cash_counted")
+        denominations = request.data.get("denominations", {})
+        operator_name = request.data.get("operator_name", "Fee Counter Operator")
+        closing_notes = request.data.get("closing_notes", "")
+        academic_year = request.data.get("academic_year", "2026-2027")
+
+        if physical_cash is None:
+            return Response({"error": "physical_cash_counted is required."}, status=status.HTTP_400_BAD_REQUEST)
+
+        try:
+            closing, summary = record_cash_drawer_closing(
+                date_val=date_val,
+                physical_cash_counted=physical_cash,
+                denominations=denominations,
+                operator_name=operator_name,
+                closing_notes=closing_notes,
+                academic_year=academic_year
+            )
+            return Response({
+                "message": f"Cash drawer for {closing.date.strftime('%d-%b-%Y')} submitted successfully.",
+                "closing": CashDrawerClosingSerializer(closing).data,
+                "summary": summary
+            }, status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+
+class CashDrawerSignView(APIView):
+    """
+    Principal API: Principal signs, approves, or flags a day-end cash drawer closing report.
+    """
+    def post(self, request, pk):
+        principal_name = request.data.get("principal_name", "Principal")
+        principal_remarks = request.data.get("principal_remarks", "")
+        report_status = request.data.get("status", "APPROVED")
+
+        try:
+            closing = principal_sign_cash_drawer(
+                closing_id=pk,
+                principal_name=principal_name,
+                remarks=principal_remarks,
+                status=report_status
+            )
+            return Response({
+                "message": f"Cash drawer closing #{closing.id} {closing.status.lower()} successfully by {closing.principal_signed_by}.",
+                "closing": CashDrawerClosingSerializer(closing).data
+            }, status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+
+class CashDrawerHistoryView(APIView):
+    """
+    Principal / Audit API: History of Day-End Cash Drawer Closings.
+    """
+    def get(self, request):
+        academic_year = request.query_params.get("academic_year", "2026-2027")
+        closings = CashDrawerClosing.objects.filter(academic_year=academic_year).order_by("-date", "-id")
+        serializer = CashDrawerClosingSerializer(closings, many=True)
+        return Response(serializer.data, status=status.HTTP_200_OK)

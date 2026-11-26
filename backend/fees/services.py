@@ -581,14 +581,15 @@ def get_all_students_quarterly_defaulters(academic_year="2026-2027", class_id=No
             t_pen = Decimal(target["penalty"])
             t_overdue = target["is_overdue"]
 
-            if t_due <= 0:
+            effective_quarter_total = t_due + act_due
+            if effective_quarter_total <= 0:
                 continue
             if only_late and not t_overdue:
                 continue
 
             if t_overdue:
                 overdue_students_count += 1
-            total_outstanding_dues += t_due
+            total_outstanding_dues += effective_quarter_total
             total_penalties += t_pen
 
             results.append({
@@ -600,12 +601,37 @@ def get_all_students_quarterly_defaulters(academic_year="2026-2027", class_id=No
                 "quarter": quarter,
                 "quarter_name": target["name"],
                 "cutoff_date": target["cutoff_date"],
-                "base_due": str(t_due),
+                "base_due": str(effective_quarter_total),
+                "tuition_due": str(t_due),
+                "activity_fee_due": str(act_due),
                 "late_penalty": str(t_pen),
                 "penalty_reason": target["penalty_reason"] or ("On Time (Within Cutoff)" if not t_overdue else "Late Fee Applied"),
-                "total_payable": str(t_due + t_pen),
+                "total_payable": str(effective_quarter_total + t_pen),
                 "is_overdue": t_overdue,
                 "status": target["status"],
+                "quarters_breakdown": st_quarters,
+            })
+        elif quarter in ("ACTIVITY", "ACTIVITIES", "EVENT"):
+            if act_due <= 0:
+                continue
+            total_outstanding_dues += act_due
+            results.append({
+                "student_id": st.id,
+                "student_name": st.student_name,
+                "parent_name": st.parent_name or "",
+                "whatsapp_number": st.whatsapp_number or "",
+                "class_name": cls_name,
+                "quarter": "ACTIVITY",
+                "quarter_name": "Activity & Event Fees",
+                "cutoff_date": "",
+                "base_due": str(act_due),
+                "tuition_due": "0.00",
+                "activity_fee_due": str(act_due),
+                "late_penalty": "0.00",
+                "penalty_reason": "Extracurricular activity & event charges",
+                "total_payable": str(act_due),
+                "is_overdue": False,
+                "status": "DUE",
                 "quarters_breakdown": st_quarters,
             })
         elif quarter in ("ANNUAL", "ALL_YEAR", "FULL_YEAR"):

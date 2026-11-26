@@ -929,32 +929,81 @@ class OperatorStudentFeeSummaryView(APIView):
                 q_it["penalty_reason"] = "Late fee waived (On-time offline / pre-portal payment)"
                 q_it["total_with_penalty"] = q_it["due"]
 
+        # Activity Fee Due for this student
+        act_info = breakdown.get("activity_fees", {})
+        act_billed = Decimal(str(act_info.get("billed", "0.00")))
+        act_paid = Decimal(str(act_info.get("paid", "0.00")))
+        act_due = Decimal(str(act_info.get("due", "0.00")))
+
+        # Fetch detailed activity fee line items
+        activity_items = JournalItem.objects.filter(
+            student_id=student.id,
+            journal_entry__academic_year=academic_year,
+            journal_entry__reference_type="ACTIVITY_FEE"
+        ).select_related("journal_entry").order_by("journal_entry__date", "journal_entry__id")
+
+        activity_items_list = []
+        for it in activity_items:
+            narration = it.journal_entry.narration or ""
+            title = narration
+            if "billed for" in title:
+                title = title.split("billed for")[0]
+            if "Activity Fee:" in title:
+                title = title.replace("Activity Fee:", "")
+            title = title.strip()
+            activity_items_list.append({
+                "entry_number": it.journal_entry.entry_number,
+                "title": title or "Activity Fee",
+                "amount": str(it.debit),
+                "date": it.journal_entry.date.strftime("%d-%b-%Y")
+            })
+
         # Quarter-specific calculations
         target_q = (quarter or "").upper()
         if target_q in ("ANNUAL", "ALL", "FULL_YEAR"):
             quarter_base_due = breakdown["total_base_due"]
             quarter_penalty = breakdown["total_penalty"]
             quarter_payable = breakdown["grand_total_payable"]
-            quarter_name = "Annual / Full Year (Q3 & Q4)"
+            quarter_name = "Annual / Full Year (Q3 & Q4 + Activity)" if act_due > 0 else "Annual / Full Year (Q3 & Q4)"
             penalty_reason = breakdown["penalty_reason"]
+            tuition_due = max(Decimal("0.00"), quarter_base_due - act_due)
         elif target_q in ("TILL_NOW", "CURRENT", "ACTIVE"):
             quarter_base_due = breakdown["due_till_now"]
             quarter_penalty = breakdown["total_penalty"]
             quarter_payable = breakdown["due_till_now"] + breakdown["total_penalty"]
-            quarter_name = "Till Now Due (All Commenced Quarters)"
+            quarter_name = "Till Now Due (All Commenced Quarters + Activity)" if act_due > 0 else "Till Now Due (All Commenced Quarters)"
             penalty_reason = breakdown["penalty_reason"]
+            tuition_due = max(Decimal("0.00"), quarter_base_due - act_due)
+        elif target_q in ("ACTIVITY", "ACTIVITIES", "EVENT"):
+            quarter_base_due = act_due
+            quarter_penalty = Decimal("0.00")
+            quarter_payable = act_due
+            quarter_name = "Extracurricular Activity & Event Fees"
+            penalty_reason = "Activity fees billed for school events"
+            tuition_due = Decimal("0.00")
         else:
             q_item = next((item for item in breakdown["quarters"] if item["quarter"] == target_q), None)
-            quarter_base_due = q_item["due"] if q_item else Decimal("0.00")
+            tuition_due = q_item["due"] if q_item else Decimal("0.00")
             quarter_penalty = q_item["penalty"] if q_item else Decimal("0.00")
-            quarter_payable = quarter_base_due + quarter_penalty
-            quarter_name = q_item["name"] if q_item else target_q
+            if waive_penalty:
+                quarter_penalty = Decimal("0.00")
+            quarter_base_due = tuition_due
+            quarter_payable = tuition_due + act_due + quarter_penalty
+            base_q_name = q_item["name"] if q_item else target_q
+            quarter_name = f"{base_q_name} + Activity Fees" if act_due > 0 else base_q_name
             penalty_reason = q_item["penalty_reason"] if (q_item and q_item["penalty_reason"]) else breakdown["penalty_reason"]
 
         if waive_penalty:
             quarter_penalty = Decimal("0.00")
             penalty_reason = "Late fee waived (On-time offline / pre-portal payment)"
-            quarter_payable = quarter_base_due
+            if target_q in ("ANNUAL", "ALL", "FULL_YEAR"):
+                quarter_payable = breakdown["total_base_due"]
+            elif target_q in ("TILL_NOW", "CURRENT", "ACTIVE"):
+                quarter_payable = breakdown["due_till_now"]
+            elif target_q in ("ACTIVITY", "ACTIVITIES", "EVENT"):
+                quarter_payable = act_due
+            else:
+                quarter_payable = tuition_due + act_due
 
         # Keep FeeStudent table's fees_due column in sync with the live ledger
         if student.fees_due != breakdown["due_till_now"]:
@@ -969,6 +1018,14 @@ class OperatorStudentFeeSummaryView(APIView):
             "whatsapp_number": student.whatsapp_number,
             "class_name": cls_display,
             "current_due": str(quarter_base_due),
+            "tuition_due": str(tuition_due),
+            "activity_fee_due": str(act_due),
+            "activity_fees": {
+                "billed": str(act_billed),
+                "paid": str(act_paid),
+                "due": str(act_due),
+                "items": activity_items_list,
+            },
             "total_ledger_due": str(breakdown["due_till_now"]),
             "annual_ledger_due": str(breakdown["total_base_due"]),
             "quarter_base_due": str(quarter_base_due),
@@ -1142,8 +1199,10 @@ class OperatorVerifyPaymentOTPView(APIView):
             quarter_penalty = q_item["penalty"] if q_item else Decimal("0.00")
 
             is_waived = bool(waive_penalty) if waive_penalty is not None else ("WAIVE:1" in (session.collected_by or ""))
+            act_info = breakdown.get("activity_fees", {})
+            act_due = Decimal(str(act_info.get("due", "0.00")))
 
-            remaining_bal = quarter_due if (quarter_due > 0 and session.quarter not in ("ANNUAL", "ALL", "TILL_NOW")) else breakdown["due_till_now"]
+            remaining_bal = (quarter_due + act_due) if (session.quarter not in ("ANNUAL", "ALL", "TILL_NOW")) else breakdown["due_till_now"]
             late_penalty = Decimal("0.00") if is_waived else (quarter_penalty if (quarter_due > 0 and session.quarter not in ("ANNUAL", "ALL", "TILL_NOW")) else breakdown["total_penalty"])
             total_due_with_late_fees = remaining_bal + late_penalty
 

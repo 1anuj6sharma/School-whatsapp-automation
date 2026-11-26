@@ -721,6 +721,8 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
                       <span className="text-[10px] text-slate-400 block">
                         {(isSelected && Number(feeSummary?.penalty?.amount || 0) > 0) || (Number(st.late_penalty || 0) > 0)
                           ? 'Due + Late Fee'
+                          : (isSelected && Number(feeSummary?.activity_fee_due || 0) > 0) || Number(st.activity_fee_due || 0) > 0
+                          ? 'Due + Activity'
                           : `${selectedQuarter} Due`}
                       </span>
                     </div>
@@ -795,11 +797,15 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
               </div>
 
               {/* Due & Penalty Breakdown Cards */}
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div className="p-3 rounded-xl border border-slate-200 bg-white">
                   <div className="flex items-center justify-between">
                     <span className="text-[11px] font-medium text-slate-500 block">
-                      {selectedQuarter === 'ANNUAL' ? 'Annual Ledger Due (Full Year):' : `Ledger Due (${feeSummary.quarter_name || selectedQuarter}):`}
+                      {selectedQuarter === 'ANNUAL'
+                        ? 'Annual Tuition Due:'
+                        : selectedQuarter === 'ACTIVITY'
+                        ? 'Tuition Fee Due:'
+                        : `Tuition Due (${feeSummary.selected_quarter || selectedQuarter}):`}
                     </span>
                     {feeSummary.annual_ledger_due && selectedQuarter !== 'ANNUAL' && (
                       <span className="text-[10px] text-slate-400 font-semibold" title="Full Academic Year Dues">
@@ -809,13 +815,30 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
                   </div>
                   <span className="text-base font-bold text-slate-900 flex items-center mt-0.5">
                     <IndianRupee className="w-4 h-4 text-slate-400" />
-                    <span>{Number(feeSummary.current_due).toLocaleString('en-IN')}</span>
+                    <span>{Number(feeSummary.tuition_due !== undefined ? feeSummary.tuition_due : feeSummary.current_due).toLocaleString('en-IN')}</span>
                   </span>
                   {selectedQuarter !== 'ANNUAL' && feeSummary.annual_ledger_due && (
                     <span className="text-[10px] text-emerald-700 font-medium block mt-1">
                       Active: ₹{Number(feeSummary.total_ledger_due || feeSummary.current_due).toLocaleString('en-IN')} till now
                     </span>
                   )}
+                </div>
+
+                <div className={`p-3 rounded-xl border ${Number(feeSummary.activity_fee_due || feeSummary.activity_fees?.due || 0) > 0 ? 'border-purple-200 bg-purple-50/50' : 'border-slate-200 bg-white'}`}>
+                  <div className="flex items-center justify-between">
+                    <span className={`text-[11px] font-bold ${Number(feeSummary.activity_fee_due || feeSummary.activity_fees?.due || 0) > 0 ? 'text-purple-900' : 'text-slate-500'}`}>
+                      Activity &amp; Event Fees:
+                    </span>
+                    <span className={`text-base font-bold flex items-center ${Number(feeSummary.activity_fee_due || feeSummary.activity_fees?.due || 0) > 0 ? 'text-purple-900' : 'text-slate-900'}`}>
+                      <IndianRupee className="w-4 h-4" />
+                      <span>{Number(feeSummary.activity_fee_due || feeSummary.activity_fees?.due || 0).toLocaleString('en-IN')}</span>
+                    </span>
+                  </div>
+                  <p className={`text-[10px] mt-1 line-clamp-1 ${Number(feeSummary.activity_fee_due || feeSummary.activity_fees?.due || 0) > 0 ? 'text-purple-700 font-medium' : 'text-slate-400'}`}>
+                    {Number(feeSummary.activity_fee_due || feeSummary.activity_fees?.due || 0) > 0
+                      ? `Billed: ₹${Number(feeSummary.activity_fees?.billed || 0).toLocaleString('en-IN')} • Due: ₹${Number(feeSummary.activity_fees?.due || 0).toLocaleString('en-IN')}`
+                      : 'No activity fees pending'}
+                  </p>
                 </div>
 
                 <div className={`p-3 rounded-xl border ${Number(feeSummary.penalty?.amount || 0) > 0 ? 'border-amber-200 bg-amber-50/50' : 'border-slate-200 bg-white'}`}>
@@ -885,6 +908,45 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
                 </div>
               )}
 
+              {/* Activity & Event Fees Breakdown Table */}
+              {feeSummary.activity_fees?.items && feeSummary.activity_fees.items.length > 0 && (
+                <div className="rounded-xl border border-purple-200 overflow-hidden bg-white">
+                  <div className="px-3 py-2 bg-purple-50/70 border-b border-purple-100 flex items-center justify-between">
+                    <span className="text-[11px] font-bold text-purple-900 flex items-center gap-1.5">
+                      <Sparkles className="w-3.5 h-3.5 text-purple-700" />
+                      <span>Extracurricular Activity &amp; Event Charges</span>
+                    </span>
+                    <span className="text-[10px] font-semibold text-purple-700">
+                      Total Activity Due: ₹{Number(feeSummary.activity_fees.due || feeSummary.activity_fee_due || 0).toLocaleString('en-IN')}
+                    </span>
+                  </div>
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left text-xs">
+                      <thead className="bg-purple-50/30 text-[10px] uppercase font-bold text-slate-500 border-b border-purple-100">
+                        <tr>
+                          <th className="py-2 px-3">Activity / Event Name</th>
+                          <th className="py-2 px-3">Date</th>
+                          <th className="py-2 px-3 font-mono">Ref No.</th>
+                          <th className="py-2 px-3 text-right">Fee Amount</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-purple-100/60 text-[11px]">
+                        {feeSummary.activity_fees.items.map((act, i) => (
+                          <tr key={i} className="hover:bg-purple-50/20">
+                            <td className="py-2 px-3 font-semibold text-slate-800">{act.title}</td>
+                            <td className="py-2 px-3 text-slate-500">{act.date}</td>
+                            <td className="py-2 px-3 font-mono text-purple-700 font-bold">{act.entry_number}</td>
+                            <td className="py-2 px-3 text-right font-mono font-bold text-slate-900">
+                              ₹{Number(act.amount).toLocaleString('en-IN')}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
+
               {/* Cash Collection Form */}
               <form onSubmit={handleInitiateCashPayment} className="p-4 rounded-xl border border-emerald-200 bg-emerald-50/40 space-y-3.5">
                 <div className="flex items-center justify-between">
@@ -911,9 +973,12 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
                       }}
                       className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-bold text-slate-800 outline-hidden cursor-pointer"
                     >
-                      <option value="Q3">Q3 (Oct - Dec) &bull; Current Active Quarter</option>
-                      <option value="TILL_NOW">Till Now Due (All Commenced: Q3)</option>
-                      <option value="ANNUAL">Pay Annually (Full Year Dues: Q3 &amp; Q4)</option>
+                      <option value="Q3">Q3 (Oct - Dec) {Number(feeSummary?.activity_fee_due || 0) > 0 ? '+ Activity Fees' : '• Current Active Quarter'}</option>
+                      <option value="TILL_NOW">Till Now Due (All Commenced: Q3 {Number(feeSummary?.activity_fee_due || 0) > 0 ? '+ Activity' : ''})</option>
+                      <option value="ANNUAL">Pay Annually (Full Year Dues: Q3 &amp; Q4 {Number(feeSummary?.activity_fee_due || 0) > 0 ? '+ Activity' : ''})</option>
+                      {Number(feeSummary?.activity_fee_due || 0) > 0 && (
+                        <option value="ACTIVITY">Activity &amp; Event Fees Only (₹{Number(feeSummary.activity_fee_due).toLocaleString('en-IN')})</option>
+                      )}
                       <option value="Q4">Q4 (Jan - Mar)</option>
                       <option value="Q1">Q1 (Apr - Jun) &bull; Pre-Portal Legacy</option>
                       <option value="Q2">Q2 (Jul - Sep) &bull; Pre-Portal Legacy</option>

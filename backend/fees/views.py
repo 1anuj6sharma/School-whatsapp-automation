@@ -34,7 +34,10 @@ from .services import (
     post_activity_fee_to_classes,
     get_cash_drawer_day_summary,
     record_cash_drawer_closing,
-    principal_sign_cash_drawer
+    principal_sign_cash_drawer,
+    sync_students_fees_due,
+    delete_fee_students_safely,
+    clear_fees_section_data
 )
 from api.services.whatsapp_service import whatsapp_service
 from api.utils.logger import logger
@@ -55,15 +58,6 @@ class ManagementFeeClassesView(APIView):
     """
     def get(self, request):
         classes = list(FeeClass.objects.annotate(student_count_annotated=Count("students")).all())
-        if not classes:
-            from api.models import Class as MarketingClass
-            for mc in MarketingClass.objects.all():
-                FeeClass.objects.get_or_create(
-                    name=mc.name,
-                    section=mc.section or "A",
-                    defaults={"description": f"Fee Class {mc.name}"}
-                )
-            classes = list(FeeClass.objects.annotate(student_count_annotated=Count("students")).all())
 
         import re
         def class_sort_key(c):
@@ -99,6 +93,43 @@ class ManagementFeeClassesView(APIView):
             defaults={"description": desc}
         )
         return Response(FeeClassSerializer(fc).data, status=status.HTTP_201_CREATED if created else status.HTTP_200_OK)
+
+
+class ManagementFeeClassesSyncView(APIView):
+    """
+    Management API: Explicitly copy/sync school classes into isolated FeeClass table.
+    Read-only on marketing Class table; does not modify WhatsApp Broadcast data.
+    """
+    def post(self, request):
+        from api.models import Class as MarketingClass
+        created_count = 0
+        for mc in MarketingClass.objects.all():
+            _, created = FeeClass.objects.get_or_create(
+                name=mc.name,
+                section=mc.section or "A",
+                defaults={"description": f"Fee Class {mc.name}"}
+            )
+            if created:
+                created_count += 1
+        return Response({
+            "success": True,
+            "created_count": created_count,
+            "message": f"Synced {created_count} school class(es) into Fee Classes."
+        }, status=status.HTTP_200_OK)
+
+
+class ManagementFeeClassDetailView(APIView):
+    """
+    Management API: Delete an individual FeeClass.
+    """
+    def delete(self, request, pk):
+        fee_cls = get_object_or_404(FeeClass, pk=pk)
+        cls_label = str(fee_cls)
+        fee_cls.delete()
+        return Response({
+            "success": True,
+            "message": f"Deleted Fee Class '{cls_label}'."
+        }, status=status.HTTP_200_OK)
 
 
 class ManagementFeeStudentsView(APIView):
@@ -178,11 +209,7 @@ class ManagementFeeStudentsView(APIView):
             return Response({"error": "student_id or student_ids required."}, status=status.HTTP_400_BAD_REQUEST)
         
         students = FeeStudent.objects.filter(id__in=student_ids)
-        with transaction.atomic():
-            FeePaymentSession.objects.filter(student__in=students).delete()
-            JournalItem.objects.filter(student__in=students).delete()
-            Account.objects.filter(student__in=students).delete()
-            deleted_count = students.delete()[0]
+        deleted_count = delete_fee_students_safely(students)
         
         return Response({
             "success": True,
@@ -377,11 +404,7 @@ class ManagementFeeStudentDetailView(APIView):
         except FeeStudent.DoesNotExist:
             return Response({"error": "Student not found."}, status=status.HTTP_404_NOT_FOUND)
 
-        with transaction.atomic():
-            FeePaymentSession.objects.filter(student=student).delete()
-            JournalItem.objects.filter(student=student).delete()
-            Account.objects.filter(student=student).delete()
-            student.delete()
+        delete_fee_students_safely(FeeStudent.objects.filter(pk=pk))
 
         return Response({"success": True, "message": "Fee student deleted successfully."})
 
@@ -401,11 +424,7 @@ class ManagementFeeStudentBulkDeleteView(APIView):
         if count == 0:
             return Response({"success": True, "deleted_count": 0, "message": "No matching students found."})
 
-        with transaction.atomic():
-            FeePaymentSession.objects.filter(student__in=students).delete()
-            JournalItem.objects.filter(student__in=students).delete()
-            Account.objects.filter(student__in=students).delete()
-            deleted_count = students.delete()[0]
+        deleted_count = delete_fee_students_safely(students)
 
         return Response({
             "success": True,
@@ -875,12 +894,25 @@ class ManagementJournalEntriesListView(APIView):
 
 class ManagementJournalEntryDetailView(APIView):
     """
-    Management API: Return single Journal Entry with all balanced legs.
+    Management API: Return or delete single Journal Entry with all balanced legs.
     """
     def get(self, request, pk):
         je = get_object_or_404(JournalEntry.objects.prefetch_related("items", "items__account", "items__student"), pk=pk)
         serializer = JournalEntrySerializer(je)
         return Response(serializer.data)
+
+    def delete(self, request, pk):
+        je = get_object_or_404(JournalEntry, pk=pk)
+        ay = je.academic_year
+        entry_no = je.entry_number
+        with transaction.atomic():
+            JournalItem.objects.filter(journal_entry=je).delete()
+            je.delete()
+            sync_students_fees_due(academic_year=ay)
+        return Response({
+            "success": True,
+            "message": f"Deleted Journal Entry {entry_no}."
+        }, status=status.HTTP_200_OK)
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -1733,3 +1765,40 @@ class CashDrawerHistoryView(APIView):
         closings = CashDrawerClosing.objects.filter(academic_year=academic_year).order_by("-date", "-id")
         serializer = CashDrawerClosingSerializer(closings, many=True)
         return Response(serializer.data, status=status.HTTP_200_OK)
+
+
+class CashDrawerDetailView(APIView):
+    """
+    Management / Audit API: Delete an individual CashDrawerClosing record.
+    """
+    def delete(self, request, pk):
+        closing = get_object_or_404(CashDrawerClosing, pk=pk)
+        dt_str = closing.date.strftime("%Y-%m-%d")
+        closing.delete()
+        return Response({
+            "success": True,
+            "message": f"Deleted Cash Drawer Closing report for {dt_str}."
+        }, status=status.HTTP_200_OK)
+
+
+class ManagementClearSectionView(APIView):
+    """
+    Management API: Section-isolated cleanup endpoint for Fees Management test data.
+    Deletes data strictly for the requested section without affecting other sections
+    or any WhatsApp Broadcast tables.
+    """
+    def post(self, request):
+        section = request.data.get("section")
+        academic_year = request.data.get("academic_year", "2026-2027")
+        student_id = request.data.get("student_id")
+        try:
+            result = clear_fees_section_data(
+                section=section,
+                academic_year=academic_year,
+                student_id=student_id,
+            )
+            return Response({"success": True, **result}, status=status.HTTP_200_OK)
+        except ValueError as ve:
+            return Response({"error": str(ve)}, status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)

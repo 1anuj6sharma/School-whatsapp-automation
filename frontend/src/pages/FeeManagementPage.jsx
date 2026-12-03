@@ -43,6 +43,7 @@ export function FeeManagementPage({ showToast, initialTab = 'slabs', standaloneM
   const [classes, setClasses] = useState([]);
   const [loading, setLoading] = useState(true);
   const [academicYear, setAcademicYear] = useState('2026-2027');
+  const [clearingSection, setClearingSection] = useState(false);
 
   // Slab Modal State
   const [showModal, setShowModal] = useState(false);
@@ -478,6 +479,27 @@ export function FeeManagementPage({ showToast, initialTab = 'slabs', standaloneM
     }
   };
 
+  const handleClearSection = async (sectionKey) => {
+    const prompts = {
+      slabs: `Clear ALL Fee Slabs for ${academicYear}?\n\nThis will ONLY delete Fee Slabs.\nStudents, Classes, Posted Ledgers, Activities, and WhatsApp Broadcast data will NOT be touched.`,
+      students: `Clear ALL Fee Students & their sub-ledgers?\n\nThis will ONLY delete Fee Management Students (and their fee ledger sub-accounts).\nFee Classes, Slabs, Activities, and WhatsApp Broadcast Students/Chats will NOT be touched.`,
+      billing: `Clear ALL Posted Quarterly Tuition Fees (${academicYear})?\n\nThis will ONLY delete tuition fee billing & penalty journal entries.\nFee Slabs, Students, Classes, Activity Fees, Counter Receipts, and WhatsApp Broadcast data will NOT be touched.`,
+    };
+    if (!window.confirm(prompts[sectionKey] || 'Clear data for this section?')) return;
+
+    setClearingSection(true);
+    try {
+      const res = await api.clearFeesSectionData({ section: sectionKey, academic_year: academicYear });
+      showToast?.({ type: 'success', title: 'Section Data Cleared', message: res.message });
+      setSelectedStudentIds([]);
+      await Promise.all([loadData(), loadFeeStudents()]);
+    } catch (err) {
+      showToast?.({ type: 'error', title: 'Clear Failed', message: err.message || 'Could not clear section data.' });
+    } finally {
+      setClearingSection(false);
+    }
+  };
+
   const toggleClassSelect = (classId) => {
     setFormClassIds((prev) =>
       prev.includes(classId) ? prev.filter((id) => id !== classId) : [...prev, classId]
@@ -515,19 +537,45 @@ export function FeeManagementPage({ showToast, initialTab = 'slabs', standaloneM
           </p>
         </div>
 
-        <div className="flex items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-2.5">
           {activeTab === 'slabs' && (
-            <button
-              onClick={handleOpenCreateModal}
-              className="px-4 py-2.5 bg-teal-600 hover:bg-teal-700 text-white rounded-xl text-xs font-bold shadow-xs flex items-center gap-1.5 transition-all cursor-pointer"
-            >
-              <Plus className="w-4 h-4" />
-              <span>Create Fee Slab</span>
-            </button>
+            <>
+              {slabs.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => handleClearSection('slabs')}
+                  disabled={clearingSection}
+                  className="px-3 py-2.5 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer disabled:opacity-50"
+                  title="Delete all Fee Slabs for this year only"
+                >
+                  {clearingSection ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Trash2 className="w-3.5 h-3.5" />}
+                  <span>Clear Slabs</span>
+                </button>
+              )}
+              <button
+                onClick={handleOpenCreateModal}
+                className="px-4 py-2.5 bg-teal-600 hover:bg-teal-700 text-white rounded-xl text-xs font-bold shadow-xs flex items-center gap-1.5 transition-all cursor-pointer"
+              >
+                <Plus className="w-4 h-4" />
+                <span>Create Fee Slab</span>
+              </button>
+            </>
           )}
 
           {activeTab === 'students' && (
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              {feeStudents.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => handleClearSection('students')}
+                  disabled={clearingSection}
+                  className="px-3 py-2.5 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer disabled:opacity-50"
+                  title="Delete all Fee Students only (WhatsApp students remain intact)"
+                >
+                  {clearingSection ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Trash2 className="w-3.5 h-3.5" />}
+                  <span>Clear All Students</span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={handleOpenImportModal}
@@ -545,6 +593,19 @@ export function FeeManagementPage({ showToast, initialTab = 'slabs', standaloneM
                 <span>Add Fee Student</span>
               </button>
             </div>
+          )}
+
+          {activeTab === 'billing' && (
+            <button
+              type="button"
+              onClick={() => handleClearSection('billing')}
+              disabled={clearingSection}
+              className="px-3 py-2.5 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer disabled:opacity-50"
+              title="Delete posted quarterly tuition fees only"
+            >
+              {clearingSection ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Trash2 className="w-3.5 h-3.5" />}
+              <span>Clear Posted Fees</span>
+            </button>
           )}
 
           <div className="flex items-center gap-1.5 px-3 py-2 bg-slate-50 rounded-xl border border-slate-200 text-xs font-bold text-slate-700">

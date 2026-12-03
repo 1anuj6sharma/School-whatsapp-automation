@@ -42,6 +42,7 @@ export function ActivityFeesPage({ showToast }) {
   // Modal State: Post Confirmation
   const [postingActivity, setPostingActivity] = useState(null);
   const [postingLoading, setPostingLoading] = useState(false);
+  const [clearingSection, setClearingSection] = useState(false);
 
   // Fetch Activities and Classes
   const loadData = async (silent = false) => {
@@ -74,7 +75,6 @@ export function ActivityFeesPage({ showToast }) {
     setTitle('');
     setDescription('');
     setAmount('');
-    setDueDate(new Date().toISOString().slice(0, 10));
     setSelectedClassIds(classes.map((c) => c.id)); // Default select all
     setShowModal(true);
   };
@@ -158,6 +158,27 @@ export function ActivityFeesPage({ showToast }) {
     }
   };
 
+  // Clear All Activity Fees Data (Section Only)
+  const handleClearActivitySection = async () => {
+    if (
+      !window.confirm(
+        `Clear ALL Activity & Event Fees data for ${academicYear}?\n\nThis will ONLY delete Activity Fees and their activity ledger postings.\nTuition Billing, Counter Receipts, Students, Classes, and WhatsApp Broadcast data will NOT be touched.`
+      )
+    ) {
+      return;
+    }
+    setClearingSection(true);
+    try {
+      const res = await api.clearFeesSectionData({ section: 'activities', academic_year: academicYear });
+      showToast?.({ type: 'success', title: 'Activity Fees Cleared', message: res.message });
+      loadData(true);
+    } catch (err) {
+      showToast?.({ type: 'error', title: 'Clear Failed', message: err.message || 'Could not clear activity fees.' });
+    } finally {
+      setClearingSection(false);
+    }
+  };
+
   // Post Activity Fee to Ledgers
   const handlePostActivity = async () => {
     if (!postingActivity) return;
@@ -213,7 +234,7 @@ export function ActivityFeesPage({ showToast }) {
           </p>
         </div>
 
-        <div className="flex items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-2.5">
           {/* Academic Year Dropdown */}
           <div className="flex items-center gap-1.5 px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-700">
             <Calendar className="w-3.5 h-3.5 text-slate-400" />
@@ -237,6 +258,19 @@ export function ActivityFeesPage({ showToast }) {
           >
             <RefreshCw className={`w-4 h-4 ${refreshing ? 'animate-spin text-amber-600' : ''}`} />
           </button>
+
+          {activities.length > 0 && (
+            <button
+              type="button"
+              onClick={handleClearActivitySection}
+              disabled={clearingSection}
+              className="px-3 py-2 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer disabled:opacity-50"
+              title="Delete all Activity Fees data for this year only"
+            >
+              {clearingSection ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Trash2 className="w-3.5 h-3.5" />}
+              <span>Clear Activity Data</span>
+            </button>
+          )}
 
           <button
             onClick={handleOpenCreateModal}

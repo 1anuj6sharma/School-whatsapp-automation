@@ -24,7 +24,9 @@ import {
   Scale,
   Receipt,
   ChevronLeft,
-  ChevronRight
+  ChevronRight,
+  Trash2,
+  Loader2
 } from 'lucide-react';
 import { api } from '../services/api';
 import { ACADEMIC_YEARS } from '../utils/academicYears';
@@ -63,6 +65,8 @@ export const AccountsPage = ({ showToast, initialSubTab = 'COA', standaloneMode 
   const [selectedStudentPassbook, setSelectedStudentPassbook] = useState(null);
   const [studentPassbookData, setStudentPassbookData] = useState(null);
   const [loadingStudentPassbook, setLoadingStudentPassbook] = useState(false);
+  const [clearingSection, setClearingSection] = useState(false);
+  const [syncingClasses, setSyncingClasses] = useState(false);
 
   // Pagination states
   const [coaPage, setCoaPage] = useState(1);
@@ -248,6 +252,77 @@ export const AccountsPage = ({ showToast, initialSubTab = 'COA', standaloneMode 
       });
     } finally {
       setLoadingStudentPassbook(false);
+    }
+  };
+
+  // Section-Isolated Data Clear & Fee Class Sync
+  const refreshAllAccountData = async () => {
+    if (api.clearFeeClassesCache) api.clearFeeClassesCache();
+    coaMemoryCache.accounts = null;
+    coaMemoryCache.journalEntries = null;
+    coaMemoryCache.feeStudents = null;
+    coaMemoryCache.feeClasses = null;
+    await Promise.all([
+      loadAccounts(),
+      loadJournalEntries(),
+      loadFeeStudents(),
+      loadFeeClasses(true),
+    ]);
+  };
+
+  const handleClearAccountsSection = async (sectionKey) => {
+    const prompts = {
+      coa: `Clear ALL COA Ledger Transactions for FY ${academicYear}?\n\nThis will reset all ledger balances & journal entries to ₹0.00.\nStudents, Classes, Fee Slabs, Activities, and WhatsApp Broadcast data will NOT be deleted.`,
+      journal: `Clear ALL General Journal Entries for FY ${academicYear}?\n\nThis will delete all journal entries for this year.\nStudents, Classes, Fee Slabs, Activities, and WhatsApp Broadcast data will NOT be deleted.`,
+      students: `Clear ALL Fee Students & Sub-Ledgers (1100-xxx)?\n\nThis will ONLY delete Fee Management Students & their sub-ledgers.\nFee Classes, Slabs, Activities, and WhatsApp Broadcast Students/Chats will NOT be touched.`,
+      classes: `Clear ALL Fee Classes?\n\nThis will ONLY delete Fee Classes (you can re-sync anytime with "Sync School Classes").\nFee Students, Slabs, Activities, and WhatsApp Broadcast Classes will NOT be deleted.`,
+    };
+    if (!window.confirm(prompts[sectionKey])) return;
+
+    setClearingSection(true);
+    try {
+      const res = await api.clearFeesSectionData({ section: sectionKey, academic_year: academicYear });
+      showToast?.({ type: 'success', title: 'Section Data Cleared', message: res.message });
+      await refreshAllAccountData();
+    } catch (err) {
+      showToast?.({ type: 'error', title: 'Clear Failed', message: err.message || 'Could not clear section data.' });
+    } finally {
+      setClearingSection(false);
+    }
+  };
+
+  const handleSyncSchoolClasses = async () => {
+    setSyncingClasses(true);
+    try {
+      const res = await api.syncFeeClasses();
+      showToast?.({ type: 'success', title: 'Classes Synced', message: res.message });
+      await refreshAllAccountData();
+    } catch (err) {
+      showToast?.({ type: 'error', title: 'Sync Failed', message: err.message || 'Could not sync school classes.' });
+    } finally {
+      setSyncingClasses(false);
+    }
+  };
+
+  const handleDeleteSingleFeeClass = async (cls) => {
+    if (!window.confirm(`Delete Fee Class "${cls.name} (${cls.section || 'A'})"?`)) return;
+    try {
+      const res = await api.deleteFeeClass(cls.id);
+      showToast?.({ type: 'success', title: 'Class Deleted', message: res.message });
+      await refreshAllAccountData();
+    } catch (err) {
+      showToast?.({ type: 'error', title: 'Delete Failed', message: err.message || 'Could not delete fee class.' });
+    }
+  };
+
+  const handleDeleteSingleJournalEntry = async (je) => {
+    if (!window.confirm(`Delete Journal Entry "${je.entry_number}"?`)) return;
+    try {
+      const res = await api.deleteJournalEntry(je.id);
+      showToast?.({ type: 'success', title: 'Entry Deleted', message: res.message });
+      await refreshAllAccountData();
+    } catch (err) {
+      showToast?.({ type: 'error', title: 'Delete Failed', message: err.message || 'Could not delete journal entry.' });
     }
   };
 
@@ -601,19 +676,31 @@ export const AccountsPage = ({ showToast, initialSubTab = 'COA', standaloneMode 
       {/* TAB 1: CHART OF ACCOUNTS (COA) TABLE */}
       {activeSubTab === 'COA' && (
         <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs overflow-hidden">
-          <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
+          <div className="px-5 py-4 border-b border-slate-100 flex flex-wrap items-center justify-between gap-3">
             <div>
               <h2 className="text-sm font-bold text-slate-900">Chart of Accounts (COA) Structure</h2>
               <p className="text-xs text-slate-500 mt-0.5">
                 Standard baseline accounts adhering to dual-aspect double-entry debit/credit rules
               </p>
             </div>
-            <div className="text-xs text-slate-500">
-              {loading && accounts.length === 0 ? (
-                <span className="inline-block w-24 h-4 bg-slate-200 animate-pulse rounded" />
-              ) : (
-                <>Showing <span className="font-bold text-slate-800">{filteredAccounts.length}</span> accounts</>
-              )}
+            <div className="flex items-center gap-3">
+              <div className="text-xs text-slate-500">
+                {loading && accounts.length === 0 ? (
+                  <span className="inline-block w-24 h-4 bg-slate-200 animate-pulse rounded" />
+                ) : (
+                  <>Showing <span className="font-bold text-slate-800">{filteredAccounts.length}</span> accounts</>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => handleClearAccountsSection('coa')}
+                disabled={clearingSection}
+                className="px-3 py-1.5 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer disabled:opacity-50"
+                title="Clear COA ledger entries & reset balances to ₹0"
+              >
+                {clearingSection ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Trash2 className="w-3.5 h-3.5" />}
+                <span>Clear COA Ledger</span>
+              </button>
             </div>
           </div>
 
@@ -744,15 +831,29 @@ export const AccountsPage = ({ showToast, initialSubTab = 'COA', standaloneMode 
       {/* TAB 2: GENERAL JOURNAL ENTRIES TABLE */}
       {activeSubTab === 'JOURNAL' && (
         <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs overflow-hidden">
-          <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
+          <div className="px-5 py-4 border-b border-slate-100 flex flex-wrap items-center justify-between gap-3">
             <div>
               <h2 className="text-sm font-bold text-slate-900">General Journal (Double-Entry Postings)</h2>
               <p className="text-xs text-slate-500 mt-0.5">
                 Every transaction strictly balances Total Debits (Dr) == Total Credits (Cr)
               </p>
             </div>
-            <div className="text-xs text-slate-500">
-              Total <span className="font-bold text-slate-800">{filteredJournalEntries.length}</span> postings
+            <div className="flex items-center gap-3">
+              <div className="text-xs text-slate-500">
+                Total <span className="font-bold text-slate-800">{filteredJournalEntries.length}</span> postings
+              </div>
+              {journalEntries.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => handleClearAccountsSection('journal')}
+                  disabled={clearingSection}
+                  className="px-3 py-1.5 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer disabled:opacity-50"
+                  title="Delete all Journal Entries for this year"
+                >
+                  {clearingSection ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Trash2 className="w-3.5 h-3.5" />}
+                  <span>Clear Journal Entries</span>
+                </button>
+              )}
             </div>
           </div>
 
@@ -813,17 +914,30 @@ export const AccountsPage = ({ showToast, initialSubTab = 'COA', standaloneMode 
                           </span>
                         </td>
                         <td className="py-3.5 px-4 text-center">
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setSelectedJournalEntry(je);
-                            }}
-                            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-semibold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200/80 transition-all cursor-pointer group-hover:shadow-2xs"
-                          >
-                            <Eye className="w-3.5 h-3.5" />
-                            <span>View Details</span>
-                          </button>
+                          <div className="flex items-center justify-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setSelectedJournalEntry(je);
+                              }}
+                              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-semibold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200/80 transition-all cursor-pointer group-hover:shadow-2xs"
+                            >
+                              <Eye className="w-3.5 h-3.5" />
+                              <span>View</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleDeleteSingleJournalEntry(je);
+                              }}
+                              className="p-1.5 text-rose-500 hover:text-rose-700 hover:bg-rose-50 rounded-lg cursor-pointer"
+                              title="Delete Journal Entry"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
                         </td>
                       </tr>
                     );
@@ -870,15 +984,29 @@ export const AccountsPage = ({ showToast, initialSubTab = 'COA', standaloneMode 
       {/* TAB 3: FEE STUDENTS LEDGER ROSTER */}
       {activeSubTab === 'STUDENTS' && (
         <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs overflow-hidden">
-          <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
+          <div className="px-5 py-4 border-b border-slate-100 flex flex-wrap items-center justify-between gap-3">
             <div>
               <h2 className="text-sm font-bold text-slate-900">Fee Students (Accounting Sub-Ledgers)</h2>
               <p className="text-xs text-slate-500 mt-0.5">
                 Isolated students roster strictly mapped to double-entry account 1100-&#123;id&#125;
               </p>
             </div>
-            <div className="text-xs text-slate-500">
-              Total <span className="font-bold text-slate-800">{filteredFeeStudents.length}</span> students
+            <div className="flex items-center gap-3">
+              <div className="text-xs text-slate-500">
+                Total <span className="font-bold text-slate-800">{filteredFeeStudents.length}</span> students
+              </div>
+              {feeStudents.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => handleClearAccountsSection('students')}
+                  disabled={clearingSection}
+                  className="px-3 py-1.5 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer disabled:opacity-50"
+                  title="Delete all Fee Students & sub-ledgers (WhatsApp students untouched)"
+                >
+                  {clearingSection ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Trash2 className="w-3.5 h-3.5" />}
+                  <span>Clear Students Roster</span>
+                </button>
+              )}
             </div>
           </div>
 
@@ -984,15 +1112,39 @@ export const AccountsPage = ({ showToast, initialSubTab = 'COA', standaloneMode 
       {/* TAB 4: FEE CLASSES TABLE */}
       {activeSubTab === 'CLASSES' && (
         <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs overflow-hidden">
-          <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
+          <div className="px-5 py-4 border-b border-slate-100 flex flex-wrap items-center justify-between gap-3">
             <div>
               <h2 className="text-sm font-bold text-slate-900">Fee Classes (Accounting Directory)</h2>
               <p className="text-xs text-slate-500 mt-0.5">
                 Academic classes dedicated to fee slabs and accounting roster
               </p>
             </div>
-            <div className="text-xs text-slate-500">
-              Total <span className="font-bold text-slate-800">{feeClasses.length}</span> classes
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="text-xs text-slate-500 mr-1">
+                Total <span className="font-bold text-slate-800">{feeClasses.length}</span> classes
+              </div>
+              <button
+                type="button"
+                onClick={handleSyncSchoolClasses}
+                disabled={syncingClasses}
+                className="px-3 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer disabled:opacity-50"
+                title="Sync school classes into Fee Classes"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${syncingClasses ? 'animate-spin' : ''}`} />
+                <span>Sync Classes</span>
+              </button>
+              {feeClasses.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => handleClearAccountsSection('classes')}
+                  disabled={clearingSection}
+                  className="px-3 py-1.5 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer disabled:opacity-50"
+                  title="Delete all Fee Classes only (WhatsApp classes untouched)"
+                >
+                  {clearingSection ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Trash2 className="w-3.5 h-3.5" />}
+                  <span>Clear Fee Classes</span>
+                </button>
+              )}
             </div>
           </div>
 
@@ -1006,13 +1158,14 @@ export const AccountsPage = ({ showToast, initialSubTab = 'COA', standaloneMode 
                   <th className="py-3 px-4">Description</th>
                   <th className="py-3 px-4 text-center w-36">Enrolled Students</th>
                   <th className="py-3 px-4 text-center w-28">Status</th>
+                  <th className="py-3 px-4 text-center w-24">Action</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {feeClasses.length === 0 ? (
                   <tr>
-                    <td colSpan="6" className="py-12 text-center text-slate-400">
-                      No fee classes configured yet.
+                    <td colSpan="7" className="py-12 text-center text-slate-400">
+                      No fee classes configured yet. Click "Sync Classes" above to populate.
                     </td>
                   </tr>
                 ) : (
@@ -1042,6 +1195,16 @@ export const AccountsPage = ({ showToast, initialSubTab = 'COA', standaloneMode 
                         <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
                           Active
                         </span>
+                      </td>
+                      <td className="py-3.5 px-4 text-center">
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteSingleFeeClass(cls)}
+                          className="p-1.5 text-rose-500 hover:text-rose-700 hover:bg-rose-50 rounded-lg cursor-pointer"
+                          title="Delete Fee Class"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
                       </td>
                     </tr>
                   ))

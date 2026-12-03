@@ -19,9 +19,26 @@ import {
   Receipt,
   Eye,
   History,
+  Trash2,
 } from 'lucide-react';
 import { api } from '../services/api';
 import { ACADEMIC_YEARS } from '../utils/academicYears';
+
+const DENOMINATION_DEFS = [
+  { key: '500', label: '₹500 Notes', value: 500 },
+  { key: '200', label: '₹200 Notes', value: 200 },
+  { key: '100', label: '₹100 Notes', value: 100 },
+  { key: '50', label: '₹50 Notes', value: 50 },
+  { key: '20', label: '₹20 Notes', value: 20 },
+  { key: '10', label: '₹10 Notes / Coins', value: 10 },
+  { key: '5', label: '₹5 Coins / Notes', value: 5 },
+  { key: '2', label: '₹2 Coins', value: 2 },
+  { key: '1', label: '₹1 Coins', value: 1 },
+];
+
+const INITIAL_DENOMINATION_COUNTS = Object.fromEntries(
+  DENOMINATION_DEFS.map((d) => [d.key, 0])
+);
 
 export function CashDrawerPage({ showToast }) {
   const [academicYear, setAcademicYear] = useState('2026-2027');
@@ -36,12 +53,7 @@ export function CashDrawerPage({ showToast }) {
   const [loadingHistory, setLoadingHistory] = useState(false);
 
   // Denominations State
-  const [notes500, setNotes500] = useState(0);
-  const [notes200, setNotes200] = useState(0);
-  const [notes100, setNotes100] = useState(0);
-  const [notes50, setNotes50] = useState(0);
-  const [notes20, setNotes20] = useState(0);
-  const [notes10, setNotes10] = useState(0);
+  const [denominationCounts, setDenominationCounts] = useState(INITIAL_DENOMINATION_COUNTS);
   const [coinsTotal, setCoinsTotal] = useState(0);
   const [operatorNotes, setOperatorNotes] = useState('');
   const [operatorName, setOperatorName] = useState('Fee Counter Operator');
@@ -56,6 +68,7 @@ export function CashDrawerPage({ showToast }) {
 
   // Print Slip Preview Modal
   const [showPrintSlip, setShowPrintSlip] = useState(false);
+  const [clearingDrawer, setClearingDrawer] = useState(false);
 
   // Fetch Day Summary
   const loadDaySummary = async (silent = false) => {
@@ -72,22 +85,14 @@ export function CashDrawerPage({ showToast }) {
       // If existing closing exists, initialize denominations
       if (data.closing?.denominations) {
         const d = data.closing.denominations;
-        setNotes500(d['500'] || 0);
-        setNotes200(d['200'] || 0);
-        setNotes100(d['100'] || 0);
-        setNotes50(d['50'] || 0);
-        setNotes20(d['20'] || 0);
-        setNotes10(d['10'] || 0);
-        setCoinsTotal(d['coins'] || 0);
+        setDenominationCounts(
+          Object.fromEntries(DENOMINATION_DEFS.map((den) => [den.key, Number(d[den.key] || 0)]))
+        );
+        setCoinsTotal(Number(d['coins'] || 0));
         setOperatorNotes(data.closing.closing_notes || '');
       } else {
         // Reset denominations on date change
-        setNotes500(0);
-        setNotes200(0);
-        setNotes100(0);
-        setNotes50(0);
-        setNotes20(0);
-        setNotes10(0);
+        setDenominationCounts(INITIAL_DENOMINATION_COUNTS);
         setCoinsTotal(0);
         setOperatorNotes('');
       }
@@ -123,13 +128,10 @@ export function CashDrawerPage({ showToast }) {
 
   // Denominations Total Calculation
   const countedFromNotes =
-    notes500 * 500 +
-    notes200 * 200 +
-    notes100 * 100 +
-    notes50 * 50 +
-    notes20 * 20 +
-    notes10 * 10 +
-    Number(coinsTotal || 0);
+    DENOMINATION_DEFS.reduce(
+      (sum, den) => sum + (denominationCounts[den.key] || 0) * den.value,
+      0
+    ) + Number(coinsTotal || 0);
 
   const expectedDrawerCash = summaryData ? Number(summaryData.expected_drawer_cash || 0) : 0;
   const variance = countedFromNotes - expectedDrawerCash;
@@ -144,12 +146,7 @@ export function CashDrawerPage({ showToast }) {
         academic_year: academicYear,
         physical_cash_counted: countedFromNotes,
         denominations: {
-          500: notes500,
-          200: notes200,
-          100: notes100,
-          50: notes50,
-          20: notes20,
-          10: notes10,
+          ...denominationCounts,
           coins: Number(coinsTotal || 0),
         },
         operator_name: operatorName,
@@ -195,6 +192,40 @@ export function CashDrawerPage({ showToast }) {
     }
   };
 
+  // Clear All Drawer Closings (Section Only)
+  const handleClearDrawerSection = async () => {
+    if (
+      !window.confirm(
+        `Clear ALL Day-End Cash Drawer Closing reports for ${academicYear}?\n\nThis will ONLY delete Drawer Closing reports.\nVerified payment receipts, Students, Fee Slabs, Activities, and WhatsApp Broadcast data will NOT be touched.`
+      )
+    ) {
+      return;
+    }
+    setClearingDrawer(true);
+    try {
+      const res = await api.clearFeesSectionData({ section: 'cash_drawer', academic_year: academicYear });
+      showToast?.({ type: 'success', title: 'Drawer Closings Cleared', message: res.message });
+      if (viewTab === 'DRAWER') loadDaySummary(true);
+      else loadHistory();
+    } catch (err) {
+      showToast?.({ type: 'error', title: 'Clear Failed', message: err.message || 'Could not clear drawer closings.' });
+    } finally {
+      setClearingDrawer(false);
+    }
+  };
+
+  const handleDeleteSingleClosing = async (closing) => {
+    if (!window.confirm(`Delete Cash Drawer Closing report for ${closing.date}?`)) return;
+    try {
+      const res = await api.deleteCashDrawerClosing(closing.id);
+      showToast?.({ type: 'success', title: 'Report Deleted', message: res.message });
+      loadHistory();
+      if (closing.date === selectedDate) loadDaySummary(true);
+    } catch (err) {
+      showToast?.({ type: 'error', title: 'Delete Failed', message: err.message || 'Could not delete closing report.' });
+    }
+  };
+
   return (
     <div className="space-y-6">
       {/* ─── Header ────────────────────────────────────────────────────────── */}
@@ -215,7 +246,7 @@ export function CashDrawerPage({ showToast }) {
           </p>
         </div>
 
-        <div className="flex items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-2.5">
           {/* Sub-tab switcher */}
           <div className="flex items-center bg-slate-100 p-1 rounded-xl text-xs font-bold text-slate-600">
             <button
@@ -264,6 +295,17 @@ export function CashDrawerPage({ showToast }) {
           >
             <Printer className="w-4 h-4" />
             <span>Print Closing Slip</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleClearDrawerSection}
+            disabled={clearingDrawer}
+            className="px-3 py-2 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer disabled:opacity-50"
+            title="Clear all Day-End Cash Drawer Closing reports only"
+          >
+            {clearingDrawer ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Trash2 className="w-3.5 h-3.5" />}
+            <span>Clear Closings</span>
           </button>
         </div>
       </div>
@@ -343,115 +385,51 @@ export function CashDrawerPage({ showToast }) {
               {/* Denominations Grid */}
               <form onSubmit={handleSubmitClosing} className="space-y-4">
                 <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-                  {/* ₹500 */}
-                  <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
-                    <div className="flex justify-between items-center mb-1 text-xs font-bold text-slate-700">
-                      <span>₹500 Notes</span>
-                      <span className="text-slate-400 font-mono text-[11px]">₹{(notes500 * 500).toLocaleString('en-IN')}</span>
-                    </div>
-                    <input
-                      type="number"
-                      min="0"
-                      value={notes500 || ''}
-                      placeholder="0"
-                      onChange={(e) => setNotes500(Math.max(0, parseInt(e.target.value) || 0))}
-                      className="w-full px-3 py-1.5 bg-white border border-slate-200 rounded-lg text-xs font-bold text-slate-900 outline-hidden"
-                    />
-                  </div>
+                  {DENOMINATION_DEFS.map((den) => {
+                    const count = denominationCounts[den.key] || 0;
+                    return (
+                      <div key={den.key} className="p-3 rounded-xl bg-slate-50 border border-slate-200">
+                        <div className="flex justify-between items-center mb-1 text-xs font-bold text-slate-700">
+                          <span>{den.label}</span>
+                          <span className="text-slate-400 font-mono text-[11px]">
+                            ₹{(count * den.value).toLocaleString('en-IN')}
+                          </span>
+                        </div>
+                        <input
+                          type="number"
+                          min="0"
+                          value={count || ''}
+                          placeholder="0"
+                          title={`Count of ₹${den.value}`}
+                          onChange={(e) => {
+                            const val = Math.max(0, parseInt(e.target.value, 10) || 0);
+                            setDenominationCounts((prev) => ({ ...prev, [den.key]: val }));
+                          }}
+                          className="w-full px-3 py-1.5 bg-white border border-slate-200 rounded-lg text-xs font-bold text-slate-900 outline-hidden"
+                        />
+                      </div>
+                    );
+                  })}
 
-                  {/* ₹200 */}
-                  <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
-                    <div className="flex justify-between items-center mb-1 text-xs font-bold text-slate-700">
-                      <span>₹200 Notes</span>
-                      <span className="text-slate-400 font-mono text-[11px]">₹{(notes200 * 200).toLocaleString('en-IN')}</span>
-                    </div>
-                    <input
-                      type="number"
-                      min="0"
-                      value={notes200 || ''}
-                      placeholder="0"
-                      onChange={(e) => setNotes200(Math.max(0, parseInt(e.target.value) || 0))}
-                      className="w-full px-3 py-1.5 bg-white border border-slate-200 rounded-lg text-xs font-bold text-slate-900 outline-hidden"
-                    />
-                  </div>
-
-                  {/* ₹100 */}
-                  <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
-                    <div className="flex justify-between items-center mb-1 text-xs font-bold text-slate-700">
-                      <span>₹100 Notes</span>
-                      <span className="text-slate-400 font-mono text-[11px]">₹{(notes100 * 100).toLocaleString('en-IN')}</span>
-                    </div>
-                    <input
-                      type="number"
-                      min="0"
-                      value={notes100 || ''}
-                      placeholder="0"
-                      onChange={(e) => setNotes100(Math.max(0, parseInt(e.target.value) || 0))}
-                      className="w-full px-3 py-1.5 bg-white border border-slate-200 rounded-lg text-xs font-bold text-slate-900 outline-hidden"
-                    />
-                  </div>
-
-                  {/* ₹50 */}
-                  <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
-                    <div className="flex justify-between items-center mb-1 text-xs font-bold text-slate-700">
-                      <span>₹50 Notes</span>
-                      <span className="text-slate-400 font-mono text-[11px]">₹{(notes50 * 50).toLocaleString('en-IN')}</span>
-                    </div>
-                    <input
-                      type="number"
-                      min="0"
-                      value={notes50 || ''}
-                      placeholder="0"
-                      onChange={(e) => setNotes50(Math.max(0, parseInt(e.target.value) || 0))}
-                      className="w-full px-3 py-1.5 bg-white border border-slate-200 rounded-lg text-xs font-bold text-slate-900 outline-hidden"
-                    />
-                  </div>
-
-                  {/* ₹20 */}
-                  <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
-                    <div className="flex justify-between items-center mb-1 text-xs font-bold text-slate-700">
-                      <span>₹20 Notes</span>
-                      <span className="text-slate-400 font-mono text-[11px]">₹{(notes20 * 20).toLocaleString('en-IN')}</span>
-                    </div>
-                    <input
-                      type="number"
-                      min="0"
-                      value={notes20 || ''}
-                      placeholder="0"
-                      onChange={(e) => setNotes20(Math.max(0, parseInt(e.target.value) || 0))}
-                      className="w-full px-3 py-1.5 bg-white border border-slate-200 rounded-lg text-xs font-bold text-slate-900 outline-hidden"
-                    />
-                  </div>
-
-                  {/* ₹10 & Coins */}
-                  <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
-                    <div className="flex justify-between items-center mb-1 text-xs font-bold text-slate-700">
-                      <span>₹10 &amp; Coins</span>
-                      <span className="text-slate-400 font-mono text-[11px]">
-                        ₹{(notes10 * 10 + Number(coinsTotal || 0)).toLocaleString('en-IN')}
-                      </span>
-                    </div>
-                    <div className="grid grid-cols-2 gap-1.5">
-                      <input
-                        type="number"
-                        min="0"
-                        value={notes10 || ''}
-                        placeholder="10s"
-                        title="Count of ₹10 notes"
-                        onChange={(e) => setNotes10(Math.max(0, parseInt(e.target.value) || 0))}
-                        className="w-full px-2 py-1.5 bg-white border border-slate-200 rounded-lg text-xs font-bold text-slate-900 outline-hidden"
-                      />
+                  {Number(coinsTotal || 0) > 0 && (
+                    <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
+                      <div className="flex justify-between items-center mb-1 text-xs font-bold text-slate-700">
+                        <span>Other Coins (₹)</span>
+                        <span className="text-slate-400 font-mono text-[11px]">
+                          ₹{Number(coinsTotal || 0).toLocaleString('en-IN')}
+                        </span>
+                      </div>
                       <input
                         type="number"
                         min="0"
                         value={coinsTotal || ''}
                         placeholder="Coins ₹"
-                        title="Total rupees in coins"
+                        title="Other loose coins amount in ₹"
                         onChange={(e) => setCoinsTotal(Math.max(0, parseFloat(e.target.value) || 0))}
-                        className="w-full px-2 py-1.5 bg-white border border-slate-200 rounded-lg text-xs font-bold text-slate-900 outline-hidden"
+                        className="w-full px-3 py-1.5 bg-white border border-slate-200 rounded-lg text-xs font-bold text-slate-900 outline-hidden"
                       />
                     </div>
-                  </div>
+                  )}
                 </div>
 
                 {/* Operator Notes & Name */}
@@ -777,15 +755,25 @@ export function CashDrawerPage({ showToast }) {
                           )}
                         </td>
                         <td className="py-3 px-4 text-center">
-                          <button
-                            onClick={() => {
-                              setSelectedDate(c.date);
-                              setViewTab('DRAWER');
-                            }}
-                            className="text-emerald-700 hover:underline font-bold text-[11px] cursor-pointer"
-                          >
-                            View Day
-                          </button>
+                          <div className="flex items-center justify-center gap-2">
+                            <button
+                              onClick={() => {
+                                setSelectedDate(c.date);
+                                setViewTab('DRAWER');
+                              }}
+                              className="text-emerald-700 hover:underline font-bold text-[11px] cursor-pointer"
+                            >
+                              View Day
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteSingleClosing(c)}
+                              className="p-1 text-rose-500 hover:text-rose-700 hover:bg-rose-50 rounded-lg cursor-pointer"
+                              title="Delete Closing Report"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
                         </td>
                       </tr>
                     );
@@ -955,16 +943,17 @@ export function CashDrawerPage({ showToast }) {
               <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 text-[11px] space-y-1">
                 <span className="font-bold text-slate-700 block">Currency Denominations Counted:</span>
                 <div className="grid grid-cols-3 gap-1 text-slate-600 font-mono">
-                  <span>₹500 x {notes500}</span>
-                  <span>₹200 x {notes200}</span>
-                  <span>₹100 x {notes100}</span>
-                  <span>₹50 x {notes50}</span>
-                  <span>₹20 x {notes20}</span>
-                  <span>₹10 x {notes10}</span>
+                  {DENOMINATION_DEFS.map((den) => (
+                    <span key={den.key}>
+                      ₹{den.value} x {denominationCounts[den.key] || 0}
+                    </span>
+                  ))}
                 </div>
-                <div className="text-slate-600 font-mono pt-1 border-t border-slate-200">
-                  Coins: ₹{coinsTotal}
-                </div>
+                {Number(coinsTotal || 0) > 0 && (
+                  <div className="text-slate-600 font-mono pt-1 border-t border-slate-200">
+                    Other Coins: ₹{coinsTotal}
+                  </div>
+                )}
               </div>
 
               {/* Signature Lines */}

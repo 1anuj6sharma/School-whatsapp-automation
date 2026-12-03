@@ -25,6 +25,7 @@ import {
   Percent,
   Sparkles,
   Tag,
+  Trash2,
 } from 'lucide-react';
 import { api } from '../services/api';
 import { sortClassesAscending } from '../utils/classSort';
@@ -69,6 +70,7 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
 
   // Receipt Modal on Successful Payment
   const [verifiedReceipt, setVerifiedReceipt] = useState(null);
+  const [clearingSection, setClearingSection] = useState(false);
 
   // Defaulters / Due Fees Section State (initialized from memory cache for instant rendering)
   const [defaultersData, setDefaultersData] = useState(() => defaultersMemoryCache.data || {
@@ -537,6 +539,45 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
     }
   };
 
+  // Section-Isolated Data Clear
+  const handleClearCounterSection = async (sectionKey) => {
+    const targetStudentId = sectionKey === 'passbook' ? passbookStudent?.id : undefined;
+    if (sectionKey === 'passbook' && !targetStudentId) {
+      showToast?.({ type: 'warning', title: 'Select Student', message: 'Please open a student passbook first.' });
+      return;
+    }
+
+    const prompts = {
+      counter: `Clear ALL Cash Counter & OTP Payment Receipts for 2026-2027?\n\nThis will ONLY delete Counter OTP sessions and Cash/Bank payment receipts.\nTuition Billing, Activity Fees, Drawer Closings, Students, and WhatsApp Broadcast data will NOT be touched.`,
+      defaulters: `Clear ALL Quarterly Tuition Dues & Penalties for 2026-2027?\n\nThis will ONLY delete Quarterly Tuition Billing & Late Penalty entries.\nActivity Fees, Counter Receipts, Students, Slabs, and WhatsApp Broadcast data will NOT be touched.`,
+      passbook: `Clear Passbook Ledger for "${passbookStudent?.student_name}"?\n\nThis will ONLY delete fee & payment entries for this student.\nOther students, Fee Slabs, Activities, and WhatsApp Broadcast data will NOT be touched.`,
+    };
+    if (!window.confirm(prompts[sectionKey])) return;
+
+    setClearingSection(true);
+    try {
+      const res = await api.clearFeesSectionData({
+        section: sectionKey,
+        academic_year: '2026-2027',
+        student_id: targetStudentId,
+      });
+      defaultersMemoryCache.data = null;
+      showToast?.({ type: 'success', title: 'Section Data Cleared', message: res.message });
+
+      if (sectionKey === 'counter' && selectedStudent) {
+        await handleSelectStudent(selectedStudent, selectedQuarter);
+      } else if (sectionKey === 'defaulters') {
+        await loadDefaulters(1);
+      } else if (sectionKey === 'passbook' && passbookStudent) {
+        await handleLoadPassbook(passbookStudent);
+      }
+    } catch (err) {
+      showToast?.({ type: 'error', title: 'Clear Failed', message: err.message || 'Could not clear section data.' });
+    } finally {
+      setClearingSection(false);
+    }
+  };
+
   return (
     <div className="p-4 sm:p-6 max-w-7xl mx-auto space-y-6">
       {/* Top Banner */}
@@ -574,7 +615,19 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {activeTab === 'counter' && (
+            <button
+              type="button"
+              onClick={() => handleClearCounterSection('counter')}
+              disabled={clearingSection}
+              className="px-3 py-1.5 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer disabled:opacity-50"
+              title="Delete Cash Counter OTP sessions & payment receipts only"
+            >
+              {clearingSection ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Trash2 className="w-3.5 h-3.5" />}
+              <span>Clear Counter Receipts</span>
+            </button>
+          )}
           <span className="px-3 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-semibold text-slate-700 flex items-center gap-1.5">
             <ShieldCheck className="w-4 h-4 text-emerald-600" />
             <span>Anti-Theft Active</span>
@@ -1103,7 +1156,17 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
               </p>
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => handleClearCounterSection('defaulters')}
+                disabled={clearingSection}
+                className="px-3 py-1.5 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer disabled:opacity-50"
+                title="Delete posted quarterly dues & penalties only"
+              >
+                {clearingSection ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Trash2 className="w-3.5 h-3.5" />}
+                <span>Clear Quarterly Dues</span>
+              </button>
               <button
                 onClick={() => loadDefaulters(1)}
                 disabled={loadingDefaulters && defaultersData.defaulters.length === 0}
@@ -1409,14 +1472,26 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
               </div>
 
               {passbookData && (
-                <button
-                  type="button"
-                  onClick={() => window.print()}
-                  className="px-3.5 py-1.5 bg-slate-800 hover:bg-slate-900 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all shadow-xs self-start sm:self-auto cursor-pointer"
-                >
-                  <Printer className="w-3.5 h-3.5" />
-                  <span>Print Passbook</span>
-                </button>
+                <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+                  <button
+                    type="button"
+                    onClick={() => handleClearCounterSection('passbook')}
+                    disabled={clearingSection}
+                    className="px-3 py-1.5 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer disabled:opacity-50"
+                    title="Clear ledger transactions for this student only"
+                  >
+                    {clearingSection ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Trash2 className="w-3.5 h-3.5" />}
+                    <span>Clear Student Passbook</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => window.print()}
+                    className="px-3.5 py-1.5 bg-slate-800 hover:bg-slate-900 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all shadow-xs cursor-pointer"
+                  >
+                    <Printer className="w-3.5 h-3.5" />
+                    <span>Print Passbook</span>
+                  </button>
+                </div>
               )}
             </div>
 

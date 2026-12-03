@@ -2,6 +2,8 @@ from django.urls import path
 from .views import (
     # Management Section
     ManagementFeeClassesView,
+    ManagementFeeClassesSyncView,
+    ManagementFeeClassDetailView,
     ManagementFeeStudentsView,
     ManagementFeeStudentImportView,
     ManagementFeeStudentDetailView,
@@ -13,6 +15,7 @@ from .views import (
     ManagementPostQuarterlyFeesView,
     ManagementJournalEntriesListView,
     ManagementJournalEntryDetailView,
+    ManagementClearSectionView,
     # Operator Section
     OperatorStudentFeeSummaryView,
     OperatorSendCashPaymentOTPView,
@@ -29,12 +32,19 @@ from .views import (
     CashDrawerCloseView,
     CashDrawerSignView,
     CashDrawerHistoryView,
+    CashDrawerDetailView,
 )
 
 urlpatterns = [
     # ── Management Section URLs ──
     path("management/classes", ManagementFeeClassesView.as_view(), name="fee-classes-list-create"),
     path("management/classes/", ManagementFeeClassesView.as_view(), name="fee-classes-list-create-slash"),
+    path("management/classes/sync", ManagementFeeClassesSyncView.as_view(), name="fee-classes-sync"),
+    path("management/classes/sync/", ManagementFeeClassesSyncView.as_view(), name="fee-classes-sync-slash"),
+    path("management/classes/<int:pk>", ManagementFeeClassDetailView.as_view(), name="fee-class-detail"),
+    path("management/classes/<int:pk>/", ManagementFeeClassDetailView.as_view(), name="fee-class-detail-slash"),
+    path("management/clear-section", ManagementClearSectionView.as_view(), name="fee-clear-section"),
+    path("management/clear-section/", ManagementClearSectionView.as_view(), name="fee-clear-section-slash"),
 
     path("management/students", ManagementFeeStudentsView.as_view(), name="fee-students-list-create"),
     path("management/students/", ManagementFeeStudentsView.as_view(), name="fee-students-list-create-slash"),
@@ -96,4 +106,6 @@ urlpatterns = [
     path("cash-drawer/<int:pk>/sign/", CashDrawerSignView.as_view(), name="cash-drawer-sign-slash"),
     path("cash-drawer/history", CashDrawerHistoryView.as_view(), name="cash-drawer-history"),
     path("cash-drawer/history/", CashDrawerHistoryView.as_view(), name="cash-drawer-history-slash"),
+    path("cash-drawer/<int:pk>", CashDrawerDetailView.as_view(), name="cash-drawer-detail"),
+    path("cash-drawer/<int:pk>/", CashDrawerDetailView.as_view(), name="cash-drawer-detail-slash"),
 ]

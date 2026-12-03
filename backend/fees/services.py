@@ -1554,3 +1554,145 @@ def principal_sign_cash_drawer(closing_id, principal_name="Principal", remarks="
     closing.save()
 
     return closing
+
+
+# ─── Section-Isolated Data Cleanup Engine ────────────────────────────────────
+
+def _delete_journal_entries_for_students(student_ids, academic_year=None):
+    """
+    Remove JournalItems for the specified FeeStudent IDs and delete any parent
+    JournalEntries that no longer reference other students (avoiding orphaned
+    unbalanced offset items on 1010/4010/4020).
+    """
+    if not student_ids:
+        return 0
+
+    qs = JournalItem.objects.filter(student_id__in=student_ids)
+    if academic_year:
+        qs = qs.filter(journal_entry__academic_year=academic_year)
+
+    je_ids = list(qs.values_list("journal_entry_id", flat=True).distinct())
+    deleted_entries = 0
+
+    for je_id in je_ids:
+        has_other_students = (
+            JournalItem.objects.filter(journal_entry_id=je_id)
+            .exclude(student_id__in=student_ids)
+            .exclude(student_id__isnull=True)
+            .exists()
+        )
+        if not has_other_students:
+            JournalItem.objects.filter(journal_entry_id=je_id).delete()
+            JournalEntry.objects.filter(id=je_id).delete()
+            deleted_entries += 1
+        else:
+            JournalItem.objects.filter(journal_entry_id=je_id, student_id__in=student_ids).delete()
+
+    return deleted_entries
+
+
+def delete_fee_students_safely(students_qs):
+    """
+    Safely delete FeeStudent records along with their payment sessions,
+    student-scoped journal entries, and 1100-xxx sub-ledger accounts.
+    Zero impact on WhatsApp Broadcast tables.
+    """
+    student_ids = list(students_qs.values_list("id", flat=True))
+    if not student_ids:
+        return 0
+
+    with transaction.atomic():
+        FeePaymentSession.objects.filter(student_id__in=student_ids).delete()
+        _delete_journal_entries_for_students(student_ids)
+        Account.objects.filter(student_id__in=student_ids).delete()
+        FeeStudent.objects.filter(id__in=student_ids).delete()
+
+    return len(student_ids)
+
+
+def _delete_journal_entries_by_ref_types(academic_year, ref_types=None):
+    """Delete JournalEntries (and their items) scoped to academic_year and optional reference_types."""
+    qs = JournalEntry.objects.filter(academic_year=academic_year)
+    if ref_types is not None:
+        qs = qs.filter(reference_type__in=ref_types)
+    je_ids = list(qs.values_list("id", flat=True))
+    if not je_ids:
+        return 0
+    JournalItem.objects.filter(journal_entry_id__in=je_ids).delete()
+    JournalEntry.objects.filter(id__in=je_ids).delete()
+    return len(je_ids)
+
+
+def clear_fees_section_data(section, academic_year="2026-2027", student_id=None):
+    """
+    Delete test/transactional data ONLY for the specified Fees Management section.
+    Strictly preserves all other Fees sections and 100% of WhatsApp Broadcast tables.
+    """
+    sec = (section or "").strip().lower()
+    allowed_sections = {
+        "classes", "students", "slabs", "billing", "defaulters",
+        "activities", "counter", "cash_drawer", "passbook", "journal", "coa",
+    }
+    if sec not in allowed_sections:
+        raise ValueError(f"Unsupported section '{section}'.")
+
+    with transaction.atomic():
+        if sec == "classes":
+            count = FeeClass.objects.count()
+            FeeClass.objects.all().delete()
+            return {"section": sec, "deleted_count": count, "message": f"Cleared {count} Fee Class(es). Other sections and WhatsApp data remain untouched."}
+
+        if sec == "students":
+            count = delete_fee_students_safely(FeeStudent.objects.all())
+            return {"section": sec, "deleted_count": count, "message": f"Cleared {count} Fee Student(s) and their sub-ledgers. Classes, Slabs, Activities, and WhatsApp data remain untouched."}
+
+        if sec == "slabs":
+            qs = FeeSlab.objects.filter(academic_year=academic_year)
+            count = qs.count()
+            qs.delete()
+            return {"section": sec, "deleted_count": count, "message": f"Cleared {count} Fee Slab(s) for {academic_year}. Students, Activities, Journal, and WhatsApp data remain untouched."}
+
+        if sec in ("billing", "defaulters"):
+            count = _delete_journal_entries_by_ref_types(academic_year, ["FEE_BILLING", "LATE_PENALTY"])
+            sync_students_fees_due(academic_year=academic_year)
+            return {"section": sec, "deleted_count": count, "message": f"Cleared {count} posted tuition/penalty journal entry(ies) for {academic_year}. Activities, Counter Receipts, and WhatsApp data remain untouched."}
+
+        if sec == "activities":
+            je_cnt = _delete_journal_entries_by_ref_types(academic_year, ["ACTIVITY_FEE"])
+            act_qs = ActivityFee.objects.filter(academic_year=academic_year)
+            act_cnt = act_qs.count()
+            act_qs.delete()
+            sync_students_fees_due(academic_year=academic_year)
+            return {"section": sec, "deleted_count": act_cnt, "message": f"Cleared {act_cnt} Activity Fee(s) and {je_cnt} activity ledger posting(s) for {academic_year}. Tuition Billing, Counter, and WhatsApp data remain untouched."}
+
+        if sec == "counter":
+            sess_qs = FeePaymentSession.objects.filter(academic_year=academic_year)
+            sess_cnt = sess_qs.count()
+            sess_qs.delete()
+            je_cnt = _delete_journal_entries_by_ref_types(academic_year, ["CASH_RECEIPT", "BANK_RECEIPT", "ANNUAL_DISCOUNT"])
+            sync_students_fees_due(academic_year=academic_year)
+            return {"section": sec, "deleted_count": sess_cnt + je_cnt, "message": f"Cleared {sess_cnt} counter session(s) and {je_cnt} payment receipt(s) for {academic_year}. Billing, Activities, Cash Drawer, and WhatsApp data remain untouched."}
+
+        if sec == "cash_drawer":
+            qs = CashDrawerClosing.objects.filter(academic_year=academic_year)
+            count = qs.count()
+            qs.delete()
+            return {"section": sec, "deleted_count": count, "message": f"Cleared {count} Day-End Cash Drawer Closing report(s) for {academic_year}. Counter receipts, Fees, and WhatsApp data remain untouched."}
+
+        if sec == "passbook":
+            if not student_id:
+                raise ValueError("student_id is required to clear Student Passbook data.")
+            student = FeeStudent.objects.filter(id=student_id).first()
+            if not student:
+                raise ValueError("Fee student not found.")
+            sess_cnt = FeePaymentSession.objects.filter(student_id=student_id, academic_year=academic_year).delete()[0]
+            je_cnt = _delete_journal_entries_for_students([int(student_id)], academic_year=academic_year)
+            sync_students_fees_due(academic_year=academic_year)
+            return {"section": sec, "deleted_count": sess_cnt + je_cnt, "message": f"Cleared passbook ledger for {student.student_name} ({academic_year}). Other students and WhatsApp data remain untouched."}
+
+        if sec in ("journal", "coa"):
+            ensure_default_accounts()
+            je_cnt = _delete_journal_entries_by_ref_types(academic_year, ref_types=None)
+            ActivityFee.objects.filter(academic_year=academic_year, is_posted=True).update(is_posted=False, posted_at=None)
+            sync_students_fees_due(academic_year=academic_year)
+            return {"section": sec, "deleted_count": je_cnt, "message": f"Cleared {je_cnt} ledger journal entry(ies) for {academic_year}. Master records (Classes, Students, Slabs, Activities) and WhatsApp data remain untouched."}

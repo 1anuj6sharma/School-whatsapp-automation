@@ -663,6 +663,40 @@ export const api = {
     return handleResponse(res);
   },
 
+  async syncFeeClasses() {
+    _feeClassesCache = null;
+    const res = await fetch(`${API_BASE}/api/fees/management/classes/sync`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+    });
+    return handleResponse(res);
+  },
+
+  async deleteFeeClass(classId) {
+    _feeClassesCache = null;
+    const res = await fetch(`${API_BASE}/api/fees/management/classes/${classId}`, {
+      method: 'DELETE',
+    });
+    return handleResponse(res);
+  },
+
+  async deleteJournalEntry(entryId) {
+    const res = await fetch(`${API_BASE}/api/fees/management/journal-entries/${entryId}`, {
+      method: 'DELETE',
+    });
+    return handleResponse(res);
+  },
+
+  async clearFeesSectionData(data) {
+    _feeClassesCache = null;
+    const res = await fetch(`${API_BASE}/api/fees/management/clear-section`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(data),
+    });
+    return handleResponse(res);
+  },
+
   // ─── NEW FEE APP: Operator Section ────────────────────────────────────────
   async getOperatorStudentFeeSummary(studentId, params = {}) {
     const url = new URL(`${API_BASE}/api/fees/operator/student-summary/${studentId}`, window.location.origin);
@@ -796,6 +830,13 @@ export const api = {
 
   async getCashDrawerHistory(academicYear = '2026-2027') {
     const res = await fetch(`${API_BASE}/api/fees/cash-drawer/history?academic_year=${encodeURIComponent(academicYear)}`);
+    return handleResponse(res);
+  },
+
+  async deleteCashDrawerClosing(closingId) {
+    const res = await fetch(`${API_BASE}/api/fees/cash-drawer/${closingId}`, {
+      method: 'DELETE',
+    });
     return handleResponse(res);
   },
 };

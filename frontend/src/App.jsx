@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { Sidebar } from './components/Sidebar';
 import { Header } from './components/Header';
 import { ToastContainer } from './components/Toast';
@@ -24,13 +24,68 @@ import { CashDrawerPage } from './pages/CashDrawerPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { ErrorBoundary } from './components/ErrorBoundary';
 
+const VALID_TABS = new Set([
+  'dashboard',
+  'inbox',
+  'send-message',
+  'complaints-feedback',
+  'students',
+  'classes',
+  'templates',
+  'campaigns',
+  'campaign-detail',
+  'logs',
+  'settings',
+  'accounts',
+  'fee-counter',
+  'cash-drawer',
+  'quarter-due-list',
+  'student-passbook',
+  'fee-student-ledger',
+  'fee-classes',
+  'fee-students-mgmt',
+  'fee-management',
+  'activity-fees',
+  'post-active-fees',
+]);
+
+function parseRouteFromLocation() {
+  try {
+    const cleanPath = (window.location.pathname || '/').replace(/\/+$/, '') || '/';
+    if (cleanPath === '/' || cleanPath === '/dashboard') {
+      return { tab: 'dashboard', campaignId: null };
+    }
+    if (cleanPath.startsWith('/campaign-detail/')) {
+      const cid = cleanPath.slice('/campaign-detail/'.length).split('/')[0];
+      if (cid) return { tab: 'campaign-detail', campaignId: cid };
+    }
+    const tabSlug = cleanPath.slice(1);
+    if (VALID_TABS.has(tabSlug) && tabSlug !== 'campaign-detail') {
+      return { tab: tabSlug, campaignId: null };
+    }
+  } catch {
+    // Ignore location access errors
+  }
+  return { tab: 'dashboard', campaignId: null };
+}
+
+function getPathForRoute(tab, campaignId) {
+  if (!tab || tab === 'dashboard') return '/';
+  if (tab === 'campaign-detail' && campaignId) {
+    return `/campaign-detail/${encodeURIComponent(campaignId)}`;
+  }
+  return `/${tab}`;
+}
+
 export function App() {
+  const [initialRoute] = useState(() => parseRouteFromLocation());
+  const isPopStateNavRef = useRef(false);
   const [currentUser, setCurrentUser] = useState(() => authStorage.getUser());
   const [isAuthenticated, setIsAuthenticated] = useState(() => Boolean(authStorage.getToken()));
   const [isCheckingAuth, setIsCheckingAuth] = useState(true);
 
-  const [activeTab, setActiveTab] = useState('dashboard');
-  const [selectedCampaignId, setSelectedCampaignId] = useState(null);
+  const [activeTab, setActiveTab] = useState(initialRoute.tab);
+  const [selectedCampaignId, setSelectedCampaignId] = useState(initialRoute.campaignId);
   const [selectedLogCampaignId, setSelectedLogCampaignId] = useState(null);
   const [selectedInboxContact, setSelectedInboxContact] = useState(null);
   const [sendWorkflow, setSendWorkflow] = useState('FEES');
@@ -80,16 +135,60 @@ export function App() {
     checkSession();
   }, []);
 
+  // Sync activeTab & campaignId to clean browser path URL (History API, no '#')
+  useEffect(() => {
+    try {
+      const targetPath = getPathForRoute(activeTab, selectedCampaignId);
+      const currentPath = (window.location.pathname || '/').replace(/\/+$/, '') || '/';
+      if (currentPath !== targetPath) {
+        if (isPopStateNavRef.current) {
+          isPopStateNavRef.current = false;
+        } else {
+          window.history.pushState({ tab: activeTab, campaignId: selectedCampaignId }, '', targetPath);
+        }
+      } else {
+        isPopStateNavRef.current = false;
+      }
+    } catch {
+      // Ignore history API errors
+    }
+  }, [activeTab, selectedCampaignId]);
+
+  // Handle browser Back / Forward buttons cleanly
+  useEffect(() => {
+    const onPopState = () => {
+      isPopStateNavRef.current = true;
+      const next = parseRouteFromLocation();
+      setActiveTab(next.tab);
+      setSelectedCampaignId(next.campaignId);
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
+
   const handleLoginSuccess = (user, token) => {
     setCurrentUser(user);
     setIsAuthenticated(true);
     setActiveTab('dashboard');
+    setSelectedCampaignId(null);
+    try {
+      window.history.replaceState(null, '', '/');
+    } catch {
+      // Ignore history API errors
+    }
   };
 
   const handleLogout = async () => {
     await api.logout();
     setIsAuthenticated(false);
     setCurrentUser(null);
+    setActiveTab('dashboard');
+    setSelectedCampaignId(null);
+    try {
+      window.history.replaceState(null, '', '/');
+    } catch {
+      // Ignore history API errors
+    }
     addToast({
       type: 'info',
       title: 'Logged Out',

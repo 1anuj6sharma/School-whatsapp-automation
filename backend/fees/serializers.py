@@ -125,6 +125,7 @@ class FeePaymentSessionSerializer(serializers.ModelSerializer):
         fields = [
             "id", "session_id", "student_id", "student_name", "class_name",
             "amount", "gross_amount", "discount_amount", "is_annual_advance",
+            "payment_mode", "activity_fee_id",
             "parent_phone", "quarter", "academic_year", "status",
             "receipt_number", "otp_expires_at", "collected_by", "created_at"
         ]
@@ -143,6 +144,10 @@ class ActivityFeeSerializer(serializers.ModelSerializer):
     class_ids = serializers.PrimaryKeyRelatedField(
         many=True, queryset=FeeClass.objects.all(), write_only=True, source="classes", required=False
     )
+    student_ids = serializers.PrimaryKeyRelatedField(
+        many=True, queryset=FeeStudent.objects.all(), write_only=True, source="students", required=False
+    )
+    students_summary = serializers.SerializerMethodField()
     due_date = serializers.DateField(required=False, default=timezone.now)
     target_students_count = serializers.SerializerMethodField()
 
@@ -150,12 +155,58 @@ class ActivityFeeSerializer(serializers.ModelSerializer):
         model = ActivityFee
         fields = [
             "id", "title", "description", "academic_year", "amount", "due_date",
-            "classes", "class_ids", "is_posted", "posted_at", "posted_by",
+            "classes", "class_ids", "student_ids", "students_summary",
+            "is_posted", "posted_at", "posted_by",
             "target_students_count", "created_at", "updated_at"
         ]
         read_only_fields = ["is_posted", "posted_at", "posted_by", "created_at", "updated_at"]
 
+    def _sync_classes_from_students(self, activity):
+        selected_students = list(activity.students.select_related("fee_class").all())
+        if selected_students:
+            cls_ids = sorted({s.fee_class_id for s in selected_students if s.fee_class_id})
+            if cls_ids:
+                activity.classes.set(cls_ids)
+
+    def create(self, validated_data):
+        activity = super().create(validated_data)
+        self._sync_classes_from_students(activity)
+        return activity
+
+    def update(self, instance, validated_data):
+        activity = super().update(instance, validated_data)
+        if "students" in validated_data:
+            self._sync_classes_from_students(activity)
+        return activity
+
+    def get_students_summary(self, obj):
+        st_qs = obj.students.select_related("fee_class").filter(is_active=True).order_by("student_name")
+        if not st_qs.exists():
+            # Legacy fallback: derive from assigned classes if no explicit event students were stored
+            class_ids = list(obj.classes.values_list("id", flat=True))
+            if class_ids:
+                st_qs = FeeStudent.objects.select_related("fee_class").filter(
+                    fee_class_id__in=class_ids, is_active=True
+                ).order_by("student_name")
+        return [
+            {
+                "id": st.id,
+                "student_name": st.student_name,
+                "class_id": st.fee_class_id,
+                "class_name": (
+                    f"{st.fee_class.name} ({st.fee_class.section})"
+                    if (st.fee_class and st.fee_class.section)
+                    else (st.fee_class.name if st.fee_class else "General")
+                ),
+                "whatsapp_number": st.whatsapp_number,
+            }
+            for st in st_qs
+        ]
+
     def get_target_students_count(self, obj):
+        explicit_count = obj.students.filter(is_active=True).count()
+        if explicit_count > 0:
+            return explicit_count
         class_ids = obj.classes.values_list("id", flat=True)
         return FeeStudent.objects.filter(fee_class_id__in=class_ids, is_active=True).count()
 

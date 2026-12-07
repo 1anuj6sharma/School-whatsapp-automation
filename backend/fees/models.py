@@ -245,6 +245,15 @@ class FeePaymentSession(models.Model):
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default="PENDING")
     receipt_number = models.CharField(max_length=50, blank=True, null=True)
     otp_expires_at = models.DateTimeField()
+    payment_mode = models.CharField(
+        max_length=20, default="CASH",
+        help_text="Collection mode: CASH or ONLINE"
+    )
+    activity_fee = models.ForeignKey(
+        "ActivityFee", on_delete=models.SET_NULL, null=True, blank=True,
+        related_name="payment_sessions",
+        help_text="Specific Activity / Event fee paid in this session (if any)"
+    )
     collected_by = models.CharField(max_length=150, default="Operator")
     journal_entry = models.ForeignKey(
         JournalEntry, on_delete=models.SET_NULL, null=True, blank=True, related_name="payment_session"
@@ -278,7 +287,11 @@ class ActivityFee(models.Model):
     due_date = models.DateField(default=timezone.now, db_index=True)
     classes = models.ManyToManyField(
         FeeClass, related_name="activity_fees", blank=True,
-        help_text="Target classes charged for this activity"
+        help_text="Target classes charged for this activity (legacy / helper)"
+    )
+    students = models.ManyToManyField(
+        FeeStudent, related_name="activity_fees", blank=True,
+        help_text="Specific participating students charged for this activity/event"
     )
     is_posted = models.BooleanField(default=False, help_text="Whether fee has been posted to student ledgers")
     posted_at = models.DateTimeField(null=True, blank=True)

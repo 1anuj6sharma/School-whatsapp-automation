@@ -121,19 +121,165 @@ def post_journal_entry(date_val, narration, reference_type, items_data, academic
     return entry
 
 
+# ─── Activity & Late Fee Shared Helpers ───────────────────────────────────────
+
+def _extract_activity_tag_id(narration):
+    """Extract numeric ActivityFee ID from '[Activity #123]' tag in narration, if present."""
+    if not narration:
+        return None
+    import re
+    m = re.search(r"\[Activity\s+#(\d+)\]", narration)
+    return int(m.group(1)) if m else None
+
+
+def get_student_activity_fees_summary(student_id, academic_year="2026-2027"):
+    """
+    Computes strictly isolated Activity / Event fee summary for one FeeStudent.
+    Never mixes with Tuition fees or Tuition payment pools.
+    """
+    billed_items = list(
+        JournalItem.objects.filter(
+            student_id=student_id,
+            account__code__startswith="1100",
+            debit__gt=0,
+            journal_entry__academic_year=academic_year,
+            journal_entry__reference_type="ACTIVITY_FEE",
+        )
+        .select_related("journal_entry")
+        .order_by("journal_entry__date", "journal_entry__id")
+    )
+
+    paid_items = list(
+        JournalItem.objects.filter(
+            student_id=student_id,
+            account__code__startswith="1100",
+            credit__gt=0,
+            journal_entry__academic_year=academic_year,
+            journal_entry__quarter="ACTIVITY",
+            journal_entry__reference_type__in=["CASH_RECEIPT", "BANK_RECEIPT", "ANNUAL_DISCOUNT"],
+        )
+        .select_related("journal_entry")
+        .order_by("journal_entry__date", "journal_entry__id")
+    )
+
+    from collections import defaultdict
+    tagged_paid_by_act = defaultdict(Decimal)
+    untagged_paid_pool = Decimal("0.00")
+    total_paid = Decimal("0.00")
+
+    for pit in paid_items:
+        cr = pit.credit or Decimal("0.00")
+        total_paid += cr
+        act_id = _extract_activity_tag_id(pit.journal_entry.narration)
+        if act_id:
+            tagged_paid_by_act[act_id] += cr
+        else:
+            untagged_paid_pool += cr
+
+    total_billed = Decimal("0.00")
+    events_list = []
+
+    for bit in billed_items:
+        amt = bit.debit or Decimal("0.00")
+        total_billed += amt
+        act_id = _extract_activity_tag_id(bit.journal_entry.narration)
+        narration = bit.journal_entry.narration or ""
+        title = narration
+        if "billed for" in title:
+            title = title.split("billed for")[0]
+        if "Activity Fee:" in title:
+            title = title.replace("Activity Fee:", "")
+        title = title.strip() or "Activity Fee"
+
+        paid_amt = Decimal("0.00")
+        if act_id and tagged_paid_by_act[act_id] > 0:
+            take = min(amt, tagged_paid_by_act[act_id])
+            paid_amt += take
+            tagged_paid_by_act[act_id] -= take
+
+        events_list.append({
+            "activity_id": act_id,
+            "entry_number": bit.journal_entry.entry_number,
+            "title": title,
+            "date": bit.journal_entry.date.strftime("%d-%b-%Y"),
+            "amount": amt,
+            "paid": paid_amt,
+        })
+
+    # Any leftover tagged payments (e.g. if paid in excess) or untagged ACTIVITY payments allocate FIFO
+    untagged_paid_pool += sum(tagged_paid_by_act.values())
+    total_due = Decimal("0.00")
+    serialized_items = []
+    for ev in events_list:
+        rem = ev["amount"] - ev["paid"]
+        if rem > 0 and untagged_paid_pool > 0:
+            extra = min(rem, untagged_paid_pool)
+            ev["paid"] += extra
+            untagged_paid_pool -= extra
+        due_amt = max(Decimal("0.00"), ev["amount"] - ev["paid"])
+        total_due += due_amt
+        serialized_items.append({
+            "activity_id": ev["activity_id"],
+            "entry_number": ev["entry_number"],
+            "title": ev["title"],
+            "date": ev["date"],
+            "billed": str(ev["amount"]),
+            "amount": str(ev["amount"]),
+            "paid": str(ev["paid"]),
+            "due": str(due_amt),
+            "status": "PAID" if due_amt <= 0 else ("PARTIAL" if ev["paid"] > 0 else "DUE"),
+        })
+
+    return {
+        "billed": total_billed,
+        "paid": min(total_billed, total_paid),
+        "due": total_due,
+        "items": serialized_items,
+    }
+
+
+def _apply_already_paid_penalties(student_id, academic_year, quarters_data, total_penalty, penalty_reasons):
+    """Deduct any already-collected Account 4030 late fee credits from pending penalty."""
+    if total_penalty <= 0:
+        return total_penalty, penalty_reasons
+
+    paid_pen_agg = JournalItem.objects.filter(
+        student_id=student_id,
+        account__code="4030",
+        journal_entry__academic_year=academic_year,
+        journal_entry__reference_type__in=["CASH_RECEIPT", "BANK_RECEIPT", "ANNUAL_DISCOUNT"],
+    ).aggregate(total_cr=Sum("credit"))
+    paid_pen = paid_pen_agg["total_cr"] or Decimal("0.00")
+    if paid_pen <= 0:
+        return total_penalty, penalty_reasons
+
+    remaining_paid = paid_pen
+    new_total = Decimal("0.00")
+    new_reasons = []
+    for item in quarters_data:
+        p = item.get("penalty", Decimal("0.00"))
+        if p > 0:
+            if remaining_paid > 0:
+                covered = min(p, remaining_paid)
+                p -= covered
+                remaining_paid -= covered
+            item["penalty"] = p
+            if p <= 0:
+                item["penalty_reason"] = "Late fee already settled"
+            else:
+                new_reasons.append(item["penalty_reason"])
+            new_total += p
+
+    return new_total, new_reasons
+
+
 # ─── Late Fee Penalty & Quarterly Breakdown Engine ─────────────────────────────
 
 def get_student_quarterly_fee_breakdown(student_id, academic_year="2026-2027", as_of_date=None):
     """
-    Computes quarter-by-quarter accounting breakdown (Q1, Q2, Q3, Q4):
-      - Billed amount per quarter (applies fee slab to all quarters of the year)
-      - Paid amount per quarter (from double-entry receipts with FIFO allocation)
-      - Outstanding balance per quarter
-      - Exact Overdue Penalty Rules:
-        * Past 10th of 2nd month cutoff (May 10 for Q1, Aug 10 for Q2, Nov 10 for Q3, Feb 10 for Q4)
-        * If 1 quarter overdue -> ₹100 penalty
-        * If 2 quarters overdue -> ₹500 for the first/carried-forward quarter + ₹100 for current = ₹600 total
-        * If 3+ quarters overdue -> ₹500 for each carried-forward prior quarter + ₹100 for current
+    Computes quarter-by-quarter TUITION accounting breakdown (Q1, Q2, Q3, Q4).
+    Strictly isolates Tuition dues from Activity / Event fees and excludes 4030 penalty
+    credits from reducing Tuition Receivable (1100-xxx).
     """
     check_date = as_of_date or timezone.now().date()
     base_year = int(academic_year[:4]) if academic_year and academic_year[:4].isdigit() else check_date.year
@@ -149,16 +295,19 @@ def get_student_quarterly_fee_breakdown(student_id, academic_year="2026-2027", a
     student = Student.objects.filter(id=student_id).select_related("fee_class").first()
     quarterly_slab_fee = Decimal("0.00")
     if student and student.fee_class:
-        slab = FeeSlab.objects.filter(classes=student.fee_class, is_active=True).first()
+        slab = FeeSlab.objects.filter(classes=student.fee_class, academic_year=academic_year, is_active=True).first()
+        if not slab:
+            slab = FeeSlab.objects.filter(classes=student.fee_class, is_active=True).first()
         if slab:
             quarterly_slab_fee = slab.quarterly_fee
 
-    # 1. Total paid by student in this academic year
+    # 1. Total TUITION paid by student in this academic year (strictly 1100 credits, excluding ACTIVITY)
     total_paid_aggs = JournalItem.objects.filter(
         student_id=student_id,
+        account__code__startswith="1100",
         journal_entry__academic_year=academic_year,
-        journal_entry__reference_type__in=["CASH_RECEIPT", "BANK_RECEIPT"]
-    ).aggregate(total_cr=Sum('credit'))
+        journal_entry__reference_type__in=["CASH_RECEIPT", "BANK_RECEIPT", "ANNUAL_DISCOUNT"],
+    ).exclude(journal_entry__quarter="ACTIVITY").aggregate(total_cr=Sum('credit'))
     total_student_credits = total_paid_aggs['total_cr'] or Decimal("0.00")
 
     quarters_data = []
@@ -169,9 +318,6 @@ def get_student_quarterly_fee_breakdown(student_id, academic_year="2026-2027", a
     for cfg in quarters_config:
         q = cfg["quarter"]
         is_commenced = (check_date >= cfg["start_date"])
-        # Transition rule: For 2026-2027, portal launched in October (Q3).
-        # Q1 (Apr-Jun) and Q2 (Jul-Sep) are legacy pre-portal and NOT counted.
-        # From 2027-2028 onwards, full year (Q1 to Q4) is counted.
         if is_transition_year and q in ("Q1", "Q2"):
             quarters_data.append({
                 "quarter": q,
@@ -195,26 +341,26 @@ def get_student_quarterly_fee_breakdown(student_id, academic_year="2026-2027", a
         # Check if billed specifically in journal entries
         billed_aggs = JournalItem.objects.filter(
             student_id=student_id,
+            account__code__startswith="1100",
             journal_entry__academic_year=academic_year,
             journal_entry__quarter=q,
             journal_entry__reference_type="FEE_BILLING"
         ).aggregate(total_dr=Sum('debit'))
         dr = billed_aggs['total_dr']
 
-        # If formally billed in journal, use that; otherwise fee slab applies across all quarters
         billed_amt = dr if dr is not None else quarterly_slab_fee
         total_billed += billed_amt
 
         # Check receipts specifically tagged to this quarter
         tagged_cr_aggs = JournalItem.objects.filter(
             student_id=student_id,
+            account__code__startswith="1100",
             journal_entry__academic_year=academic_year,
             journal_entry__quarter=q,
-            journal_entry__reference_type__in=["CASH_RECEIPT", "BANK_RECEIPT"]
+            journal_entry__reference_type__in=["CASH_RECEIPT", "BANK_RECEIPT", "ANNUAL_DISCOUNT"]
         ).aggregate(total_cr=Sum('credit'))
         tagged_paid = tagged_cr_aggs['total_cr'] or Decimal("0.00")
 
-        is_commenced = (check_date >= cfg["start_date"])
         quarters_data.append({
             "quarter": q,
             "name": cfg["name"],
@@ -233,9 +379,7 @@ def get_student_quarterly_fee_breakdown(student_id, academic_year="2026-2027", a
             "status": "NOT_BILLED" if billed_amt <= 0 else "DUE",
         })
 
-    # Double-Entry Payment Allocation:
-    # 1. Allocate receipts specifically tagged to each active quarter (capped at billed amount).
-    # 2. Any remaining unallocated credits are applied FIFO across active quarters without double-counting.
+    # Double-Entry Tuition Payment Allocation (FIFO across active tuition quarters)
     allocated_from_tag = {}
     for item in quarters_data:
         if item.get("status") == "PRE_PORTAL":
@@ -269,46 +413,24 @@ def get_student_quarterly_fee_breakdown(student_id, academic_year="2026-2027", a
         if item.get("is_commenced", False):
             total_due_till_now += due_for_q
 
-        # Overdue check: is today past the cutoff and due > 0?
         if due_for_q > 0 and check_date > item["cutoff"]:
             item["is_overdue"] = True
 
-    # 3. Activity and Event Fees (debited directly to student receivable account 1100-xxx)
-    activity_aggs = JournalItem.objects.filter(
-        student_id=student_id,
-        journal_entry__academic_year=academic_year,
-        journal_entry__reference_type="ACTIVITY_FEE"
-    ).aggregate(total_act=Sum('debit'))
-    total_activity_billed = activity_aggs['total_act'] or Decimal("0.00")
+    # Activity & Event Fees (Kept 100% SEPARATE from Tuition totals)
+    activity_summary = get_student_activity_fees_summary(student_id, academic_year=academic_year)
 
-    activity_paid = Decimal("0.00")
-    if total_activity_billed > 0 and unallocated_pool > 0:
-        activity_paid = min(total_activity_billed, unallocated_pool)
-        unallocated_pool -= activity_paid
-
-    activity_due = max(Decimal("0.00"), total_activity_billed - activity_paid)
-    total_billed += total_activity_billed
-    total_paid += activity_paid
-    total_base_due += activity_due
-    total_due_till_now += activity_due
-
-    # Compute Penalties using exact client rule:
-    # Overdue quarters ordered chronologically (Q1, Q2, Q3, Q4)
+    # Compute Tuition Late Fee Penalties
     overdue_items = [item for item in quarters_data if item["is_overdue"]]
     overdue_count = len(overdue_items)
     total_penalty = Decimal("0.00")
     penalty_reasons = []
 
     if overdue_count == 1:
-        # Only 1 quarter overdue -> ₹100
         overdue_items[0]["penalty"] = Decimal("100.00")
         overdue_items[0]["penalty_reason"] = f"{overdue_items[0]['quarter']} Overdue past 10th cutoff (₹100 late fee)"
         total_penalty += Decimal("100.00")
         penalty_reasons.append(overdue_items[0]["penalty_reason"])
     elif overdue_count >= 2:
-        # For 2 quarters (or more):
-        # Prior/carried-forward quarters get ₹500 each; current/latest overdue quarter gets ₹100
-        # Example for 2 quarters: Q1 = ₹500, Q2 = ₹100 -> Total ₹600!
         for idx, item in enumerate(overdue_items):
             if idx < overdue_count - 1:
                 item["penalty"] = Decimal("500.00")
@@ -321,7 +443,10 @@ def get_student_quarterly_fee_breakdown(student_id, academic_year="2026-2027", a
                 total_penalty += Decimal("100.00")
                 penalty_reasons.append(item["penalty_reason"])
 
-    # Update total_with_penalty and status for each quarter
+    total_penalty, penalty_reasons = _apply_already_paid_penalties(
+        student_id, academic_year, quarters_data, total_penalty, penalty_reasons
+    )
+
     for item in quarters_data:
         item["total_with_penalty"] = item["due"] + item["penalty"]
         if item["billed"] <= 0:
@@ -334,7 +459,6 @@ def get_student_quarterly_fee_breakdown(student_id, academic_year="2026-2027", a
             item["status"] = "PARTIAL"
         else:
             item["status"] = "DUE"
-        # Remove date objects for JSON serialization
         del item["cutoff"]
         if "start_date" in item:
             del item["start_date"]
@@ -342,9 +466,10 @@ def get_student_quarterly_fee_breakdown(student_id, academic_year="2026-2027", a
     return {
         "quarters": quarters_data,
         "activity_fees": {
-            "billed": str(total_activity_billed),
-            "paid": str(activity_paid),
-            "due": str(activity_due),
+            "billed": str(activity_summary["billed"]),
+            "paid": str(activity_summary["paid"]),
+            "due": str(activity_summary["due"]),
+            "items": activity_summary["items"],
         },
         "total_billed": total_billed,
         "total_paid": total_paid,
@@ -419,12 +544,13 @@ def get_all_students_quarterly_defaulters(academic_year="2026-2027", class_id=No
         for cls in slab.classes.all():
             class_to_slab_fee[cls.id] = slab.quarterly_fee
 
-    # Query 3: Bulk aggregate ALL debits & credits in 1 SQL query!
+    # Query 3: Bulk aggregate ALL debits & credits in 1 SQL query (separating 1100 vs 4030 & ACTIVITY)
     items_aggs = JournalItem.objects.filter(
         student_id__in=student_ids,
         journal_entry__academic_year=academic_year
     ).values(
         'student_id',
+        'account__code',
         'journal_entry__quarter',
         'journal_entry__reference_type'
     ).annotate(
@@ -434,24 +560,38 @@ def get_all_students_quarterly_defaulters(academic_year="2026-2027", class_id=No
 
     student_billed = defaultdict(lambda: defaultdict(Decimal))
     student_activity_billed = defaultdict(Decimal)
+    student_activity_paid = defaultdict(Decimal)
     student_tagged_paid = defaultdict(lambda: defaultdict(Decimal))
     student_total_paid = defaultdict(Decimal)
+    student_penalty_paid = defaultdict(Decimal)
 
     for row in items_aggs:
         st_id = row['student_id']
+        acc_code = row['account__code'] or ""
         q = row['journal_entry__quarter']
         ref = row['journal_entry__reference_type']
         dr = row['total_dr'] or Decimal("0.00")
         cr = row['total_cr'] or Decimal("0.00")
+
+        if acc_code == "4030":
+            if ref in ("CASH_RECEIPT", "BANK_RECEIPT", "ANNUAL_DISCOUNT"):
+                student_penalty_paid[st_id] += cr
+            continue
+
+        if not acc_code.startswith("1100"):
+            continue
 
         if ref == "ACTIVITY_FEE":
             student_activity_billed[st_id] += dr
         elif ref == "FEE_BILLING" and q:
             student_billed[st_id][q] += dr
         elif ref in ("CASH_RECEIPT", "BANK_RECEIPT", "ANNUAL_DISCOUNT"):
-            student_total_paid[st_id] += cr
-            if q:
-                student_tagged_paid[st_id][q] += cr
+            if q == "ACTIVITY":
+                student_activity_paid[st_id] += cr
+            else:
+                student_total_paid[st_id] += cr
+                if q:
+                    student_tagged_paid[st_id][q] += cr
 
     results = []
     total_outstanding_dues = Decimal("0.00")
@@ -530,13 +670,10 @@ def get_all_students_quarterly_defaulters(academic_year="2026-2027", class_id=No
                 "status": "NOT_BILLED" if billed_amt <= 0 else ("PAID" if due_for_q <= 0 else ("OVERDUE" if is_overdue else "DUE"))
             })
 
+        # Activity Fees tracked completely SEPARATELY from Tuition totals
         act_billed = student_activity_billed[st.id]
-        if act_billed > 0:
-            act_paid = min(act_billed, unallocated_pool) if unallocated_pool > 0 else Decimal("0.00")
-            unallocated_pool -= act_paid
-            act_due = max(Decimal("0.00"), act_billed - act_paid)
-            st_total_due += act_due
-            st_due_till_now += act_due
+        act_paid = min(act_billed, student_activity_paid[st.id]) if act_billed > 0 else Decimal("0.00")
+        act_due = max(Decimal("0.00"), act_billed - act_paid)
 
         # Calculate late fee penalty for this student
         overdue_items = [item for item in st_quarters if item["is_overdue"]]
@@ -562,6 +699,28 @@ def get_all_students_quarterly_defaulters(academic_year="2026-2027", class_id=No
                     st_penalty += Decimal("100.00")
                     penalty_reasons.append(item["penalty_reason"])
 
+        # Deduct any already collected 4030 penalty credits
+        paid_pen = student_penalty_paid[st.id]
+        if paid_pen > 0 and st_penalty > 0:
+            rem_p = paid_pen
+            new_pen_total = Decimal("0.00")
+            new_pen_reasons = []
+            for item in st_quarters:
+                p_val = item["penalty"]
+                if p_val > 0:
+                    if rem_p > 0:
+                        cov = min(p_val, rem_p)
+                        p_val -= cov
+                        rem_p -= cov
+                    item["penalty"] = p_val
+                    if p_val > 0:
+                        new_pen_reasons.append(item["penalty_reason"])
+                    else:
+                        item["penalty_reason"] = "Late fee settled"
+                    new_pen_total += p_val
+            st_penalty = new_pen_total
+            penalty_reasons = new_pen_reasons
+
         # Clean cutoff date objects for JSON serialization
         for item in st_quarters:
             item["total_with_penalty"] = str(item["due"] + item["penalty"])
@@ -581,15 +740,14 @@ def get_all_students_quarterly_defaulters(academic_year="2026-2027", class_id=No
             t_pen = Decimal(target["penalty"])
             t_overdue = target["is_overdue"]
 
-            effective_quarter_total = t_due + act_due
-            if effective_quarter_total <= 0:
+            if t_due <= 0:
                 continue
             if only_late and not t_overdue:
                 continue
 
             if t_overdue:
                 overdue_students_count += 1
-            total_outstanding_dues += effective_quarter_total
+            total_outstanding_dues += t_due
             total_penalties += t_pen
 
             results.append({
@@ -601,12 +759,12 @@ def get_all_students_quarterly_defaulters(academic_year="2026-2027", class_id=No
                 "quarter": quarter,
                 "quarter_name": target["name"],
                 "cutoff_date": target["cutoff_date"],
-                "base_due": str(effective_quarter_total),
+                "base_due": str(t_due),
                 "tuition_due": str(t_due),
                 "activity_fee_due": str(act_due),
                 "late_penalty": str(t_pen),
                 "penalty_reason": target["penalty_reason"] or ("On Time (Within Cutoff)" if not t_overdue else "Late Fee Applied"),
-                "total_payable": str(effective_quarter_total + t_pen),
+                "total_payable": str(t_due + t_pen),
                 "is_overdue": t_overdue,
                 "status": target["status"],
                 "quarters_breakdown": st_quarters,
@@ -635,7 +793,7 @@ def get_all_students_quarterly_defaulters(academic_year="2026-2027", class_id=No
                 "quarters_breakdown": st_quarters,
             })
         elif quarter in ("ANNUAL", "ALL_YEAR", "FULL_YEAR"):
-            # ANNUAL / FULL YEAR (All active quarters: Q3 & Q4)
+            # ANNUAL / FULL YEAR (Tuition quarters only: Q3 & Q4)
             is_any_overdue = o_count > 0
             if st_total_due <= 0:
                 continue
@@ -654,11 +812,12 @@ def get_all_students_quarterly_defaulters(academic_year="2026-2027", class_id=No
                 "whatsapp_number": st.whatsapp_number or "",
                 "class_name": cls_name,
                 "quarter": "ANNUAL",
-                "quarter_name": "Annual Fee (Full Year)",
+                "quarter_name": "Annual Tuition Fee (Full Year)",
                 "cutoff_date": "",
                 "base_due": str(st_total_due),
                 "annual_base_due": str(st_total_due),
                 "due_till_now": str(st_due_till_now),
+                "activity_fee_due": str(act_due),
                 "late_penalty": str(st_penalty),
                 "penalty_reason": " + ".join(penalty_reasons) if penalty_reasons else "No late penalty applicable.",
                 "total_payable": str(st_total_due + st_penalty),
@@ -668,7 +827,7 @@ def get_all_students_quarterly_defaulters(academic_year="2026-2027", class_id=No
                 "quarters_breakdown": st_quarters,
             })
         else:
-            # TILL_NOW (Dues Till Current Date - All Commenced Quarters)
+            # TILL_NOW (Tuition Dues Till Current Date - All Commenced Quarters)
             is_any_overdue = o_count > 0
             if st_due_till_now <= 0 and (not only_late or not is_any_overdue):
                 continue
@@ -687,11 +846,12 @@ def get_all_students_quarterly_defaulters(academic_year="2026-2027", class_id=No
                 "whatsapp_number": st.whatsapp_number or "",
                 "class_name": cls_name,
                 "quarter": "TILL_NOW",
-                "quarter_name": "Till Now Due (All Commenced Quarters)",
+                "quarter_name": "Till Now Tuition Due (All Commenced Quarters)",
                 "cutoff_date": "",
                 "base_due": str(st_due_till_now),
                 "annual_base_due": str(st_total_due),
                 "due_till_now": str(st_due_till_now),
+                "activity_fee_due": str(act_due),
                 "late_penalty": str(st_penalty),
                 "penalty_reason": " + ".join(penalty_reasons) if penalty_reasons else "No late penalty applicable.",
                 "total_payable": str(st_due_till_now + st_penalty),
@@ -768,8 +928,9 @@ def sync_students_fees_due(academic_year="2026-2027"):
 
         items_aggs = JournalItem.objects.filter(
             student_id__in=student_ids,
+            account__code__startswith="1100",
             journal_entry__academic_year=academic_year
-        ).values(
+        ).exclude(journal_entry__quarter="ACTIVITY").values(
             'student_id',
             'journal_entry__quarter',
             'journal_entry__reference_type'
@@ -779,7 +940,6 @@ def sync_students_fees_due(academic_year="2026-2027"):
         )
 
         student_billed = defaultdict(lambda: defaultdict(Decimal))
-        student_activity_billed = defaultdict(Decimal)
         student_tagged_paid = defaultdict(lambda: defaultdict(Decimal))
         student_total_paid = defaultdict(Decimal)
 
@@ -790,12 +950,10 @@ def sync_students_fees_due(academic_year="2026-2027"):
             dr = row['total_dr'] or Decimal("0.00")
             cr = row['total_cr'] or Decimal("0.00")
 
-            if ref == "ACTIVITY_FEE":
-                student_activity_billed[st_id] += dr
-            elif ref == "FEE_BILLING" and q:
+            if ref == "FEE_BILLING" and q:
                 student_billed[st_id][q] += dr
             elif ref in ("CASH_RECEIPT", "BANK_RECEIPT", "ANNUAL_DISCOUNT"):
-                student_total_paid[st_id] += cr
+                student_total_paid[st.id if False else st_id] += cr
                 if q:
                     student_tagged_paid[st_id][q] += cr
 
@@ -837,12 +995,6 @@ def sync_students_fees_due(academic_year="2026-2027"):
                 if is_commenced:
                     st_due_till_now += due_for_q
 
-            act_billed = student_activity_billed[st.id]
-            if act_billed > 0:
-                act_paid = min(act_billed, unallocated_pool) if unallocated_pool > 0 else Decimal("0.00")
-                unallocated_pool -= act_paid
-                st_due_till_now += (act_billed - act_paid)
-
             if st.fees_due != st_due_till_now:
                 st.fees_due = st_due_till_now
                 to_update.append(st)
@@ -858,18 +1010,20 @@ def sync_students_fees_due(academic_year="2026-2027"):
 
 def generate_counter_payment_otp(
     student_id, amount, operator_name="Operator", quarter="Q1", academic_year="2026-2027",
-    payment_date=None, waive_penalty=False, is_annual_advance=False, discount_amount=Decimal("0.00"), gross_amount=None
+    payment_date=None, waive_penalty=False, is_annual_advance=False, discount_amount=Decimal("0.00"),
+    gross_amount=None, payment_mode="CASH", activity_fee_id=None
 ):
     """
-    Step 1 of Anti-Fraud Cash Collection:
+    Step 1 of Anti-Fraud Counter Collection:
     Generates a secure 6-digit OTP and initiates a FeePaymentSession.
-    Supports optional 10% Annual Advance Payment Discount.
+    Supports CASH / ONLINE mode, 10% Annual Advance Discount, and Event-specific Activity payment.
     """
     student = Student.objects.get(id=student_id)
     parent_phone = student.whatsapp_number or ""
     amount_dec = Decimal(str(amount))
     discount_dec = Decimal(str(discount_amount or 0))
     gross_dec = Decimal(str(gross_amount)) if gross_amount is not None else (amount_dec + discount_dec)
+    norm_mode = "ONLINE" if str(payment_mode or "CASH").upper() in ("ONLINE", "BANK", "UPI") else "CASH"
 
     # Generate 6-digit cryptographic-random OTP in real time
     otp_code = f"{secrets.randbelow(900000) + 100000}"
@@ -885,12 +1039,16 @@ def generate_counter_payment_otp(
         meta_parts.append(f"ANNUAL_DISC:{discount_dec}")
     collected_by_str = "|".join(meta_parts)[:150]
 
+    act_obj = ActivityFee.objects.filter(id=activity_fee_id).first() if activity_fee_id else None
+
     session = FeePaymentSession.objects.create(
         student=student,
         amount=amount_dec,
         gross_amount=gross_dec,
         discount_amount=discount_dec,
         is_annual_advance=bool(is_annual_advance),
+        payment_mode=norm_mode,
+        activity_fee=act_obj,
         otp_code=otp_code,
         parent_phone=parent_phone,
         quarter=quarter,
@@ -903,19 +1061,42 @@ def generate_counter_payment_otp(
     return session
 
 
-def verify_counter_payment_otp_and_commit(session_id, input_otp, operator_name="Operator", payment_date=None, waive_penalty=None):
+def _resolve_target_due_and_penalty(breakdown, quarter, waive_penalty=False):
+    """Return (base_due, late_penalty) scoped strictly to the quarter/mode being paid."""
+    q_up = (quarter or "").upper()
+    if q_up in ("ACTIVITY", "ACTIVITIES", "EVENT"):
+        act_due = Decimal(str(breakdown.get("activity_fees", {}).get("due", "0.00")))
+        return act_due, Decimal("0.00")
+    if q_up in ("ANNUAL", "ALL", "FULL_YEAR"):
+        base = Decimal(str(breakdown.get("total_base_due", "0.00")))
+        pen = Decimal("0.00") if waive_penalty else Decimal(str(breakdown.get("total_penalty", "0.00")))
+        return base, pen
+    if q_up in ("TILL_NOW", "CURRENT", "ACTIVE"):
+        base = Decimal(str(breakdown.get("due_till_now", "0.00")))
+        pen = Decimal("0.00") if waive_penalty else Decimal(str(breakdown.get("total_penalty", "0.00")))
+        return base, pen
+
+    q_item = next((it for it in breakdown.get("quarters", []) if it.get("quarter") == q_up), None)
+    if q_item:
+        base = Decimal(str(q_item.get("due", "0.00")))
+        pen = Decimal("0.00") if waive_penalty else Decimal(str(q_item.get("penalty", "0.00")))
+        return base, pen
+
+    base = Decimal(str(breakdown.get("due_till_now", "0.00")))
+    pen = Decimal("0.00") if waive_penalty else Decimal(str(breakdown.get("total_penalty", "0.00")))
+    return base, pen
+
+
+def verify_counter_payment_otp_and_commit(session_id, input_otp, operator_name="Operator", payment_date=None, waive_penalty=None, payment_mode=None):
     """
-    Step 2 of Anti-Fraud Cash Collection:
-    Validates the OTP entered by staff.
-    If valid:
-      - Creates Double-Entry Journal Entry:
-          Debit: 1010 Cash at Counter (Amount)
-          Credit: 1100-{student_id} Student Receivable (Amount)
-      - Marks session VERIFIED
-      - Generates official receipt number
+    Step 2 of Anti-Fraud Counter Collection:
+    Validates the OTP entered by staff and commits Double-Entry Journal Entry:
+      - Debit: 1010 Cash at Counter OR 1020 Bank / Online Gateway (depending on payment_mode)
+      - Debit: 4090 Annual Discount (if annual advance discount applied)
+      - Credit: 1100-{student_id} Student Receivable
+      - Credit: 4030 Late Fee Income (only for the penalty portion if collected)
     """
     accounts = ensure_default_accounts()
-    cash_account = accounts["1010"]
 
     with transaction.atomic():
         session = FeePaymentSession.objects.select_for_update().get(session_id=session_id)
@@ -931,7 +1112,6 @@ def verify_counter_payment_otp_and_commit(session_id, input_otp, operator_name="
         if session.otp_code.strip() != str(input_otp).strip():
             raise ValueError("Invalid OTP. Please check with parent and try again.")
 
-        # Decode metadata from session.collected_by if not explicitly passed
         raw_meta = session.collected_by or ""
         effective_date_obj = None
         effective_waive = False
@@ -951,7 +1131,6 @@ def verify_counter_payment_otp_and_commit(session_id, input_otp, operator_name="
                 elif p == "WAIVE:1":
                     effective_waive = True
 
-        # Overwrite if passed explicitly in args
         if payment_date:
             try:
                 from datetime import datetime, date as dt_date
@@ -963,68 +1142,81 @@ def verify_counter_payment_otp_and_commit(session_id, input_otp, operator_name="
                 pass
         if waive_penalty is not None:
             effective_waive = bool(waive_penalty)
+        if payment_mode:
+            session.payment_mode = "ONLINE" if str(payment_mode).upper() in ("ONLINE", "BANK", "UPI") else "CASH"
+
+        is_online = str(session.payment_mode or "CASH").upper() in ("ONLINE", "BANK", "UPI")
+        asset_acc = accounts["1020"] if is_online else accounts["1010"]
+        mode_label = "Online / Bank" if is_online else "Cash"
 
         student = session.student
         student_rec_acc = get_or_create_student_receivable_account(student)
 
-        # Generate official receipt number: RCP-YEAR-SEQUENCE
         receipt_count = FeePaymentSession.objects.filter(status="VERIFIED").count() + 1
         receipt_number = f"RCP-{session.academic_year[:4]}-{receipt_count:05d}"
 
-        # Calculate if payment portion covers Late Fee Penalty (Credit 4030) vs Base Tuition (Credit 1100)
         late_fee_income_acc = accounts.get("4030")
         breakdown = get_student_quarterly_fee_breakdown(
-            student.id, 
+            student.id,
             academic_year=session.academic_year,
             as_of_date=effective_date_obj
         )
-        base_due = Decimal(str(breakdown.get("due_till_now", "0.00")))
-        late_penalty = Decimal(str(breakdown.get("total_late_fee_penalty", "0.00"))) if not effective_waive else Decimal("0.00")
+        base_due, late_penalty = _resolve_target_due_and_penalty(
+            breakdown, session.quarter, waive_penalty=effective_waive
+        )
 
         penalty_portion = Decimal("0.00")
         receivable_portion = session.amount
 
-        if not effective_waive:
-            if late_penalty > 0 and session.amount > base_due:
+        if not effective_waive and late_penalty > 0:
+            if session.is_annual_advance:
+                # For annual advance, discount covers remaining tuition; net_payable + penalty is collected
+                if session.amount > late_penalty:
+                    # Wait: check if user paid net_payable + penalty
+                    expected_net_no_pen = max(Decimal("0.00"), (session.gross_amount or base_due) - (session.discount_amount or Decimal("0.00")))
+                    if session.amount > expected_net_no_pen:
+                        penalty_portion = min(session.amount - expected_net_no_pen, late_penalty)
+                        receivable_portion = session.amount - penalty_portion
+            elif session.amount > base_due:
                 penalty_portion = min(session.amount - base_due, late_penalty)
                 receivable_portion = session.amount - penalty_portion
-            elif late_penalty > 0 and base_due <= 0:
+            elif base_due <= 0:
                 penalty_portion = min(session.amount, late_penalty)
                 receivable_portion = session.amount - penalty_portion
-        else:
-            penalty_portion = Decimal("0.00")
-            receivable_portion = session.amount
 
-        # Post Double-Entry Journal Entry
         discount_acc = accounts.get("4090")
         has_discount = session.is_annual_advance and session.discount_amount > Decimal("0.00") and discount_acc
 
         if has_discount:
-            # Dual-Aspect:
-            # Debit: 1010 Cash at Counter = session.amount (physical cash collected)
-            # Debit: 4090 Fee Concession / Annual Discount = session.discount_amount
-            # Credit: 1100-xxx Student Receivable = receivable_portion + session.discount_amount
             total_rec_credit = receivable_portion + session.discount_amount
             items = [
-                {"account": cash_account, "student": None, "debit": session.amount, "credit": Decimal("0.00")},
+                {"account": asset_acc, "student": None, "debit": session.amount, "credit": Decimal("0.00")},
                 {"account": discount_acc, "student": student, "debit": session.discount_amount, "credit": Decimal("0.00")},
                 {"account": student_rec_acc, "student": student, "debit": Decimal("0.00"), "credit": total_rec_credit},
             ]
             narration = (
-                f"Annual Advance Payment (10% Discount Applied: ₹{session.discount_amount}) verified via OTP for "
+                f"Annual Advance Payment ({mode_label}, 10% Discount ₹{session.discount_amount}) verified via OTP for "
                 f"{student.student_name} ({student.fee_class}). Receipt: {receipt_number}"
             )
             ref_type = "ANNUAL_DISCOUNT"
         else:
             items = [
-                {"account": cash_account, "student": None, "debit": session.amount, "credit": Decimal("0.00")},
+                {"account": asset_acc, "student": None, "debit": session.amount, "credit": Decimal("0.00")},
                 {"account": student_rec_acc, "student": student, "debit": Decimal("0.00"), "credit": receivable_portion},
             ]
-            narration = (
-                f"Cash fee collection verified via OTP for {student.student_name} "
-                f"({student.fee_class}). Receipt: {receipt_number}"
-            )
-            ref_type = "CASH_RECEIPT"
+            if session.quarter == "ACTIVITY":
+                ev_title = session.activity_fee.title if session.activity_fee else "Activity & Event Fee"
+                ev_tag = f" [Activity #{session.activity_fee.id}]" if session.activity_fee else ""
+                narration = (
+                    f"{mode_label} Activity Fee collection ({ev_title}) verified via OTP for {student.student_name} "
+                    f"({student.fee_class}). Receipt: {receipt_number}{ev_tag}"
+                )
+            else:
+                narration = (
+                    f"{mode_label} fee collection verified via OTP for {student.student_name} "
+                    f"({student.fee_class}). Receipt: {receipt_number}"
+                )
+            ref_type = "BANK_RECEIPT" if is_online else "CASH_RECEIPT"
 
         if penalty_portion > 0 and late_fee_income_acc:
             items.append({
@@ -1037,7 +1229,7 @@ def verify_counter_payment_otp_and_commit(session_id, input_otp, operator_name="
         if effective_date_obj:
             narration += f" [Payment Date: {effective_date_obj.strftime('%d-%b-%Y')}]"
         if effective_waive:
-            narration += " [Late Fee Waived: Transition/On-time Offline]"
+            narration += " [Late Fee Waived]"
         elif penalty_portion > 0:
             narration += f" [Includes ₹{penalty_portion} Late Fee Penalty]"
 
@@ -1121,12 +1313,13 @@ def record_offline_direct_payment(
         late_fee_income_acc = accounts.get("4030")
         discount_acc = accounts.get("4090")
         breakdown = get_student_quarterly_fee_breakdown(
-            student.id, 
+            student.id,
             academic_year=academic_year,
             as_of_date=date_obj
         )
-        base_due = Decimal(str(breakdown.get("due_till_now", "0.00")))
-        late_penalty = Decimal(str(breakdown.get("total_late_fee_penalty", "0.00"))) if not waive_penalty else Decimal("0.00")
+        base_due, late_penalty = _resolve_target_due_and_penalty(
+            breakdown, quarter, waive_penalty=waive_penalty
+        )
 
         penalty_portion = Decimal("0.00")
         receivable_portion = amount_dec
@@ -1143,6 +1336,7 @@ def record_offline_direct_payment(
             receivable_portion = amount_dec
 
         has_discount = is_annual_advance and discount_dec > Decimal("0.00") and discount_acc
+        is_online_offline = str(payment_mode or "CASH").upper() in ("ONLINE", "BANK", "UPI")
 
         # Items for double-entry
         if has_discount:
@@ -1157,7 +1351,7 @@ def record_offline_direct_payment(
                 {"account": asset_acc, "student": None, "debit": amount_dec, "credit": Decimal("0.00")},
                 {"account": student_rec_acc, "student": student, "debit": Decimal("0.00"), "credit": receivable_portion},
             ]
-            ref_type = "CASH_RECEIPT" if str(payment_mode).upper() == "CASH" else "BANK_RECEIPT"
+            ref_type = "BANK_RECEIPT" if is_online_offline else "CASH_RECEIPT"
 
         if penalty_portion > 0 and late_fee_income_acc:
             items.append({
@@ -1195,6 +1389,7 @@ def record_offline_direct_payment(
             gross_amount=gross_dec,
             discount_amount=discount_dec,
             is_annual_advance=bool(is_annual_advance),
+            payment_mode="ONLINE" if is_online_offline else "CASH",
             otp_code="OFFLINE",
             parent_phone=student.whatsapp_number or "",
             quarter=quarter,
@@ -1238,12 +1433,13 @@ def calculate_annual_advance_discount(student_id, academic_year="2026-2027"):
 
     annual_tuition = quarterly_slab_fee * Decimal("4.00")
 
-    # Fetch total tuition paid so far this year
+    # Fetch total tuition paid so far this year (strictly 1100 credits, excluding ACTIVITY)
     paid_aggs = JournalItem.objects.filter(
         student_id=student.id,
+        account__code__startswith="1100",
         journal_entry__academic_year=academic_year,
         journal_entry__reference_type__in=["CASH_RECEIPT", "BANK_RECEIPT", "ANNUAL_DISCOUNT"]
-    ).aggregate(total_cr=Sum('credit'))
+    ).exclude(journal_entry__quarter="ACTIVITY").aggregate(total_cr=Sum('credit'))
     already_paid = paid_aggs['total_cr'] or Decimal("0.00")
 
     # Remaining tuition subject to advance payment
@@ -1276,24 +1472,30 @@ def calculate_annual_advance_discount(student_id, academic_year="2026-2027"):
 
 def post_activity_fee_to_classes(activity_id, operator_name="Admin"):
     """
-    Posts class-wise Activity / Event Fee to all active students in assigned classes.
+    Posts event-based Activity / Event Fee to enrolled participating students
+    (or legacy class-wise students if no explicit students are selected).
     Double-Entry Ledger Posting:
       Debit: Student Receivable Account (1100-{student.id})
       Credit: 4020 Activity & Event Fee Revenue
     Idempotent: Skips students who already have an activity posting for this activity.
-    Updates each student's fees_due balance.
     """
-    activity = ActivityFee.objects.prefetch_related("classes").filter(id=activity_id).first()
+    activity = ActivityFee.objects.prefetch_related("classes", "students__fee_class").filter(id=activity_id).first()
     if not activity:
         raise ValueError(f"Activity fee #{activity_id} not found.")
 
-    target_classes = list(activity.classes.all())
-    if not target_classes:
-        raise ValueError("Please assign at least one class to post this activity fee.")
+    explicit_students = list(activity.students.filter(is_active=True).select_related("fee_class"))
+    if explicit_students:
+        students = explicit_students
+    else:
+        target_classes = list(activity.classes.all())
+        if not target_classes:
+            raise ValueError("Please select participating students (or classes) to post this activity fee.")
+        students = list(
+            Student.objects.filter(fee_class__in=target_classes, is_active=True).select_related("fee_class")
+        )
+        if students:
+            activity.students.add(*[st.id for st in students])
 
-    students = list(
-        Student.objects.filter(fee_class__in=target_classes, is_active=True).select_related("fee_class")
-    )
     if not students:
         return {
             "activity_id": activity.id,
@@ -1302,7 +1504,7 @@ def post_activity_fee_to_classes(activity_id, operator_name="Admin"):
             "skipped_count": 0,
             "total_students": 0,
             "total_billed": Decimal("0.00"),
-            "message": "No active students enrolled in the assigned classes."
+            "message": "No active students enrolled in this activity/event."
         }
 
     accounts = ensure_default_accounts()
@@ -1400,7 +1602,7 @@ def get_cash_drawer_day_summary(date_val=None, academic_year="2026-2027"):
         account__code="1010",
         journal_entry__date=check_date,
         journal_entry__academic_year=academic_year,
-        journal_entry__reference_type__in=["CASH_RECEIPT", "ANNUAL_DISCOUNT"]
+        journal_entry__reference_type__in=["CASH_RECEIPT", "BANK_RECEIPT", "ANNUAL_DISCOUNT"]
     ).aggregate(total_cash=Sum('debit'))
     system_cash = cash_aggs['total_cash'] or Decimal("0.00")
 
@@ -1409,7 +1611,7 @@ def get_cash_drawer_day_summary(date_val=None, academic_year="2026-2027"):
         account__code="1020",
         journal_entry__date=check_date,
         journal_entry__academic_year=academic_year,
-        journal_entry__reference_type="BANK_RECEIPT"
+        journal_entry__reference_type__in=["CASH_RECEIPT", "BANK_RECEIPT", "ANNUAL_DISCOUNT"]
     ).aggregate(total_online=Sum('debit'))
     system_online = online_aggs['total_online'] or Decimal("0.00")
 
@@ -1427,11 +1629,23 @@ def get_cash_drawer_day_summary(date_val=None, academic_year="2026-2027"):
             status="VERIFIED",
             journal_entry__date=check_date,
             academic_year=academic_year
-        ).select_related("student", "student__fee_class", "journal_entry").order_by("-created_at")
+        ).select_related("student", "student__fee_class", "journal_entry", "activity_fee").prefetch_related("journal_entry__items__account").order_by("-created_at")
     )
 
     receipts_list = []
     for s in sessions:
+        mode = "CASH"
+        if str(getattr(s, "payment_mode", "") or "").upper() in ("ONLINE", "BANK", "UPI"):
+            mode = "ONLINE"
+        elif s.journal_entry:
+            if s.journal_entry.reference_type == "BANK_RECEIPT":
+                mode = "ONLINE"
+            elif any(it.account and it.account.code == "1020" and it.debit > 0 for it in s.journal_entry.items.all()):
+                mode = "ONLINE"
+
+        ist_created = timezone.localtime(s.created_at)
+        fee_cat = f"Activity: {s.activity_fee.title}" if s.activity_fee else ("Activity Fee" if s.quarter == "ACTIVITY" else f"Tuition ({s.quarter})")
+
         receipts_list.append({
             "session_id": str(s.session_id),
             "receipt_number": s.receipt_number or (s.journal_entry.receipt_number if s.journal_entry else "-"),
@@ -1444,9 +1658,11 @@ def get_cash_drawer_day_summary(date_val=None, academic_year="2026-2027"):
             "gross_amount": str(s.gross_amount or s.amount),
             "discount_amount": str(s.discount_amount or Decimal("0.00")),
             "is_annual_advance": s.is_annual_advance,
-            "payment_mode": "CASH" if (s.journal_entry and s.journal_entry.reference_type != "BANK_RECEIPT") else "BANK",
+            "payment_mode": mode,
+            "quarter": s.quarter,
+            "fee_category": fee_cat,
             "collected_by": s.collected_by.split("|")[0] if s.collected_by else "Operator",
-            "time": s.created_at.strftime("%I:%M %p"),
+            "time": ist_created.strftime("%I:%M %p"),
             "entry_number": s.journal_entry.entry_number if s.journal_entry else "-",
         })
 

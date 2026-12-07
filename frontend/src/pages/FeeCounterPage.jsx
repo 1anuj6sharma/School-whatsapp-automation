@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Search,
   IndianRupee,
@@ -26,9 +27,11 @@ import {
   Sparkles,
   Tag,
   Trash2,
+  CreditCard,
 } from 'lucide-react';
 import { api } from '../services/api';
 import { sortClassesAscending } from '../utils/classSort';
+import { getPrintPortalContainer, triggerPortalPrint } from '../utils/printHelper';
 
 // Module-level in-memory cache for Quarter Due & Defaulters List (SWR)
 const defaultersMemoryCache = {
@@ -51,9 +54,12 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
   const [feeSummary, setFeeSummary] = useState(null);
   const [loadingSummary, setLoadingSummary] = useState(false);
 
-  // Cash Payment Form (Transition year starts Oct / Q3)
+  // Cash/Online Payment Form (Transition year starts Oct / Q3)
   const [cashAmount, setCashAmount] = useState('');
   const [selectedQuarter, setSelectedQuarter] = useState('Q3');
+  const [paymentMode, setPaymentMode] = useState('CASH');
+  const [waiveLatePenalty, setWaiveLatePenalty] = useState(false);
+  const [selectedActivityFeeId, setSelectedActivityFeeId] = useState('');
   const [initiatingSession, setInitiatingSession] = useState(false);
 
   // Phase 2: 10% Upfront Annual Advance Payment Discount
@@ -344,6 +350,7 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
           class_name: d.class_name,
           quarter_due: d.base_due,
           late_penalty: d.late_penalty,
+          activity_fee_due: d.activity_fee_due || '0.00',
           total_payable: d.total_payable,
           fees_due: d.total_payable || d.base_due,
           is_overdue: d.is_overdue,
@@ -372,7 +379,20 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
   };
 
   // Select a Student & Fetch Live Ledger Due & Penalty
-  const handleSelectStudent = async (st, targetQuarter = selectedQuarter) => {
+  const handleSelectStudent = async (
+    st,
+    targetQuarter = selectedQuarter,
+    nextWaivePenalty = waiveLatePenalty,
+    nextActivityFeeId = selectedActivityFeeId
+  ) => {
+    const isSameStudent = selectedStudent?.id === st.id;
+    const effectiveWaive = isSameStudent ? nextWaivePenalty : false;
+    const effectiveActivityId = isSameStudent ? nextActivityFeeId : '';
+    if (!isSameStudent) {
+      setWaiveLatePenalty(false);
+      setSelectedActivityFeeId('');
+    }
+
     setSelectedStudent(st);
     setFeeSummary(null);
     setCashAmount('');
@@ -381,13 +401,31 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
     setLoadingSummary(true);
 
     try {
-      const data = await api.getOperatorStudentFeeSummary(st.id, {
+      const params = {
         quarter: targetQuarter,
-      });
+        waive_penalty: effectiveWaive ? 'true' : 'false',
+      };
+      if (targetQuarter === 'ACTIVITY' && effectiveActivityId) {
+        params.activity_fee_id = effectiveActivityId;
+      }
+
+      const data = await api.getOperatorStudentFeeSummary(st.id, params);
       setFeeSummary(data);
-      if (Number(data.total_payable_now) > 0) {
+
+      // Default amount for collection form
+      if (targetQuarter === 'ACTIVITY') {
+        const items = data.activity_fees?.items || [];
+        const pendingItems = items.filter((it) => Number(it.due || 0) > 0);
+        if (!effectiveActivityId && pendingItems.length === 1) {
+          setSelectedActivityFeeId(String(pendingItems[0].activity_id || ''));
+        }
+        if (Number(data.total_payable_now) > 0) {
+          setCashAmount(data.total_payable_now);
+        }
+      } else if (Number(data.total_payable_now) > 0) {
         setCashAmount(data.total_payable_now);
       }
+
       // Instantly update the selected student card on the left with live calculated fees!
       const activeDue = data.total_payable_now || data.quarter_base_due || data.current_due;
       setStudents((prev) =>
@@ -398,6 +436,7 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
                 quarter_due: data.quarter_base_due,
                 total_payable: data.total_payable_now,
                 late_penalty: data.penalty?.amount,
+                activity_fee_due: data.activity_fee_due,
                 fees_due: activeDue,
               }
             : item
@@ -410,6 +449,7 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
               quarter_due: data.quarter_base_due,
               total_payable: data.total_payable_now,
               late_penalty: data.penalty?.amount,
+              activity_fee_due: data.activity_fee_due,
               fees_due: activeDue,
             }
           : prev
@@ -452,14 +492,15 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
     }
   };
 
-  // Step 1: Initiate Cash Collection & Send OTP to Parent WhatsApp
+  // Step 1: Initiate Cash / Online Collection & Send OTP to Parent WhatsApp
   const handleInitiateCashPayment = async (e) => {
     e.preventDefault();
     if (!selectedStudent || !cashAmount || Number(cashAmount) <= 0) {
-      showToast?.({ type: 'error', title: 'Invalid Amount', message: 'Please enter valid cash amount.' });
+      showToast?.({ type: 'error', title: 'Invalid Amount', message: 'Please enter valid fee amount.' });
       return;
     }
 
+    const isActivityMode = selectedQuarter === 'ACTIVITY';
     setInitiatingSession(true);
     try {
       const res = await api.sendCashPaymentOTP({
@@ -468,9 +509,12 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
         quarter: selectedQuarter,
         academic_year: '2026-2027',
         operator_name: 'Fee Counter Operator',
-        is_annual_advance: applyAnnualDiscount,
-        discount_amount: applyAnnualDiscount && annualDiscountInfo ? annualDiscountInfo.discount_amount : 0,
-        gross_amount: applyAnnualDiscount && annualDiscountInfo ? (annualDiscountInfo.remaining_tuition || annualDiscountInfo.annual_tuition) : null,
+        payment_mode: paymentMode,
+        waive_penalty: waiveLatePenalty,
+        activity_fee_id: isActivityMode && selectedActivityFeeId ? Number(selectedActivityFeeId) : null,
+        is_annual_advance: !isActivityMode && applyAnnualDiscount,
+        discount_amount: !isActivityMode && applyAnnualDiscount && annualDiscountInfo ? annualDiscountInfo.discount_amount : 0,
+        gross_amount: !isActivityMode && applyAnnualDiscount && annualDiscountInfo ? (annualDiscountInfo.remaining_tuition || annualDiscountInfo.annual_tuition) : null,
       });
 
       setOtpSession(res);
@@ -520,6 +564,7 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
         session_id: otpSession.session_id,
         otp_code: inputOtp.trim(),
         operator_name: 'Fee Counter Operator',
+        payment_mode: otpSession.payment_mode || paymentMode,
       });
 
       setShowOtpModal(false);
@@ -527,11 +572,11 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
       showToast?.({
         type: 'success',
         title: 'Payment Verified!',
-        message: `Receipt ${res.receipt_number} generated and sent to WhatsApp.`,
+        message: `Receipt ${res.receipt_number} (${res.payment_mode || paymentMode}) generated and sent to WhatsApp.`,
       });
 
       // Refresh student dues
-      handleSelectStudent(selectedStudent, selectedQuarter);
+      handleSelectStudent(selectedStudent, selectedQuarter, waiveLatePenalty, selectedActivityFeeId);
     } catch (err) {
       showToast?.({ type: 'error', title: 'Verification Failed', message: err.message || 'Incorrect OTP code.' });
     } finally {
@@ -773,11 +818,16 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
                       </span>
                       <span className="text-[10px] text-slate-400 block">
                         {(isSelected && Number(feeSummary?.penalty?.amount || 0) > 0) || (Number(st.late_penalty || 0) > 0)
-                          ? 'Due + Late Fee'
-                          : (isSelected && Number(feeSummary?.activity_fee_due || 0) > 0) || Number(st.activity_fee_due || 0) > 0
-                          ? 'Due + Activity'
-                          : `${selectedQuarter} Due`}
+                          ? 'Tuition + Late Fee'
+                          : selectedQuarter === 'ACTIVITY'
+                          ? 'Activity Fee'
+                          : `${selectedQuarter} Tuition`}
                       </span>
+                      {Number((isSelected ? feeSummary?.activity_fee_due : st.activity_fee_due) || 0) > 0 && (
+                        <span className="mt-0.5 inline-block px-1.5 py-0.5 rounded bg-purple-50 text-purple-700 border border-purple-200 text-[9px] font-bold">
+                          +₹{Number(isSelected ? feeSummary.activity_fee_due : st.activity_fee_due).toLocaleString('en-IN')} Activity
+                        </span>
+                      )}
                     </div>
                   </div>
                 );
@@ -829,12 +879,17 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
 
                 <div className="text-right">
                   <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">
-                    Total Payable Now
+                    {selectedQuarter === 'ACTIVITY' ? 'Activity Payable Now' : 'Tuition Payable Now'}
                   </span>
                   <span className="text-xl font-black text-slate-900 flex items-center justify-end">
                     <IndianRupee className="w-5 h-5 text-emerald-600" />
                     <span>{Number(feeSummary.total_payable_now).toLocaleString('en-IN')}</span>
                   </span>
+                  {selectedQuarter !== 'ACTIVITY' && Number(feeSummary.activity_fee_due || 0) > 0 && (
+                    <span className="text-[10px] text-purple-700 font-bold block mt-0.5">
+                      + ₹{Number(feeSummary.activity_fee_due).toLocaleString('en-IN')} Activity Fee (Separate)
+                    </span>
+                  )}
                   <button
                     type="button"
                     onClick={() => {
@@ -887,11 +942,26 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
                       <span>{Number(feeSummary.activity_fee_due || feeSummary.activity_fees?.due || 0).toLocaleString('en-IN')}</span>
                     </span>
                   </div>
-                  <p className={`text-[10px] mt-1 line-clamp-1 ${Number(feeSummary.activity_fee_due || feeSummary.activity_fees?.due || 0) > 0 ? 'text-purple-700 font-medium' : 'text-slate-400'}`}>
-                    {Number(feeSummary.activity_fee_due || feeSummary.activity_fees?.due || 0) > 0
-                      ? `Billed: ₹${Number(feeSummary.activity_fees?.billed || 0).toLocaleString('en-IN')} • Due: ₹${Number(feeSummary.activity_fees?.due || 0).toLocaleString('en-IN')}`
-                      : 'No activity fees pending'}
-                  </p>
+                  <div className="flex items-center justify-between mt-1 gap-1">
+                    <p className={`text-[10px] line-clamp-1 ${Number(feeSummary.activity_fee_due || feeSummary.activity_fees?.due || 0) > 0 ? 'text-purple-700 font-medium' : 'text-slate-400'}`}>
+                      {Number(feeSummary.activity_fee_due || feeSummary.activity_fees?.due || 0) > 0
+                        ? `Billed: ₹${Number(feeSummary.activity_fees?.billed || 0).toLocaleString('en-IN')} • Due: ₹${Number(feeSummary.activity_fees?.due || 0).toLocaleString('en-IN')}`
+                        : 'No activity fees pending'}
+                    </p>
+                    {Number(feeSummary.activity_fee_due || feeSummary.activity_fees?.due || 0) > 0 && selectedQuarter !== 'ACTIVITY' && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedQuarter('ACTIVITY');
+                          setSelectedActivityFeeId('');
+                          handleSelectStudent(selectedStudent, 'ACTIVITY', waiveLatePenalty, '');
+                        }}
+                        className="px-1.5 py-0.5 rounded bg-purple-600 hover:bg-purple-700 text-white text-[9px] font-bold shrink-0 cursor-pointer"
+                      >
+                        Collect
+                      </button>
+                    )}
+                  </div>
                 </div>
 
                 <div className={`p-3 rounded-xl border ${Number(feeSummary.penalty?.amount || 0) > 0 ? 'border-amber-200 bg-amber-50/50' : 'border-slate-200 bg-white'}`}>
@@ -905,8 +975,23 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
                     </span>
                   </div>
                   <p className={`text-[10px] mt-1 line-clamp-1 ${Number(feeSummary.penalty?.amount || 0) > 0 ? 'text-amber-800' : 'text-slate-400'}`}>
-                    {feeSummary.penalty?.reason || 'No late penalty applicable'}
+                    {waiveLatePenalty ? 'Late fee waived for this collection' : (feeSummary.penalty?.reason || 'No late penalty applicable')}
                   </p>
+                  {(Number(feeSummary.penalty?.amount || 0) > 0 || waiveLatePenalty) && selectedQuarter !== 'ACTIVITY' && (
+                    <label className="mt-1.5 flex items-center gap-1.5 cursor-pointer select-none text-[10px] font-bold text-amber-900">
+                      <input
+                        type="checkbox"
+                        checked={waiveLatePenalty}
+                        onChange={(e) => {
+                          const checked = e.target.checked;
+                          setWaiveLatePenalty(checked);
+                          handleSelectStudent(selectedStudent, selectedQuarter, checked, selectedActivityFeeId);
+                        }}
+                        className="w-3.5 h-3.5 rounded text-emerald-600 border-amber-400 cursor-pointer"
+                      />
+                      <span>Waive Late Penalty</span>
+                    </label>
+                  )}
                 </div>
               </div>
 
@@ -967,7 +1052,7 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
                   <div className="px-3 py-2 bg-purple-50/70 border-b border-purple-100 flex items-center justify-between">
                     <span className="text-[11px] font-bold text-purple-900 flex items-center gap-1.5">
                       <Sparkles className="w-3.5 h-3.5 text-purple-700" />
-                      <span>Extracurricular Activity &amp; Event Charges</span>
+                      <span>Extracurricular Activity &amp; Event Charges (Separate Ledger)</span>
                     </span>
                     <span className="text-[10px] font-semibold text-purple-700">
                       Total Activity Due: ₹{Number(feeSummary.activity_fees.due || feeSummary.activity_fee_due || 0).toLocaleString('en-IN')}
@@ -980,66 +1065,138 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
                           <th className="py-2 px-3">Activity / Event Name</th>
                           <th className="py-2 px-3">Date</th>
                           <th className="py-2 px-3 font-mono">Ref No.</th>
-                          <th className="py-2 px-3 text-right">Fee Amount</th>
+                          <th className="py-2 px-3 text-right">Billed</th>
+                          <th className="py-2 px-3 text-right">Paid</th>
+                          <th className="py-2 px-3 text-right">Due</th>
+                          <th className="py-2 px-3 text-center">Action</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-purple-100/60 text-[11px]">
-                        {feeSummary.activity_fees.items.map((act, i) => (
-                          <tr key={i} className="hover:bg-purple-50/20">
-                            <td className="py-2 px-3 font-semibold text-slate-800">{act.title}</td>
-                            <td className="py-2 px-3 text-slate-500">{act.date}</td>
-                            <td className="py-2 px-3 font-mono text-purple-700 font-bold">{act.entry_number}</td>
-                            <td className="py-2 px-3 text-right font-mono font-bold text-slate-900">
-                              ₹{Number(act.amount).toLocaleString('en-IN')}
-                            </td>
-                          </tr>
-                        ))}
+                        {feeSummary.activity_fees.items.map((act, i) => {
+                          const actDue = Number(act.due !== undefined ? act.due : act.amount || 0);
+                          const actPaid = Number(act.paid || 0);
+                          const actBilled = Number(act.billed || act.amount || 0);
+                          return (
+                            <tr key={i} className="hover:bg-purple-50/20">
+                              <td className="py-2 px-3 font-semibold text-slate-800">{act.title}</td>
+                              <td className="py-2 px-3 text-slate-500">{act.date}</td>
+                              <td className="py-2 px-3 font-mono text-purple-700 font-bold">{act.entry_number}</td>
+                              <td className="py-2 px-3 text-right font-mono text-slate-600">
+                                ₹{actBilled.toLocaleString('en-IN')}
+                              </td>
+                              <td className="py-2 px-3 text-right font-mono text-emerald-700 font-semibold">
+                                ₹{actPaid.toLocaleString('en-IN')}
+                              </td>
+                              <td className="py-2 px-3 text-right font-mono font-bold text-slate-900">
+                                ₹{actDue.toLocaleString('en-IN')}
+                              </td>
+                              <td className="py-2 px-3 text-center">
+                                {actDue > 0 ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      const idStr = act.activity_id ? String(act.activity_id) : '';
+                                      setSelectedQuarter('ACTIVITY');
+                                      setSelectedActivityFeeId(idStr);
+                                      handleSelectStudent(selectedStudent, 'ACTIVITY', waiveLatePenalty, idStr);
+                                    }}
+                                    className="px-2 py-0.5 rounded bg-purple-600 hover:bg-purple-700 text-white text-[10px] font-bold cursor-pointer"
+                                  >
+                                    Pay Event
+                                  </button>
+                                ) : (
+                                  <span className="px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 text-[10px] font-bold">
+                                    PAID
+                                  </span>
+                                )}
+                              </td>
+                            </tr>
+                          );
+                        })}
                       </tbody>
                     </table>
                   </div>
                 </div>
               )}
 
-              {/* Cash Collection Form */}
+              {/* Fee Collection Form */}
               <form onSubmit={handleInitiateCashPayment} className="p-4 rounded-xl border border-emerald-200 bg-emerald-50/40 space-y-3.5">
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-bold text-emerald-950 flex items-center gap-1.5">
                     <ShieldCheck className="w-4 h-4 text-emerald-700" />
-                    <span>Cash Payment Authorization</span>
+                    <span>Fee Collection &amp; Parent OTP Authorization</span>
                   </span>
                   <span className="text-[10px] font-semibold text-emerald-800">
                     Parent WhatsApp Verification Required
                   </span>
                 </div>
 
+                {/* Payment Mode Selection: Cash vs Online */}
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-700 mb-1.5">Payment Mode:</label>
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setPaymentMode('CASH')}
+                      className={`px-3 py-2 rounded-xl border text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                        paymentMode === 'CASH'
+                          ? 'bg-emerald-600 text-white border-emerald-600 shadow-xs'
+                          : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                      }`}
+                    >
+                      <IndianRupee className="w-3.5 h-3.5" />
+                      <span>Cash at Counter (1010)</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPaymentMode('ONLINE')}
+                      className={`px-3 py-2 rounded-xl border text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                        paymentMode === 'ONLINE'
+                          ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs'
+                          : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                      }`}
+                    >
+                      <CreditCard className="w-3.5 h-3.5" />
+                      <span>Online / UPI / Bank (1020)</span>
+                    </button>
+                  </div>
+                </div>
+
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
-                    <label className="block text-[11px] font-semibold text-slate-700 mb-1">Billing Quarter / Mode:</label>
+                    <label className="block text-[11px] font-semibold text-slate-700 mb-1">Fee Category / Quarter:</label>
                     <select
                       value={selectedQuarter}
                       onChange={(e) => {
                         const newQ = e.target.value;
                         setSelectedQuarter(newQ);
+                        if (newQ !== 'ACTIVITY') {
+                          setSelectedActivityFeeId('');
+                        }
                         if (selectedStudent) {
-                          handleSelectStudent(selectedStudent, newQ);
+                          handleSelectStudent(selectedStudent, newQ, waiveLatePenalty, newQ === 'ACTIVITY' ? selectedActivityFeeId : '');
                         }
                       }}
                       className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-bold text-slate-800 outline-hidden cursor-pointer"
                     >
-                      <option value="Q3">Q3 (Oct - Dec) {Number(feeSummary?.activity_fee_due || 0) > 0 ? '+ Activity Fees' : '• Current Active Quarter'}</option>
-                      <option value="TILL_NOW">Till Now Due (All Commenced: Q3 {Number(feeSummary?.activity_fee_due || 0) > 0 ? '+ Activity' : ''})</option>
-                      <option value="ANNUAL">Pay Annually (Full Year Dues: Q3 &amp; Q4 {Number(feeSummary?.activity_fee_due || 0) > 0 ? '+ Activity' : ''})</option>
-                      {Number(feeSummary?.activity_fee_due || 0) > 0 && (
-                        <option value="ACTIVITY">Activity &amp; Event Fees Only (₹{Number(feeSummary.activity_fee_due).toLocaleString('en-IN')})</option>
+                      <option value="Q3">Q3 Tuition (Oct - Dec) &bull; Current Active Quarter</option>
+                      <option value="TILL_NOW">Till Now Tuition Due (Commenced Quarters Only)</option>
+                      <option value="ANNUAL">Pay Annually (Full Year Tuition: Q3 &amp; Q4)</option>
+                      {(Number(feeSummary?.activity_fee_due || 0) > 0 || (feeSummary?.activity_fees?.items?.length || 0) > 0) && (
+                        <option value="ACTIVITY">
+                          Activity &amp; Event Fees Only (₹{Number(feeSummary?.activity_fee_due || 0).toLocaleString('en-IN')} Due)
+                        </option>
                       )}
-                      <option value="Q4">Q4 (Jan - Mar)</option>
-                      <option value="Q1">Q1 (Apr - Jun) &bull; Pre-Portal Legacy</option>
-                      <option value="Q2">Q2 (Jul - Sep) &bull; Pre-Portal Legacy</option>
+                      <option value="Q4">Q4 Tuition (Jan - Mar)</option>
+                      <option value="Q1">Q1 Tuition (Apr - Jun) &bull; Pre-Portal Legacy</option>
+                      <option value="Q2">Q2 Tuition (Jul - Sep) &bull; Pre-Portal Legacy</option>
                     </select>
                   </div>
 
                   <div>
-                    <label className="block text-[11px] font-semibold text-slate-700 mb-1">Cash Received (₹):</label>
+                    <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                      {paymentMode === 'ONLINE' ? 'Online Amount Received (₹):' : 'Cash Received (₹):'}
+                    </label>
                     <div className="relative">
                       <IndianRupee className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
                       <input
@@ -1055,7 +1212,39 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
                   </div>
                 </div>
 
-                {/* Phase 2: 10% Upfront Annual Advance Payment Discount Card */}
+                {/* Specific Event Selector when collecting Activity Fees */}
+                {selectedQuarter === 'ACTIVITY' && (feeSummary?.activity_fees?.items?.length || 0) > 0 && (
+                  <div className="p-3 bg-purple-50/70 border border-purple-200 rounded-xl space-y-1.5">
+                    <label className="block text-[11px] font-bold text-purple-900">
+                      Select Specific Event / Activity to Collect:
+                    </label>
+                    <select
+                      value={selectedActivityFeeId}
+                      onChange={(e) => {
+                        const actId = e.target.value;
+                        setSelectedActivityFeeId(actId);
+                        if (selectedStudent) {
+                          handleSelectStudent(selectedStudent, 'ACTIVITY', waiveLatePenalty, actId);
+                        }
+                      }}
+                      className="w-full px-3 py-2 bg-white border border-purple-200 rounded-xl text-xs font-bold text-purple-950 outline-hidden cursor-pointer"
+                    >
+                      <option value="">
+                        All Pending Activity Events (₹{Number(feeSummary?.activity_fee_due || 0).toLocaleString('en-IN')} Total Due)
+                      </option>
+                      {feeSummary.activity_fees.items
+                        .filter((act) => Number(act.due !== undefined ? act.due : act.amount) > 0)
+                        .map((act) => (
+                          <option key={act.activity_id || act.entry_number} value={act.activity_id || ''}>
+                            {act.title} ({act.entry_number}) — ₹{Number(act.due !== undefined ? act.due : act.amount).toLocaleString('en-IN')} Due
+                          </option>
+                        ))}
+                    </select>
+                  </div>
+                )}
+
+                {/* Phase 2: 10% Upfront Annual Advance Payment Discount Card (Tuition Only) */}
+                {selectedQuarter !== 'ACTIVITY' && (
                 <div className="p-3 bg-amber-50/70 border border-amber-200/80 rounded-xl space-y-2">
                   <div className="flex items-center justify-between">
                     <label className="flex items-center gap-2 cursor-pointer select-none">
@@ -1119,18 +1308,23 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
                     </div>
                   )}
                 </div>
+                )}
 
                 <button
                   type="submit"
                   disabled={initiatingSession || !cashAmount || Number(cashAmount) <= 0}
-                  className="w-full py-2.5 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white rounded-xl text-xs font-bold shadow-xs flex items-center justify-center gap-2 transition-all cursor-pointer mt-1"
+                  className={`w-full py-2.5 disabled:opacity-50 text-white rounded-xl text-xs font-bold shadow-xs flex items-center justify-center gap-2 transition-all cursor-pointer mt-1 ${
+                    paymentMode === 'ONLINE' ? 'bg-indigo-600 hover:bg-indigo-700' : 'bg-emerald-600 hover:bg-emerald-700'
+                  }`}
                 >
                   {initiatingSession ? (
                     <Loader2 className="w-4 h-4 animate-spin" />
                   ) : (
                     <>
                       <KeyRound className="w-4 h-4" />
-                      <span>Send OTP to Parent WhatsApp &amp; Collect Cash</span>
+                      <span>
+                        Send OTP to Parent WhatsApp &amp; Collect {paymentMode === 'ONLINE' ? 'Online Payment' : 'Cash'}
+                      </span>
                     </>
                   )}
                 </button>
@@ -1485,7 +1679,7 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
                   </button>
                   <button
                     type="button"
-                    onClick={() => window.print()}
+                    onClick={() => triggerPortalPrint()}
                     className="px-3.5 py-1.5 bg-slate-800 hover:bg-slate-900 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all shadow-xs cursor-pointer"
                   >
                     <Printer className="w-3.5 h-3.5" />
@@ -1781,9 +1975,20 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
             </div>
 
             <form onSubmit={handleVerifyOtpAndCollect} className="p-5 space-y-4">
-              <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 text-center">
-                <span className="text-[11px] text-slate-500 block">Cash Amount to Collect:</span>
-                <span className="text-xl font-black text-slate-900">₹{Number(otpSession.amount).toLocaleString('en-IN')}</span>
+              <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 text-center space-y-1">
+                <span
+                  className={`inline-block px-2 py-0.5 rounded-full text-[10px] font-black uppercase ${
+                    (otpSession.payment_mode || paymentMode) === 'ONLINE'
+                      ? 'bg-indigo-100 text-indigo-800'
+                      : 'bg-emerald-100 text-emerald-800'
+                  }`}
+                >
+                  {(otpSession.payment_mode || paymentMode) === 'ONLINE' ? 'Online / UPI / Bank (1020)' : 'Cash at Counter (1010)'}
+                </span>
+                <span className="text-[11px] text-slate-500 block">
+                  {(otpSession.payment_mode || paymentMode) === 'ONLINE' ? 'Online Amount to Confirm:' : 'Cash Amount to Collect:'}
+                </span>
+                <span className="text-xl font-black text-slate-900 block">₹{Number(otpSession.amount).toLocaleString('en-IN')}</span>
                 <p className="text-[11px] text-slate-600 mt-1">
                   Sent to parent: <strong>{otpSession.parent_phone_masked}</strong>
                 </p>
@@ -1872,10 +2077,24 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
               <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 text-left text-xs space-y-1.5">
                 <div className="flex justify-between">
                   <span className="text-slate-500">Student:</span>
-                  <span className="font-bold text-slate-900">{verifiedReceipt.student_name}</span>
+                  <span className="font-bold text-slate-900">{verifiedReceipt.student_name} {verifiedReceipt.class_name ? `(${verifiedReceipt.class_name})` : ''}</span>
                 </div>
                 <div className="flex justify-between">
-                  <span className="text-slate-500">Cash Received:</span>
+                  <span className="text-slate-500">Fee Category:</span>
+                  <span className="font-bold text-slate-800">{verifiedReceipt.fee_category || verifiedReceipt.quarter}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-500">Payment Mode:</span>
+                  <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                    verifiedReceipt.payment_mode === 'ONLINE'
+                      ? 'bg-indigo-100 text-indigo-800'
+                      : 'bg-emerald-100 text-emerald-800'
+                  }`}>
+                    {verifiedReceipt.payment_mode === 'ONLINE' ? 'ONLINE / UPI / BANK' : 'CASH AT COUNTER'}
+                  </span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-500">Amount Received:</span>
                   <span className="font-bold text-emerald-700">₹{Number(verifiedReceipt.amount_paid).toLocaleString('en-IN')}</span>
                 </div>
                 {verifiedReceipt.discount_amount && Number(verifiedReceipt.discount_amount) > 0 && (
@@ -1885,11 +2104,21 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
                   </div>
                 )}
                 <div className="flex justify-between">
-                  <span className="text-slate-500">New Due Balance:</span>
+                  <span className="text-slate-500">Tuition Balance Due:</span>
                   <span className="font-bold text-slate-900">
-                    ₹{Number(verifiedReceipt.total_due_with_late_fees || verifiedReceipt.new_due_balance).toLocaleString('en-IN')}
+                    ₹{Number(
+                      verifiedReceipt.tuition_balance !== undefined
+                        ? verifiedReceipt.tuition_balance
+                        : (verifiedReceipt.total_due_with_late_fees || verifiedReceipt.new_due_balance)
+                    ).toLocaleString('en-IN')}
                   </span>
                 </div>
+                {Number(verifiedReceipt.activity_due || 0) > 0 && (
+                  <div className="flex justify-between text-purple-800">
+                    <span className="font-semibold">Activity Fee Due (Separate):</span>
+                    <span className="font-bold">₹{Number(verifiedReceipt.activity_due).toLocaleString('en-IN')}</span>
+                  </div>
+                )}
                 <div className="flex justify-between">
                   <span className="text-slate-500">Date:</span>
                   <span className="text-slate-700">{verifiedReceipt.date}</span>
@@ -1903,11 +2132,11 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
               <div className="pt-2 flex items-center gap-2">
                 <button
                   type="button"
-                  onClick={() => window.print()}
+                  onClick={() => triggerPortalPrint()}
                   className="flex-1 py-2 bg-slate-800 hover:bg-slate-900 text-white rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
                 >
                   <Printer className="w-4 h-4" />
-                  <span>Print Receipt</span>
+                  <span>Print Receipt (1-Page A4)</span>
                 </button>
                 <button
                   type="button"
@@ -2108,6 +2337,150 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
             </form>
           </div>
         </div>
+      )}
+
+      {/* ─── Isolated 1-Page Print Portal (Quarter-A4 4-Part Receipt OR Compact Passbook) ─── */}
+      {getPrintPortalContainer() && verifiedReceipt && createPortal(
+        <div
+          id="printable-receipt"
+          className="text-slate-900 font-sans border border-dashed border-slate-500 p-2.5 bg-white"
+          style={{ width: '96mm', maxHeight: '136mm', pageBreakInside: 'avoid', breakInside: 'avoid' }}
+        >
+          {/* Part 1: School & Receipt Header */}
+          <div className="text-center pb-1.5 border-b border-slate-300">
+            <div className="text-[11px] font-black uppercase tracking-wide leading-tight">
+              World Wonder English School
+            </div>
+            <div className="text-[8px] font-bold uppercase tracking-wider text-slate-500">
+              Official Fee Receipt (OTP Verified)
+            </div>
+            <div className="flex justify-between items-center mt-1 text-[9px] font-mono font-bold text-slate-800 bg-slate-100 px-1.5 py-0.5 rounded">
+              <span>{verifiedReceipt.receipt_number}</span>
+              <span>{verifiedReceipt.date}</span>
+            </div>
+          </div>
+
+          {/* Part 2: Student & Category Particulars */}
+          <div className="py-1.5 border-b border-slate-200 text-[9px] space-y-0.5">
+            <div className="flex justify-between gap-2">
+              <span className="text-slate-500">Student:</span>
+              <span className="font-bold text-right truncate">{verifiedReceipt.student_name}</span>
+            </div>
+            <div className="flex justify-between gap-2">
+              <span className="text-slate-500">Class / Parent:</span>
+              <span className="font-semibold text-right truncate">
+                {verifiedReceipt.class_name || '—'}{verifiedReceipt.parent_name ? ` • ${verifiedReceipt.parent_name}` : ''}
+              </span>
+            </div>
+            <div className="flex justify-between gap-2">
+              <span className="text-slate-500">Category:</span>
+              <span className="font-bold text-right">{verifiedReceipt.fee_category || verifiedReceipt.quarter}</span>
+            </div>
+          </div>
+
+          {/* Part 3: Payment Breakdown & Remaining Dues */}
+          <div className="py-1.5 border-b border-slate-200 text-[9px] space-y-0.5">
+            <div className="flex justify-between font-black text-[11px] text-emerald-800">
+              <span>Amount Paid:</span>
+              <span className="font-mono">₹{Number(verifiedReceipt.amount_paid || 0).toLocaleString('en-IN')}</span>
+            </div>
+            {Number(verifiedReceipt.late_penalty || 0) > 0 && (
+              <div className="flex justify-between text-slate-600">
+                <span>Incl. Late Penalty:</span>
+                <span className="font-mono">₹{Number(verifiedReceipt.late_penalty).toLocaleString('en-IN')}</span>
+              </div>
+            )}
+            {Number(verifiedReceipt.discount_amount || 0) > 0 && (
+              <div className="flex justify-between text-amber-800">
+                <span>10% Advance Discount:</span>
+                <span className="font-mono">-₹{Number(verifiedReceipt.discount_amount).toLocaleString('en-IN')}</span>
+              </div>
+            )}
+            <div className="flex justify-between text-slate-700 pt-0.5 border-t border-dotted border-slate-300">
+              <span>Tuition Balance Due:</span>
+              <span className="font-mono font-bold">
+                ₹{Number(
+                  verifiedReceipt.tuition_balance !== undefined
+                    ? verifiedReceipt.tuition_balance
+                    : (verifiedReceipt.total_due_with_late_fees || verifiedReceipt.new_due_balance || 0)
+                ).toLocaleString('en-IN')}
+              </span>
+            </div>
+            {Number(verifiedReceipt.activity_due || 0) > 0 && (
+              <div className="flex justify-between text-purple-800">
+                <span>Activity Fee Due:</span>
+                <span className="font-mono font-bold">₹{Number(verifiedReceipt.activity_due).toLocaleString('en-IN')}</span>
+              </div>
+            )}
+          </div>
+
+          {/* Part 4: Payment Mode, Collector & Signatures */}
+          <div className="pt-1.5 text-[8px] space-y-2">
+            <div className="flex justify-between items-center">
+              <span className="font-bold uppercase">
+                Mode: {verifiedReceipt.payment_mode === 'ONLINE' ? 'ONLINE / UPI (1020)' : 'CASH (1010)'}
+              </span>
+              <span className="text-slate-600">By: {verifiedReceipt.collected_by || 'Counter'}</span>
+            </div>
+            <div className="pt-4 flex justify-between items-end text-[8px]">
+              <div className="border-t border-slate-400 pt-0.5 w-24 text-center font-semibold">
+                Parent / Payer
+              </div>
+              <div className="border-t border-slate-400 pt-0.5 w-28 text-center font-semibold">
+                Authorised Cashier
+              </div>
+            </div>
+          </div>
+        </div>,
+        getPrintPortalContainer()
+      )}
+
+      {getPrintPortalContainer() && !verifiedReceipt && activeTab === 'passbook' && passbookData && createPortal(
+        <div
+          id="printable-passbook"
+          className="text-slate-900 font-sans p-2 bg-white w-full"
+          style={{ pageBreakInside: 'avoid', breakInside: 'avoid' }}
+        >
+          <div className="flex items-start justify-between border-b border-slate-400 pb-2 mb-2">
+            <div>
+              <h2 className="text-sm font-black uppercase">World Wonder English School — Student Fee Passbook</h2>
+              <p className="text-[10px] text-slate-700 mt-0.5">
+                Student: <strong>{passbookData.student.student_name}</strong> ({passbookData.student.class_name}) &bull; Parent: {passbookData.student.parent_name} &bull; Academic Year: {passbookData.summary.academic_year}
+              </p>
+            </div>
+            <div className="text-right text-[10px]">
+              <div>Tuition Due: <strong>₹{Number(passbookData.summary.net_outstanding_due || 0).toLocaleString('en-IN')}</strong></div>
+              <div>Activity Due: <strong>₹{Number(passbookData.summary.activity_fees?.due || 0).toLocaleString('en-IN')}</strong></div>
+            </div>
+          </div>
+          <table className="w-full text-left border-collapse text-[9px]">
+            <thead>
+              <tr className="border-y border-slate-400 bg-slate-100 uppercase">
+                <th className="py-1 px-1.5">Date</th>
+                <th className="py-1 px-1.5">Particulars</th>
+                <th className="py-1 px-1.5">Ref #</th>
+                <th className="py-1 px-1.5">Mode</th>
+                <th className="py-1 px-1.5 text-right">Debit (₹)</th>
+                <th className="py-1 px-1.5 text-right">Credit (₹)</th>
+                <th className="py-1 px-1.5 text-right">Balance (₹)</th>
+              </tr>
+            </thead>
+            <tbody>
+              {passbookData.passbook_entries.map((entry, idx) => (
+                <tr key={idx} className="border-b border-slate-200">
+                  <td className="py-1 px-1.5 whitespace-nowrap">{entry.date}</td>
+                  <td className="py-1 px-1.5">{entry.particulars}</td>
+                  <td className="py-1 px-1.5 font-mono">{entry.reference_no}</td>
+                  <td className="py-1 px-1.5">{entry.payment_mode}</td>
+                  <td className="py-1 px-1.5 text-right font-mono">{Number(entry.debit) > 0 ? `₹${Number(entry.debit).toLocaleString('en-IN')}` : '-'}</td>
+                  <td className="py-1 px-1.5 text-right font-mono">{Number(entry.credit) > 0 ? `₹${Number(entry.credit).toLocaleString('en-IN')}` : '-'}</td>
+                  <td className="py-1 px-1.5 text-right font-mono font-bold">₹{Number(entry.running_balance).toLocaleString('en-IN')}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>,
+        getPrintPortalContainer()
       )}
     </div>
   );

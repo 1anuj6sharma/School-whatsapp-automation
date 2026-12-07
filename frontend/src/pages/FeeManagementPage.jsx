@@ -1089,11 +1089,16 @@ export function FeeManagementPage({ showToast, initialTab = 'slabs', standaloneM
                         </td>
                         <td className="py-3 px-4 text-right font-mono font-bold text-xs">
                           {Number(st.fees_due || 0) > 0 ? (
-                            <span className="text-rose-600">
+                            <span className="text-rose-600 block">
                               ₹{Number(st.fees_due).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
                             </span>
                           ) : (
-                            <span className="text-emerald-600">₹0.00</span>
+                            <span className="text-emerald-600 block">₹0.00</span>
+                          )}
+                          {Number(st.activity_due || 0) > 0 && (
+                            <span className="mt-0.5 inline-block px-1.5 py-0.5 rounded bg-purple-50 text-purple-700 border border-purple-200 text-[10px] font-bold">
+                              + ₹{Number(st.activity_due).toLocaleString('en-IN', { minimumFractionDigits: 2 })} Activity
+                            </span>
                           )}
                         </td>
                         <td className="py-3 px-4 text-center">

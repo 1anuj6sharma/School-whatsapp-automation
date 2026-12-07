@@ -18,6 +18,8 @@ import {
   Clock,
   ChevronRight,
   GraduationCap,
+  Search,
+  Eye,
 } from 'lucide-react';
 import { api } from '../services/api';
 import { sortClassesAscending } from '../utils/classSort';
@@ -27,17 +29,23 @@ export function ActivityFeesPage({ showToast }) {
   const [academicYear, setAcademicYear] = useState('2026-2027');
   const [activities, setActivities] = useState([]);
   const [classes, setClasses] = useState([]);
+  const [allStudents, setAllStudents] = useState([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
 
-  // Modal State: Create / Edit
+  // Modal State: Create / Edit (Event-Based Student Selection)
   const [showModal, setShowModal] = useState(false);
   const [editingActivity, setEditingActivity] = useState(null);
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [amount, setAmount] = useState('');
-  const [selectedClassIds, setSelectedClassIds] = useState([]);
+  const [selectedStudentIds, setSelectedStudentIds] = useState([]);
+  const [studentFilterClassId, setStudentFilterClassId] = useState('');
+  const [studentSearch, setStudentSearch] = useState('');
   const [saving, setSaving] = useState(false);
+
+  // Participants Viewer Modal
+  const [viewingParticipantsActivity, setViewingParticipantsActivity] = useState(null);
 
   // Modal State: Post Confirmation
   const [postingActivity, setPostingActivity] = useState(null);
@@ -50,12 +58,15 @@ export function ActivityFeesPage({ showToast }) {
     else setRefreshing(true);
 
     try {
-      const [actData, clsData] = await Promise.all([
+      const [actData, clsData, stData] = await Promise.all([
         api.getActivityFees(academicYear),
         api.getFeeClasses(true),
+        api.getFeeStudents({ academic_year: academicYear }),
       ]);
       setActivities(Array.isArray(actData) ? actData : actData?.results || []);
       setClasses(sortClassesAscending(Array.isArray(clsData) ? clsData : clsData?.results || []));
+      const stList = stData?.students || (Array.isArray(stData) ? stData : []);
+      setAllStudents(Array.isArray(stList) ? stList : []);
     } catch (err) {
       console.error('Failed to load activities:', err);
       showToast?.({ type: 'error', title: 'Error', message: 'Failed to load activity fees data.' });
@@ -69,13 +80,15 @@ export function ActivityFeesPage({ showToast }) {
     loadData();
   }, [academicYear]);
 
-  // Handle Open Create Modal
+  // Handle Open Create Modal (Event-Based: start with 0 students so admin chooses exact participants)
   const handleOpenCreateModal = () => {
     setEditingActivity(null);
     setTitle('');
     setDescription('');
     setAmount('');
-    setSelectedClassIds(classes.map((c) => c.id)); // Default select all
+    setSelectedStudentIds([]);
+    setStudentFilterClassId('');
+    setStudentSearch('');
     setShowModal(true);
   };
 
@@ -93,7 +106,9 @@ export function ActivityFeesPage({ showToast }) {
     setTitle(act.title || '');
     setDescription(act.description || '');
     setAmount(act.amount || '');
-    setSelectedClassIds((act.classes || []).map((c) => c.id));
+    setSelectedStudentIds((act.students_summary || []).map((s) => s.id));
+    setStudentFilterClassId('');
+    setStudentSearch('');
     setShowModal(true);
   };
 
@@ -104,10 +119,18 @@ export function ActivityFeesPage({ showToast }) {
       showToast?.({ type: 'error', title: 'Validation Error', message: 'Please enter valid title and amount.' });
       return;
     }
-    if (selectedClassIds.length === 0) {
-      showToast?.({ type: 'error', title: 'Classes Required', message: 'Please select at least one class.' });
+    if (selectedStudentIds.length === 0) {
+      showToast?.({ type: 'error', title: 'Students Required', message: 'Please select at least one participating student for this event.' });
       return;
     }
+
+    const derivedClassIds = Array.from(
+      new Set(
+        allStudents
+          .filter((s) => selectedStudentIds.includes(s.id) && s.class_id)
+          .map((s) => s.class_id)
+      )
+    );
 
     setSaving(true);
     try {
@@ -117,7 +140,8 @@ export function ActivityFeesPage({ showToast }) {
         amount: Number(amount),
         due_date: editingActivity?.due_date || new Date().toISOString().slice(0, 10),
         academic_year: academicYear,
-        class_ids: selectedClassIds,
+        student_ids: selectedStudentIds,
+        class_ids: derivedClassIds,
       };
 
       if (editingActivity) {
@@ -414,8 +438,15 @@ export function ActivityFeesPage({ showToast }) {
                       </td>
 
                       <td className="py-3.5 px-4 text-center">
-                        <span className="font-bold text-slate-800">{act.target_students_count || 0}</span>
-                        <span className="text-[10px] text-slate-400 block">students</span>
+                        <button
+                          type="button"
+                          onClick={() => setViewingParticipantsActivity(act)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 transition-colors cursor-pointer"
+                          title="View participating students for this event"
+                        >
+                          <Users className="w-3 h-3" />
+                          <span>{act.target_students_count || 0} students</span>
+                        </button>
                       </td>
 
                       <td className="py-3.5 px-4 text-slate-600 font-mono text-[11px]">
@@ -542,51 +573,130 @@ export function ActivityFeesPage({ showToast }) {
                 </div>
               </div>
 
-              {/* Class Selection */}
-              <div>
-                <div className="flex items-center justify-between mb-1.5">
-                  <label className="text-xs font-bold text-slate-700">
-                    Target Classes ({selectedClassIds.length} Selected):
-                  </label>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (selectedClassIds.length === classes.length) setSelectedClassIds([]);
-                      else setSelectedClassIds(classes.map((c) => c.id));
-                    }}
-                    className="text-[11px] font-bold text-amber-700 hover:underline cursor-pointer"
-                  >
-                    {selectedClassIds.length === classes.length ? 'Deselect All' : 'Select All Classes'}
-                  </button>
-                </div>
+              {/* Event-Based Participating Students Selection */}
+              {(() => {
+                const filteredModalStudents = allStudents.filter((st) => {
+                  const matchClass = !studentFilterClassId || String(st.class_id) === String(studentFilterClassId);
+                  const q = studentSearch.trim().toLowerCase();
+                  const matchQuery =
+                    !q ||
+                    (st.student_name || '').toLowerCase().includes(q) ||
+                    (st.whatsapp_number || '').toLowerCase().includes(q) ||
+                    (st.class_name || '').toLowerCase().includes(q);
+                  return matchClass && matchQuery;
+                });
+                const filteredIds = filteredModalStudents.map((s) => s.id);
+                const allFilteredSelected =
+                  filteredIds.length > 0 && filteredIds.every((id) => selectedStudentIds.includes(id));
 
-                <div className="max-h-44 overflow-y-auto p-3 bg-slate-50 border border-slate-200 rounded-xl grid grid-cols-2 sm:grid-cols-3 gap-2">
-                  {classes.map((cls) => {
-                    const isChecked = selectedClassIds.includes(cls.id);
-                    return (
-                      <label
-                        key={cls.id}
-                        className={`flex items-center gap-2 p-2 rounded-lg border text-xs cursor-pointer transition-all ${
-                          isChecked
-                            ? 'bg-amber-50 border-amber-300 text-amber-950 font-bold'
-                            : 'bg-white border-slate-200 text-slate-600 hover:border-slate-300'
-                        }`}
-                      >
-                        <input
-                          type="checkbox"
-                          checked={isChecked}
-                          onChange={(e) => {
-                            if (e.target.checked) setSelectedClassIds([...selectedClassIds, cls.id]);
-                            else setSelectedClassIds(selectedClassIds.filter((id) => id !== cls.id));
-                          }}
-                          className="w-3.5 h-3.5 text-amber-600 rounded-sm"
-                        />
-                        <span className="truncate">{cls.name} {cls.section ? `(${cls.section})` : ''}</span>
+                return (
+                  <div className="space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <label className="text-xs font-bold text-slate-700">
+                        Participating Students for This Event{' '}
+                        <span className="ml-1 px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[10px] font-black">
+                          {selectedStudentIds.length} Selected
+                        </span>
                       </label>
-                    );
-                  })}
-                </div>
-              </div>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (allFilteredSelected) {
+                              setSelectedStudentIds((prev) => prev.filter((id) => !filteredIds.includes(id)));
+                            } else {
+                              setSelectedStudentIds((prev) => Array.from(new Set([...prev, ...filteredIds])));
+                            }
+                          }}
+                          className="text-[11px] font-bold text-amber-700 hover:underline cursor-pointer"
+                        >
+                          {allFilteredSelected ? `Deselect Shown (${filteredIds.length})` : `Select Shown (${filteredIds.length})`}
+                        </button>
+                        {selectedStudentIds.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => setSelectedStudentIds([])}
+                            className="text-[11px] font-bold text-rose-600 hover:underline cursor-pointer"
+                          >
+                            Clear All
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Class Filter & Search */}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      <div className="relative">
+                        <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                        <input
+                          type="text"
+                          placeholder="Search student or mobile..."
+                          value={studentSearch}
+                          onChange={(e) => setStudentSearch(e.target.value)}
+                          className="w-full pl-8 pr-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-800 outline-hidden focus:border-amber-500"
+                        />
+                      </div>
+                      <select
+                        value={studentFilterClassId}
+                        onChange={(e) => setStudentFilterClassId(e.target.value)}
+                        className="px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs font-semibold text-slate-700 outline-hidden cursor-pointer"
+                      >
+                        <option value="">All Classes ({allStudents.length} students)</option>
+                        {classes.map((cls) => (
+                          <option key={cls.id} value={cls.id}>
+                            {cls.name} {cls.section ? `(${cls.section})` : ''}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    {/* Student Checkboxes */}
+                    <div className="max-h-52 overflow-y-auto p-2.5 bg-slate-50 border border-slate-200 rounded-xl space-y-1.5">
+                      {filteredModalStudents.length === 0 ? (
+                        <p className="text-xs text-slate-400 text-center py-6">
+                          No fee students match your filter. Add/import Fee Students first.
+                        </p>
+                      ) : (
+                        filteredModalStudents.map((st) => {
+                          const isChecked = selectedStudentIds.includes(st.id);
+                          return (
+                            <label
+                              key={st.id}
+                              className={`flex items-center justify-between gap-2 p-2 rounded-lg border text-xs cursor-pointer transition-all ${
+                                isChecked
+                                  ? 'bg-amber-50 border-amber-300 text-amber-950 font-bold'
+                                  : 'bg-white border-slate-200 text-slate-700 hover:border-slate-300'
+                              }`}
+                            >
+                              <div className="flex items-center gap-2 min-w-0">
+                                <input
+                                  type="checkbox"
+                                  checked={isChecked}
+                                  onChange={(e) => {
+                                    if (e.target.checked) {
+                                      setSelectedStudentIds((prev) => Array.from(new Set([...prev, st.id])));
+                                    } else {
+                                      setSelectedStudentIds((prev) => prev.filter((id) => id !== st.id));
+                                    }
+                                  }}
+                                  className="w-3.5 h-3.5 text-amber-600 rounded-sm shrink-0"
+                                />
+                                <span className="truncate">{st.student_name}</span>
+                              </div>
+                              <div className="flex items-center gap-2 shrink-0 text-[10px]">
+                                <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 font-semibold">
+                                  {st.class_name}
+                                </span>
+                                <span className="font-mono text-slate-400">{st.whatsapp_number}</span>
+                              </div>
+                            </label>
+                          );
+                        })
+                      )}
+                    </div>
+                  </div>
+                );
+              })()}
 
               {/* Accounting Info Box */}
               <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 text-[11px] text-slate-600 space-y-1">
@@ -687,6 +797,64 @@ export function ActivityFeesPage({ showToast }) {
                   )}
                 </button>
               </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ─── Modal 3: Event Participants Viewer ──────────────────────────────── */}
+      {viewingParticipantsActivity && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4">
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-lg max-h-[85vh] flex flex-col overflow-hidden animate-in fade-in zoom-in-95 duration-150">
+            <div className="px-5 py-4 bg-slate-900 text-white flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <Users className="w-5 h-5 text-amber-400" />
+                <div>
+                  <h3 className="font-bold text-sm">{viewingParticipantsActivity.title} — Participants</h3>
+                  <p className="text-[11px] text-slate-300">
+                    {viewingParticipantsActivity.target_students_count || 0} enrolled student(s) • ₹{Number(viewingParticipantsActivity.amount).toLocaleString('en-IN')} per student
+                  </p>
+                </div>
+              </div>
+              <button
+                onClick={() => setViewingParticipantsActivity(null)}
+                className="p-1 rounded-lg hover:bg-white/10 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-4 overflow-y-auto divide-y divide-slate-100 text-xs">
+              {(!viewingParticipantsActivity.students_summary || viewingParticipantsActivity.students_summary.length === 0) ? (
+                <p className="py-8 text-center text-slate-400">No participating students found for this event.</p>
+              ) : (
+                viewingParticipantsActivity.students_summary.map((st, idx) => (
+                  <div key={st.id} className="py-2.5 px-2 flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <span className="w-6 h-6 rounded-full bg-amber-100 text-amber-800 text-[10px] font-black flex items-center justify-center shrink-0">
+                        {idx + 1}
+                      </span>
+                      <div className="min-w-0">
+                        <div className="font-bold text-slate-900 truncate">{st.student_name}</div>
+                        <div className="text-[10px] text-slate-500 font-mono">{st.whatsapp_number}</div>
+                      </div>
+                    </div>
+                    <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-700 font-semibold text-[11px] shrink-0">
+                      {st.class_name}
+                    </span>
+                  </div>
+                ))
+              )}
+            </div>
+
+            <div className="p-3 bg-slate-50 border-t border-slate-100 flex justify-end">
+              <button
+                type="button"
+                onClick={() => setViewingParticipantsActivity(null)}
+                className="px-4 py-1.5 bg-slate-800 text-white rounded-xl text-xs font-bold cursor-pointer"
+              >
+                Close
+              </button>
             </div>
           </div>
         </div>

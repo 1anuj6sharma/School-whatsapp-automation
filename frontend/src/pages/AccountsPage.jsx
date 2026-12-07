@@ -1053,7 +1053,12 @@ export const AccountsPage = ({ showToast, initialSubTab = 'COA', standaloneMode 
                         {st.whatsapp_number ? `+${st.whatsapp_number}` : '—'}
                       </td>
                       <td className="py-3.5 px-4 text-right font-mono font-bold text-slate-900">
-                        {formatINR(st.fees_due || 0)}
+                        <div>{formatINR(st.fees_due || 0)}</div>
+                        {Number(st.activity_due || 0) > 0 && (
+                          <span className="mt-0.5 inline-block px-1.5 py-0.5 rounded bg-purple-50 text-purple-700 border border-purple-200 text-[10px] font-bold">
+                            + {formatINR(st.activity_due)} Activity
+                          </span>
+                        )}
                       </td>
                       <td className="py-3.5 px-4 text-center">
                         <button

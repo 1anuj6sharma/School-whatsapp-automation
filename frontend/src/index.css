@@ -81,3 +81,36 @@
   border-radius: 0.5rem 0 0.5rem 0.5rem;
   box-shadow: 0 1px 0.5px rgba(11, 20, 26, 0.13);
 }
+
+/* Isolated Single-Page A4 Printing */
+#print-portal {
+  display: none;
+}
+
+@media print {
+  @page {
+    size: A4 portrait;
+    margin: 8mm;
+  }
+
+  html,
+  body {
+    background: #ffffff !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    height: auto !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  body.has-print-portal #root {
+    display: none !important;
+  }
+
+  body.has-print-portal #print-portal {
+    display: block !important;
+    width: 100% !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+}

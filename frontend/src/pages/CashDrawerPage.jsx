@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Calendar,
   IndianRupee,
@@ -23,6 +24,7 @@ import {
 } from 'lucide-react';
 import { api } from '../services/api';
 import { ACADEMIC_YEARS } from '../utils/academicYears';
+import { getPrintPortalContainer, triggerPortalPrint } from '../utils/printHelper';
 
 const DENOMINATION_DEFS = [
   { key: '500', label: '₹500 Notes', value: 500 },
@@ -334,7 +336,7 @@ export function CashDrawerPage({ showToast }) {
                 ₹{Number(summaryData?.system_cash_collected || 0).toLocaleString('en-IN')}
               </p>
               <p className="text-[11px] text-emerald-600 font-medium mt-0.5">
-                {summaryData?.total_receipts_count || 0} verified counter receipts
+                Cash counter receipts (1010) &bull; {summaryData?.total_receipts_count || 0} total verified
               </p>
             </div>
 
@@ -346,18 +348,18 @@ export function CashDrawerPage({ showToast }) {
               <p className="text-xl font-bold text-indigo-700 mt-1">
                 ₹{Number(summaryData?.expected_drawer_cash || 0).toLocaleString('en-IN')}
               </p>
-              <p className="text-[11px] text-slate-400 mt-0.5">Opening Balance + Cash Collected</p>
+              <p className="text-[11px] text-slate-400 mt-0.5">Opening Balance + Cash Collected (1010)</p>
             </div>
 
             <div className="bg-white p-4 rounded-2xl border border-slate-200/90 shadow-2xs">
               <div className="flex items-center gap-2 text-xs font-semibold text-slate-500">
                 <TrendingUp className="w-4 h-4 text-amber-600" />
-                <span>Online / Bank Collections</span>
+                <span>Online / Bank Collections (1020)</span>
               </div>
               <p className="text-xl font-bold text-slate-900 mt-1">
                 ₹{Number(summaryData?.system_online_collected || 0).toLocaleString('en-IN')}
               </p>
-              <p className="text-[11px] text-slate-400 mt-0.5">Direct bank / online settlements</p>
+              <p className="text-[11px] text-slate-400 mt-0.5">Online / UPI / Bank settlements (Non-Drawer)</p>
             </div>
           </div>
 
@@ -606,9 +608,9 @@ export function CashDrawerPage({ showToast }) {
                     <th className="py-3 px-4">Time</th>
                     <th className="py-3 px-4">Receipt #</th>
                     <th className="py-3 px-4">Student Name</th>
-                    <th className="py-3 px-4">Class</th>
+                    <th className="py-3 px-4">Class &amp; Fee Head</th>
                     <th className="py-3 px-4 text-center">Payment Mode</th>
-                    <th className="py-3 px-4 text-right">Cash Received</th>
+                    <th className="py-3 px-4 text-right">Amount Received</th>
                     <th className="py-3 px-4 text-center">Discount / Concession</th>
                     <th className="py-3 px-4">Operator</th>
                   </tr>
@@ -627,7 +629,10 @@ export function CashDrawerPage({ showToast }) {
                         <td className="py-3 px-4 font-mono font-bold text-slate-900">{r.receipt_number}</td>
                         <td className="py-3 px-4 font-bold text-slate-900">{r.student_name}</td>
                         <td className="py-3 px-4 text-slate-600">
-                          {r.class_name} {r.section ? `(${r.section})` : ''}
+                          <div>{r.class_name} {r.section ? `(${r.section})` : ''}</div>
+                          {r.fee_category && (
+                            <span className="text-[10px] font-semibold text-slate-400 block">{r.fee_category}</span>
+                          )}
                         </td>
                         <td className="py-3 px-4 text-center">
                           <span
@@ -637,7 +642,7 @@ export function CashDrawerPage({ showToast }) {
                                 : 'bg-indigo-50 text-indigo-700 border border-indigo-200'
                             }`}
                           >
-                            {r.payment_mode}
+                            {r.payment_mode === 'ONLINE' ? 'ONLINE / BANK' : (r.payment_mode || 'CASH')}
                           </span>
                         </td>
                         <td className="py-3 px-4 text-right font-black text-slate-900 font-mono">
@@ -901,7 +906,7 @@ export function CashDrawerPage({ showToast }) {
               </button>
             </div>
 
-            <div className="p-6 overflow-y-auto space-y-4 print:p-0 text-slate-900 font-sans" id="printable-slip">
+            <div className="p-6 overflow-y-auto space-y-4 text-slate-900 font-sans">
               {/* Slip Header */}
               <div className="text-center pb-3 border-b border-dashed border-slate-300">
                 <h2 className="text-base font-black uppercase tracking-wide">World Wonder English School</h2>
@@ -918,13 +923,19 @@ export function CashDrawerPage({ showToast }) {
                   <span className="font-mono font-bold">₹{Number(summaryData.opening_balance).toLocaleString('en-IN')}</span>
                 </div>
                 <div className="flex justify-between">
-                  <span className="text-slate-600">Total Cash Collected:</span>
+                  <span className="text-slate-600">Physical Cash Collected (1010):</span>
                   <span className="font-mono font-bold text-emerald-700">
                     ₹{Number(summaryData.system_cash_collected).toLocaleString('en-IN')}
                   </span>
                 </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-600">Online / Bank Collected (1020):</span>
+                  <span className="font-mono font-bold text-indigo-700">
+                    ₹{Number(summaryData.system_online_collected || 0).toLocaleString('en-IN')}
+                  </span>
+                </div>
                 <div className="flex justify-between border-t border-slate-200 pt-1 font-bold">
-                  <span>Expected Physical Cash:</span>
+                  <span>Expected Physical Cash in Drawer:</span>
                   <span className="font-mono">₹{Number(summaryData.expected_drawer_cash).toLocaleString('en-IN')}</span>
                 </div>
                 <div className="flex justify-between font-bold">
@@ -972,7 +983,7 @@ export function CashDrawerPage({ showToast }) {
                 </div>
               </div>
 
-              <div className="pt-4 flex items-center justify-end gap-2 print:hidden">
+              <div className="pt-4 flex items-center justify-end gap-2">
                 <button
                   type="button"
                   onClick={() => setShowPrintSlip(false)}
@@ -982,16 +993,98 @@ export function CashDrawerPage({ showToast }) {
                 </button>
                 <button
                   type="button"
-                  onClick={() => window.print()}
+                  onClick={() => triggerPortalPrint()}
                   className="px-5 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-xl font-bold text-xs flex items-center gap-1.5 cursor-pointer"
                 >
                   <Printer className="w-4 h-4" />
-                  <span>Print Slip</span>
+                  <span>Print Slip (1-Page A4)</span>
                 </button>
               </div>
             </div>
           </div>
         </div>
+      )}
+
+      {/* Isolated 1-Page Quarter-A4 4-Part Closing Slip Print Portal */}
+      {getPrintPortalContainer() && showPrintSlip && summaryData && createPortal(
+        <div
+          id="printable-slip"
+          className="text-slate-900 font-sans border border-dashed border-slate-500 p-2.5 bg-white"
+          style={{ width: '96mm', maxHeight: '136mm', pageBreakInside: 'avoid', breakInside: 'avoid' }}
+        >
+          {/* Part 1: School & Closing Slip Header */}
+          <div className="text-center pb-1.5 border-b border-slate-300">
+            <div className="text-[11px] font-black uppercase tracking-wide leading-tight">
+              World Wonder English School
+            </div>
+            <div className="text-[8px] font-bold uppercase tracking-wider text-slate-500">
+              Day-End Cash Drawer Closing Slip
+            </div>
+            <div className="text-[9px] font-bold font-mono mt-0.5 text-slate-800 bg-slate-100 px-1.5 py-0.5 rounded inline-block">
+              {summaryData.date_display} ({summaryData.academic_year})
+            </div>
+          </div>
+
+          {/* Part 2: Drawer Cash & Online Figures */}
+          <div className="py-1.5 border-b border-slate-200 text-[9px] space-y-0.5">
+            <div className="flex justify-between">
+              <span className="text-slate-600">Opening Balance:</span>
+              <span className="font-mono font-bold">₹{Number(summaryData.opening_balance).toLocaleString('en-IN')}</span>
+            </div>
+            <div className="flex justify-between">
+              <span className="text-slate-600">Cash Collected (1010):</span>
+              <span className="font-mono font-bold text-emerald-700">₹{Number(summaryData.system_cash_collected).toLocaleString('en-IN')}</span>
+            </div>
+            <div className="flex justify-between">
+              <span className="text-slate-600">Online / Bank (1020):</span>
+              <span className="font-mono font-bold text-indigo-700">₹{Number(summaryData.system_online_collected || 0).toLocaleString('en-IN')}</span>
+            </div>
+            <div className="flex justify-between border-t border-dotted border-slate-300 pt-0.5 font-bold">
+              <span>Expected Physical Cash:</span>
+              <span className="font-mono">₹{Number(summaryData.expected_drawer_cash).toLocaleString('en-IN')}</span>
+            </div>
+            <div className="flex justify-between font-bold">
+              <span>Physical Counted:</span>
+              <span className="font-mono">₹{countedFromNotes.toLocaleString('en-IN')}</span>
+            </div>
+            <div className="flex justify-between font-black">
+              <span>Variance:</span>
+              <span className={`font-mono ${variance === 0 ? 'text-emerald-700' : 'text-rose-700'}`}>
+                {variance >= 0 ? `+₹${variance}` : `-₹${Math.abs(variance)}`}
+              </span>
+            </div>
+          </div>
+
+          {/* Part 3: Currency Denominations */}
+          <div className="py-1.5 border-b border-slate-200 text-[8px]">
+            <div className="font-bold text-slate-700 mb-0.5">Denominations Counted:</div>
+            <div className="grid grid-cols-3 gap-x-1 gap-y-0.5 font-mono text-slate-700">
+              {DENOMINATION_DEFS.map((den) => (
+                <span key={den.key}>
+                  ₹{den.value}x{denominationCounts[den.key] || 0}
+                </span>
+              ))}
+              {Number(coinsTotal || 0) > 0 && <span>Coins: ₹{coinsTotal}</span>}
+            </div>
+          </div>
+
+          {/* Part 4: Signatures */}
+          <div className="pt-5 grid grid-cols-2 gap-3 text-center text-[8px]">
+            <div>
+              <div className="border-t border-slate-400 pt-0.5 font-bold truncate">
+                {operatorName || 'Fee Counter Operator'}
+              </div>
+              <span className="text-[7px] text-slate-500">Cashier Signature</span>
+            </div>
+            <div>
+              <div className="border-t border-slate-400 pt-0.5 font-bold truncate">
+                {summaryData.closing?.principal_signed_by || 'Principal'}
+              </div>
+              <span className="text-[7px] text-slate-500">Principal Signature</span>
+            </div>
+          </div>
+        </div>,
+        getPrintPortalContainer()
       )}
     </div>
   );

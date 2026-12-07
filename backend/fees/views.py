@@ -159,10 +159,36 @@ class ManagementFeeStudentsView(APIView):
             for c in s.classes.all():
                 class_to_slab[c.id] = s.name
 
+        # Compute separate activity due per student in 1 bulk query
+        student_ids = [st.id for st in students]
+        act_billed_map = {}
+        act_paid_map = {}
+        if student_ids:
+            act_aggs = (
+                JournalItem.objects.filter(
+                    student_id__in=student_ids,
+                    account__code__startswith="1100",
+                    journal_entry__academic_year=academic_year,
+                )
+                .filter(
+                    Q(journal_entry__reference_type="ACTIVITY_FEE") |
+                    Q(journal_entry__quarter="ACTIVITY", journal_entry__reference_type__in=["CASH_RECEIPT", "BANK_RECEIPT", "ANNUAL_DISCOUNT"])
+                )
+                .values("student_id", "journal_entry__reference_type")
+                .annotate(total_dr=Sum("debit"), total_cr=Sum("credit"))
+            )
+            for r in act_aggs:
+                sid = r["student_id"]
+                if r["journal_entry__reference_type"] == "ACTIVITY_FEE":
+                    act_billed_map[sid] = act_billed_map.get(sid, Decimal("0.00")) + (r["total_dr"] or Decimal("0.00"))
+                else:
+                    act_paid_map[sid] = act_paid_map.get(sid, Decimal("0.00")) + (r["total_cr"] or Decimal("0.00"))
+
         results = []
         for st in students:
             slab_name = class_to_slab.get(st.fee_class_id, "No Slab Assigned")
             cls_name = f"{st.fee_class.name} ({st.fee_class.section})" if (st.fee_class and st.fee_class.section) else (st.fee_class.name if st.fee_class else "General Class")
+            act_due_val = max(Decimal("0.00"), act_billed_map.get(st.id, Decimal("0.00")) - act_paid_map.get(st.id, Decimal("0.00")))
             results.append({
                 "id": st.id,
                 "student_name": st.student_name,
@@ -172,6 +198,7 @@ class ManagementFeeStudentsView(APIView):
                 "class_name": cls_name,
                 "slab_name": slab_name,
                 "fees_due": str(st.fees_due),
+                "activity_due": str(act_due_val),
                 "is_active": st.is_active,
                 "created_at": st.created_at.strftime("%d-%b-%Y"),
             })
@@ -961,58 +988,48 @@ class OperatorStudentFeeSummaryView(APIView):
                 q_it["penalty_reason"] = "Late fee waived (On-time offline / pre-portal payment)"
                 q_it["total_with_penalty"] = q_it["due"]
 
-        # Activity Fee Due for this student
+        # Activity Fee Due for this student (Strictly SEPARATE from Tuition Total)
         act_info = breakdown.get("activity_fees", {})
         act_billed = Decimal(str(act_info.get("billed", "0.00")))
         act_paid = Decimal(str(act_info.get("paid", "0.00")))
         act_due = Decimal(str(act_info.get("due", "0.00")))
+        activity_items_list = act_info.get("items", [])
 
-        # Fetch detailed activity fee line items
-        activity_items = JournalItem.objects.filter(
-            student_id=student.id,
-            journal_entry__academic_year=academic_year,
-            journal_entry__reference_type="ACTIVITY_FEE"
-        ).select_related("journal_entry").order_by("journal_entry__date", "journal_entry__id")
+        activity_fee_id_param = request.query_params.get("activity_fee_id")
+        selected_activity_due = act_due
+        selected_activity_title = "All Pending Activity / Event Fees"
+        if activity_fee_id_param:
+            match_ev = next(
+                (it for it in activity_items_list if str(it.get("activity_id")) == str(activity_fee_id_param)),
+                None
+            )
+            if match_ev:
+                selected_activity_due = Decimal(str(match_ev.get("due", "0.00")))
+                selected_activity_title = match_ev.get("title") or selected_activity_title
 
-        activity_items_list = []
-        for it in activity_items:
-            narration = it.journal_entry.narration or ""
-            title = narration
-            if "billed for" in title:
-                title = title.split("billed for")[0]
-            if "Activity Fee:" in title:
-                title = title.replace("Activity Fee:", "")
-            title = title.strip()
-            activity_items_list.append({
-                "entry_number": it.journal_entry.entry_number,
-                "title": title or "Activity Fee",
-                "amount": str(it.debit),
-                "date": it.journal_entry.date.strftime("%d-%b-%Y")
-            })
-
-        # Quarter-specific calculations
+        # Quarter-specific calculations (NEVER mix Activity Fees into Tuition Total)
         target_q = (quarter or "").upper()
         if target_q in ("ANNUAL", "ALL", "FULL_YEAR"):
-            quarter_base_due = breakdown["total_base_due"]
+            tuition_due = breakdown["total_base_due"]
+            quarter_base_due = tuition_due
             quarter_penalty = breakdown["total_penalty"]
-            quarter_payable = breakdown["grand_total_payable"]
-            quarter_name = "Annual / Full Year (Q3 & Q4 + Activity)" if act_due > 0 else "Annual / Full Year (Q3 & Q4)"
+            quarter_payable = tuition_due + quarter_penalty
+            quarter_name = "Annual Tuition (Q3 & Q4)"
             penalty_reason = breakdown["penalty_reason"]
-            tuition_due = max(Decimal("0.00"), quarter_base_due - act_due)
         elif target_q in ("TILL_NOW", "CURRENT", "ACTIVE"):
-            quarter_base_due = breakdown["due_till_now"]
+            tuition_due = breakdown["due_till_now"]
+            quarter_base_due = tuition_due
             quarter_penalty = breakdown["total_penalty"]
-            quarter_payable = breakdown["due_till_now"] + breakdown["total_penalty"]
-            quarter_name = "Till Now Due (All Commenced Quarters + Activity)" if act_due > 0 else "Till Now Due (All Commenced Quarters)"
+            quarter_payable = tuition_due + quarter_penalty
+            quarter_name = "Till Now Tuition Due (All Commenced Quarters)"
             penalty_reason = breakdown["penalty_reason"]
-            tuition_due = max(Decimal("0.00"), quarter_base_due - act_due)
         elif target_q in ("ACTIVITY", "ACTIVITIES", "EVENT"):
-            quarter_base_due = act_due
-            quarter_penalty = Decimal("0.00")
-            quarter_payable = act_due
-            quarter_name = "Extracurricular Activity & Event Fees"
-            penalty_reason = "Activity fees billed for school events"
             tuition_due = Decimal("0.00")
+            quarter_base_due = selected_activity_due
+            quarter_penalty = Decimal("0.00")
+            quarter_payable = selected_activity_due
+            quarter_name = selected_activity_title
+            penalty_reason = "Activity & Event fee (no tuition late penalty)"
         else:
             q_item = next((item for item in breakdown["quarters"] if item["quarter"] == target_q), None)
             tuition_due = q_item["due"] if q_item else Decimal("0.00")
@@ -1020,24 +1037,19 @@ class OperatorStudentFeeSummaryView(APIView):
             if waive_penalty:
                 quarter_penalty = Decimal("0.00")
             quarter_base_due = tuition_due
-            quarter_payable = tuition_due + act_due + quarter_penalty
-            base_q_name = q_item["name"] if q_item else target_q
-            quarter_name = f"{base_q_name} + Activity Fees" if act_due > 0 else base_q_name
+            quarter_payable = tuition_due + quarter_penalty
+            quarter_name = q_item["name"] if q_item else target_q
             penalty_reason = q_item["penalty_reason"] if (q_item and q_item["penalty_reason"]) else breakdown["penalty_reason"]
 
         if waive_penalty:
             quarter_penalty = Decimal("0.00")
-            penalty_reason = "Late fee waived (On-time offline / pre-portal payment)"
-            if target_q in ("ANNUAL", "ALL", "FULL_YEAR"):
-                quarter_payable = breakdown["total_base_due"]
-            elif target_q in ("TILL_NOW", "CURRENT", "ACTIVE"):
-                quarter_payable = breakdown["due_till_now"]
-            elif target_q in ("ACTIVITY", "ACTIVITIES", "EVENT"):
-                quarter_payable = act_due
+            penalty_reason = "Late fee waived"
+            if target_q in ("ACTIVITY", "ACTIVITIES", "EVENT"):
+                quarter_payable = selected_activity_due
             else:
-                quarter_payable = tuition_due + act_due
+                quarter_payable = tuition_due
 
-        # Keep FeeStudent table's fees_due column in sync with the live ledger
+        # Keep FeeStudent table's fees_due column synced with Tuition Due
         if student.fees_due != breakdown["due_till_now"]:
             FeeStudent.objects.filter(id=student.id).update(fees_due=breakdown["due_till_now"])
 
@@ -1051,6 +1063,8 @@ class OperatorStudentFeeSummaryView(APIView):
             "class_name": cls_display,
             "current_due": str(quarter_base_due),
             "tuition_due": str(tuition_due),
+            "tuition_due_till_now": str(breakdown["due_till_now"]),
+            "tuition_payable_now": str(breakdown["due_till_now"] + (Decimal("0.00") if waive_penalty else breakdown["total_penalty"])),
             "activity_fee_due": str(act_due),
             "activity_fees": {
                 "billed": str(act_billed),
@@ -1098,6 +1112,8 @@ class OperatorSendCashPaymentOTPView(APIView):
         is_annual_advance = bool(request.data.get("is_annual_advance", False))
         discount_amount = request.data.get("discount_amount", 0)
         gross_amount = request.data.get("gross_amount", None)
+        payment_mode = request.data.get("payment_mode", "CASH")
+        activity_fee_id = request.data.get("activity_fee_id")
 
         if not student_id or not amount:
             return Response({"error": "student_id and amount are required."}, status=status.HTTP_400_BAD_REQUEST)
@@ -1119,7 +1135,9 @@ class OperatorSendCashPaymentOTPView(APIView):
                 waive_penalty=waive_penalty,
                 is_annual_advance=is_annual_advance,
                 discount_amount=Decimal(str(discount_amount or 0)),
-                gross_amount=Decimal(str(gross_amount)) if gross_amount is not None else None
+                gross_amount=Decimal(str(gross_amount)) if gross_amount is not None else None,
+                payment_mode=payment_mode,
+                activity_fee_id=activity_fee_id,
             )
 
             # Local Indian Standard Time (IST) formatting
@@ -1174,6 +1192,8 @@ class OperatorSendCashPaymentOTPView(APIView):
                 "session_id": str(session.session_id),
                 "parent_phone_masked": f"******{student.whatsapp_number[-4:]}" if len(student.whatsapp_number) >= 4 else student.whatsapp_number,
                 "amount": str(amount_dec),
+                "payment_mode": session.payment_mode,
+                "activity_fee_id": session.activity_fee_id,
                 "payment_date": payment_date,
                 "waive_penalty": waive_penalty,
                 "expires_in_seconds": 300,
@@ -1197,6 +1217,7 @@ class OperatorVerifyPaymentOTPView(APIView):
         operator_name = request.data.get("operator_name", "Counter Operator")
         payment_date = request.data.get("payment_date")
         waive_penalty = request.data.get("waive_penalty")
+        payment_mode = request.data.get("payment_mode")
 
         if not session_id or not input_otp:
             return Response({"error": "session_id and otp_code are required."}, status=status.HTTP_400_BAD_REQUEST)
@@ -1207,7 +1228,8 @@ class OperatorVerifyPaymentOTPView(APIView):
                 input_otp=input_otp,
                 operator_name=operator_name,
                 payment_date=payment_date,
-                waive_penalty=waive_penalty
+                waive_penalty=waive_penalty,
+                payment_mode=payment_mode,
             )
 
             student = session.student
@@ -1234,11 +1256,15 @@ class OperatorVerifyPaymentOTPView(APIView):
             act_info = breakdown.get("activity_fees", {})
             act_due = Decimal(str(act_info.get("due", "0.00")))
 
-            remaining_bal = (quarter_due + act_due) if (session.quarter not in ("ANNUAL", "ALL", "TILL_NOW")) else breakdown["due_till_now"]
-            late_penalty = Decimal("0.00") if is_waived else (quarter_penalty if (quarter_due > 0 and session.quarter not in ("ANNUAL", "ALL", "TILL_NOW")) else breakdown["total_penalty"])
+            if session.quarter == "ACTIVITY":
+                remaining_bal = act_due
+                late_penalty = Decimal("0.00")
+            else:
+                remaining_bal = quarter_due if (session.quarter not in ("ANNUAL", "ALL", "TILL_NOW")) else breakdown["due_till_now"]
+                late_penalty = Decimal("0.00") if is_waived else (quarter_penalty if (quarter_due > 0 and session.quarter not in ("ANNUAL", "ALL", "TILL_NOW")) else breakdown["total_penalty"])
             total_due_with_late_fees = remaining_bal + late_penalty
 
-            # Synchronize FeeStudent.fees_due column
+            # Synchronize FeeStudent.fees_due column strictly with Tuition Due
             FeeStudent.objects.filter(id=student.id).update(fees_due=breakdown["due_till_now"])
 
             ist_now = timezone.localtime(timezone.now())
@@ -1291,15 +1317,27 @@ class OperatorVerifyPaymentOTPView(APIView):
             except Exception as rc_err:
                 logger.warning(f"[Fee Receipt] Receipt WhatsApp confirmation note: {rc_err}")
 
+            cls_str = f"{student.fee_class.name} ({student.fee_class.section})" if (student.fee_class and student.fee_class.section) else (student.fee_class.name if student.fee_class else "General")
             return Response({
                 "message": "Payment verified and recorded in Double-Entry Ledger successfully!",
                 "receipt_number": receipt_number,
+                "student_id": student.id,
                 "student_name": student.student_name,
+                "parent_name": student.parent_name or "",
+                "class_name": cls_str,
+                "whatsapp_number": student.whatsapp_number or "",
+                "quarter": session.quarter,
+                "fee_category": (f"Activity: {session.activity_fee.title}" if session.activity_fee else ("Activity Fee" if session.quarter == "ACTIVITY" else f"Tuition Fee ({session.quarter})")),
+                "payment_mode": session.payment_mode or "CASH",
                 "amount_paid": str(session.amount),
+                "discount_amount": str(session.discount_amount or Decimal("0.00")),
                 "base_due": str(remaining_bal),
                 "late_penalty": str(late_penalty),
+                "activity_due": str(act_due),
+                "tuition_balance": str(breakdown["due_till_now"]),
                 "new_due_balance": str(total_due_with_late_fees),
                 "total_due_with_late_fees": str(total_due_with_late_fees),
+                "collected_by": (session.collected_by or "Fee Counter Operator").split("|")[0],
                 "date": receipt_date_str,
                 "status": "VERIFIED"
             })
@@ -1431,7 +1469,7 @@ class OperatorStudentPassbookView(APIView):
                     je = JournalEntry.objects.filter(
                         academic_year=academic_year,
                         quarter=q_code,
-                        reference_type__in=["FEE_BILLING", "ACTIVITY_FEE"],
+                        reference_type="FEE_BILLING",
                         items__student_id=student.id
                     ).first()
 
@@ -1492,22 +1530,34 @@ class OperatorStudentPassbookView(APIView):
                 student_id=student.id,
                 academic_year=academic_year,
                 status="VERIFIED"
-            ).order_by("created_at")
+            ).select_related("activity_fee", "journal_entry").order_by("created_at")
 
             for sess in sessions:
                 ist_time = timezone.localtime(sess.created_at)
+                is_online_sess = (
+                    str(getattr(sess, "payment_mode", "") or "").upper() in ("ONLINE", "BANK", "UPI")
+                    or (sess.journal_entry and sess.journal_entry.reference_type == "BANK_RECEIPT")
+                )
+                mode_text = "Online / Bank (1020)" if is_online_sess else "Cash at Counter (1010)"
+                mode_prefix = "Online" if is_online_sess else "Cash"
+                if sess.quarter == "ACTIVITY":
+                    act_label = sess.activity_fee.title if sess.activity_fee else "Activity & Event Fee"
+                    part_str = f"{mode_prefix} Activity Fee Payment ({act_label})"
+                else:
+                    part_str = f"{mode_prefix} Fee Payment ({sess.quarter})"
+
                 events.append({
                     "sort_key": ist_time,
                     "date": ist_time.strftime("%d-%b-%Y"),
                     "time": ist_time.strftime("%I:%M %p"),
                     "quarter": sess.quarter,
-                    "particulars": f"Cash Fee Payment ({sess.quarter})",
+                    "particulars": part_str,
                     "reference_no": sess.receipt_number or f"RCP-{sess.id:05d}",
                     "type": "PAYMENT",
                     "debit": Decimal("0.00"),
                     "credit": sess.amount,
-                    "payment_mode": "Cash at Counter",
-                    "handled_by": sess.collected_by or "Fee Counter Operator",
+                    "payment_mode": mode_text,
+                    "handled_by": (sess.collected_by or "Fee Counter Operator").split("|")[0],
                     "status": "VERIFIED (WhatsApp OTP)"
                 })
 
@@ -1591,6 +1641,7 @@ class OperatorStudentPassbookView(APIView):
                     "annual_outstanding_due": str(breakdown["grand_total_payable"]),
                     "annual_active_due": str(breakdown["total_base_due"]),
                     "overdue_quarters_count": breakdown["overdue_quarters_count"],
+                    "activity_fees": breakdown["activity_fees"],
                 },
                 "quarterly_status": breakdown["quarters"],
                 "passbook_entries": passbook_entries,
@@ -1620,11 +1671,11 @@ class AnnualAdvanceDiscountCalculationView(APIView):
 
 class ActivityFeeListCreateView(APIView):
     """
-    Management API: List and create class-wise Activity / Event Fees.
+    Management API: List and create event-based Activity / Event Fees.
     """
     def get(self, request):
         academic_year = request.query_params.get("academic_year", "2026-2027")
-        qs = ActivityFee.objects.prefetch_related("classes").filter(academic_year=academic_year)
+        qs = ActivityFee.objects.prefetch_related("classes", "students__fee_class").filter(academic_year=academic_year)
         serializer = ActivityFeeSerializer(qs, many=True)
         return Response(serializer.data, status=status.HTTP_200_OK)
 
@@ -1641,7 +1692,7 @@ class ActivityFeeDetailView(APIView):
     Management API: Retrieve, update, or delete an Activity / Event Fee.
     """
     def get(self, request, pk):
-        activity = get_object_or_404(ActivityFee.objects.prefetch_related("classes"), pk=pk)
+        activity = get_object_or_404(ActivityFee.objects.prefetch_related("classes", "students__fee_class"), pk=pk)
         return Response(ActivityFeeSerializer(activity).data, status=status.HTTP_200_OK)
 
     def patch(self, request, pk):

@@ -180,6 +180,8 @@ class ActivityFeeSerializer(serializers.ModelSerializer):
         return activity
 
     def get_students_summary(self, obj):
+        from .services import get_activity_event_student_statuses
+
         st_qs = obj.students.select_related("fee_class").filter(is_active=True).order_by("student_name")
         if not st_qs.exists():
             # Legacy fallback: derive from assigned classes if no explicit event students were stored
@@ -188,6 +190,8 @@ class ActivityFeeSerializer(serializers.ModelSerializer):
                 st_qs = FeeStudent.objects.select_related("fee_class").filter(
                     fee_class_id__in=class_ids, is_active=True
                 ).order_by("student_name")
+        students_list = list(st_qs)
+        statuses = get_activity_event_student_statuses(obj, students_list)
         return [
             {
                 "id": st.id,
@@ -199,8 +203,16 @@ class ActivityFeeSerializer(serializers.ModelSerializer):
                     else (st.fee_class.name if st.fee_class else "General")
                 ),
                 "whatsapp_number": st.whatsapp_number,
+                **statuses.get(st.id, {
+                    "billed": "0.00",
+                    "paid": "0.00",
+                    "due": str(obj.amount),
+                    "payment_status": "NOT_POSTED" if not obj.is_posted else "UNPAID",
+                    "receipt_number": "",
+                    "payment_mode": "",
+                }),
             }
-            for st in st_qs
+            for st in students_list
         ]
 
     def get_target_students_count(self, obj):

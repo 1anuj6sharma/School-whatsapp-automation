@@ -23,10 +23,10 @@ import {
 } from 'lucide-react';
 import { api } from '../services/api';
 import { sortClassesAscending } from '../utils/classSort';
-import { ACADEMIC_YEARS } from '../utils/academicYears';
+import { ACADEMIC_YEARS, DEFAULT_ACADEMIC_YEAR, getLocalDateString } from '../utils/academicYears';
 
 export function ActivityFeesPage({ showToast }) {
-  const [academicYear, setAcademicYear] = useState('2026-2027');
+  const [academicYear, setAcademicYear] = useState(DEFAULT_ACADEMIC_YEAR);
   const [activities, setActivities] = useState([]);
   const [classes, setClasses] = useState([]);
   const [allStudents, setAllStudents] = useState([]);
@@ -46,6 +46,8 @@ export function ActivityFeesPage({ showToast }) {
 
   // Participants Viewer Modal
   const [viewingParticipantsActivity, setViewingParticipantsActivity] = useState(null);
+  const [participantStatusFilter, setParticipantStatusFilter] = useState('ALL');
+  const [participantSearch, setParticipantSearch] = useState('');
 
   // Modal State: Post Confirmation
   const [postingActivity, setPostingActivity] = useState(null);
@@ -138,7 +140,7 @@ export function ActivityFeesPage({ showToast }) {
         title: title.trim(),
         description: description.trim(),
         amount: Number(amount),
-        due_date: editingActivity?.due_date || new Date().toISOString().slice(0, 10),
+        due_date: editingActivity?.due_date || getLocalDateString(),
         academic_year: academicYear,
         student_ids: selectedStudentIds,
         class_ids: derivedClassIds,
@@ -313,7 +315,11 @@ export function ActivityFeesPage({ showToast }) {
             <Layers className="w-4 h-4 text-amber-600" />
             <span>Total Activity Heads</span>
           </div>
-          <p className="text-xl font-bold text-slate-900 mt-1">{totalHeads}</p>
+          {loading ? (
+            <div className="h-7 w-16 bg-slate-200 animate-pulse rounded mt-1" />
+          ) : (
+            <p className="text-xl font-bold text-slate-900 mt-1">{totalHeads}</p>
+          )}
           <p className="text-[11px] text-slate-400 mt-0.5">Configured for {academicYear}</p>
         </div>
 
@@ -322,7 +328,11 @@ export function ActivityFeesPage({ showToast }) {
             <CheckCircle className="w-4 h-4 text-emerald-600" />
             <span>Posted to Ledgers</span>
           </div>
-          <p className="text-xl font-bold text-slate-900 mt-1">{postedCount}</p>
+          {loading ? (
+            <div className="h-7 w-16 bg-emerald-100 animate-pulse rounded mt-1" />
+          ) : (
+            <p className="text-xl font-bold text-slate-900 mt-1">{postedCount}</p>
+          )}
           <p className="text-[11px] text-emerald-600 font-medium mt-0.5">Active billing applied</p>
         </div>
 
@@ -331,7 +341,11 @@ export function ActivityFeesPage({ showToast }) {
             <Clock className="w-4 h-4 text-amber-600" />
             <span>Drafts Pending Posting</span>
           </div>
-          <p className="text-xl font-bold text-slate-900 mt-1">{pendingCount}</p>
+          {loading ? (
+            <div className="h-7 w-16 bg-amber-100 animate-pulse rounded mt-1" />
+          ) : (
+            <p className="text-xl font-bold text-slate-900 mt-1">{pendingCount}</p>
+          )}
           <p className="text-[11px] text-slate-400 mt-0.5">Ready for rollout</p>
         </div>
 
@@ -340,7 +354,11 @@ export function ActivityFeesPage({ showToast }) {
             <IndianRupee className="w-4 h-4 text-indigo-600" />
             <span>Total Activity Billed</span>
           </div>
-          <p className="text-xl font-bold text-indigo-700 mt-1">₹{totalBilledSum.toLocaleString('en-IN')}</p>
+          {loading ? (
+            <div className="h-7 w-24 bg-indigo-100 animate-pulse rounded mt-1" />
+          ) : (
+            <p className="text-xl font-bold text-indigo-700 mt-1">₹{totalBilledSum.toLocaleString('en-IN')}</p>
+          )}
           <p className="text-[11px] text-slate-400 mt-0.5">Credited to Account 4020</p>
         </div>
       </div>
@@ -440,9 +458,13 @@ export function ActivityFeesPage({ showToast }) {
                       <td className="py-3.5 px-4 text-center">
                         <button
                           type="button"
-                          onClick={() => setViewingParticipantsActivity(act)}
+                          onClick={() => {
+                            setParticipantStatusFilter('ALL');
+                            setParticipantSearch('');
+                            setViewingParticipantsActivity(act);
+                          }}
                           className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 transition-colors cursor-pointer"
-                          title="View participating students for this event"
+                          title="View participating students and Paid / Unpaid status for this event"
                         >
                           <Users className="w-3 h-3" />
                           <span>{act.target_students_count || 0} students</span>
@@ -802,63 +824,182 @@ export function ActivityFeesPage({ showToast }) {
         </div>
       )}
 
-      {/* ─── Modal 3: Event Participants Viewer ──────────────────────────────── */}
-      {viewingParticipantsActivity && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4">
-          <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-lg max-h-[85vh] flex flex-col overflow-hidden animate-in fade-in zoom-in-95 duration-150">
-            <div className="px-5 py-4 bg-slate-900 text-white flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <Users className="w-5 h-5 text-amber-400" />
-                <div>
-                  <h3 className="font-bold text-sm">{viewingParticipantsActivity.title} — Participants</h3>
-                  <p className="text-[11px] text-slate-300">
-                    {viewingParticipantsActivity.target_students_count || 0} enrolled student(s) • ₹{Number(viewingParticipantsActivity.amount).toLocaleString('en-IN')} per student
-                  </p>
+      {/* ─── Modal 3: Event Participants & Paid/Unpaid Status Viewer ────────── */}
+      {viewingParticipantsActivity && (() => {
+        const allParticipants = viewingParticipantsActivity.students_summary || [];
+        const paidCount = allParticipants.filter((s) => s.payment_status === 'PAID').length;
+        const partialCount = allParticipants.filter((s) => s.payment_status === 'PARTIAL').length;
+        const unpaidCount = allParticipants.filter((s) => s.payment_status === 'UNPAID' || s.payment_status === 'NOT_POSTED').length;
+        const qTerm = participantSearch.trim().toLowerCase();
+        const filteredParticipants = allParticipants.filter((st) => {
+          const matchesStatus =
+            participantStatusFilter === 'ALL'
+              ? true
+              : participantStatusFilter === 'PAID'
+              ? st.payment_status === 'PAID'
+              : st.payment_status !== 'PAID';
+          const matchesSearch =
+            !qTerm ||
+            (st.student_name || '').toLowerCase().includes(qTerm) ||
+            (st.class_name || '').toLowerCase().includes(qTerm) ||
+            (st.whatsapp_number || '').includes(qTerm);
+          return matchesStatus && matchesSearch;
+        });
+
+        return (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4">
+            <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-xl max-h-[85vh] flex flex-col overflow-hidden animate-in fade-in zoom-in-95 duration-150">
+              <div className="px-5 py-4 bg-slate-900 text-white flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <Users className="w-5 h-5 text-amber-400" />
+                  <div>
+                    <h3 className="font-bold text-sm">{viewingParticipantsActivity.title} — Participants &amp; Fee Status</h3>
+                    <p className="text-[11px] text-slate-300">
+                      {allParticipants.length} enrolled &bull; {paidCount} Paid &bull; {partialCount + unpaidCount} Pending &bull; ₹{Number(viewingParticipantsActivity.amount).toLocaleString('en-IN')}/student
+                    </p>
+                  </div>
+                </div>
+                <button
+                  onClick={() => setViewingParticipantsActivity(null)}
+                  className="p-1 rounded-lg hover:bg-white/10 cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              {/* Filter Tabs & Quick Search */}
+              <div className="px-4 py-3 bg-slate-50 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 text-[11px] font-bold">
+                  <button
+                    type="button"
+                    onClick={() => setParticipantStatusFilter('ALL')}
+                    className={`px-2.5 py-1 rounded-lg cursor-pointer transition-colors ${
+                      participantStatusFilter === 'ALL'
+                        ? 'bg-slate-900 text-white'
+                        : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-100'
+                    }`}
+                  >
+                    All ({allParticipants.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setParticipantStatusFilter('PAID')}
+                    className={`px-2.5 py-1 rounded-lg cursor-pointer transition-colors ${
+                      participantStatusFilter === 'PAID'
+                        ? 'bg-emerald-600 text-white'
+                        : 'bg-white text-emerald-700 border border-emerald-200 hover:bg-emerald-50'
+                    }`}
+                  >
+                    Paid ({paidCount})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setParticipantStatusFilter('UNPAID')}
+                    className={`px-2.5 py-1 rounded-lg cursor-pointer transition-colors ${
+                      participantStatusFilter === 'UNPAID'
+                        ? 'bg-rose-600 text-white'
+                        : 'bg-white text-rose-700 border border-rose-200 hover:bg-rose-50'
+                    }`}
+                  >
+                    Unpaid ({partialCount + unpaidCount})
+                  </button>
+                </div>
+
+                <div className="relative">
+                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    placeholder="Filter student..."
+                    value={participantSearch}
+                    onChange={(e) => setParticipantSearch(e.target.value)}
+                    className="w-full sm:w-44 pl-8 pr-2.5 py-1 bg-white border border-slate-200 rounded-lg text-xs text-slate-800 outline-hidden"
+                  />
                 </div>
               </div>
-              <button
-                onClick={() => setViewingParticipantsActivity(null)}
-                className="p-1 rounded-lg hover:bg-white/10 cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
 
-            <div className="p-4 overflow-y-auto divide-y divide-slate-100 text-xs">
-              {(!viewingParticipantsActivity.students_summary || viewingParticipantsActivity.students_summary.length === 0) ? (
-                <p className="py-8 text-center text-slate-400">No participating students found for this event.</p>
-              ) : (
-                viewingParticipantsActivity.students_summary.map((st, idx) => (
-                  <div key={st.id} className="py-2.5 px-2 flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <span className="w-6 h-6 rounded-full bg-amber-100 text-amber-800 text-[10px] font-black flex items-center justify-center shrink-0">
-                        {idx + 1}
-                      </span>
-                      <div className="min-w-0">
-                        <div className="font-bold text-slate-900 truncate">{st.student_name}</div>
-                        <div className="text-[10px] text-slate-500 font-mono">{st.whatsapp_number}</div>
+              <div className="p-4 overflow-y-auto divide-y divide-slate-100 text-xs">
+                {filteredParticipants.length === 0 ? (
+                  <p className="py-8 text-center text-slate-400">
+                    No matching students in this category.
+                  </p>
+                ) : (
+                  filteredParticipants.map((st, idx) => {
+                    const pStatus = st.payment_status || (viewingParticipantsActivity.is_posted ? 'UNPAID' : 'NOT_POSTED');
+                    const paidNum = Number(st.paid || 0);
+                    const dueNum = Number(st.due ?? viewingParticipantsActivity.amount ?? 0);
+                    return (
+                      <div key={st.id} className="py-2.5 px-2 flex items-center justify-between gap-3">
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <span className="w-6 h-6 rounded-full bg-amber-100 text-amber-800 text-[10px] font-black flex items-center justify-center shrink-0">
+                            {idx + 1}
+                          </span>
+                          <div className="min-w-0">
+                            <div className="font-bold text-slate-900 truncate flex items-center gap-1.5">
+                              <span>{st.student_name}</span>
+                              <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 font-semibold text-[10px]">
+                                {st.class_name}
+                              </span>
+                            </div>
+                            <div className="text-[10px] text-slate-500 font-mono">
+                              {st.whatsapp_number}
+                              {st.receipt_number && (
+                                <span className="ml-2 text-emerald-700 font-semibold">
+                                  &bull; {st.receipt_number} ({st.payment_mode || 'CASH'})
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="text-right shrink-0">
+                          {pStatus === 'PAID' ? (
+                            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">
+                              <CheckCircle className="w-3 h-3" />
+                              <span>PAID ₹{paidNum.toLocaleString('en-IN')}</span>
+                            </span>
+                          ) : pStatus === 'PARTIAL' ? (
+                            <div className="space-y-0.5">
+                              <span className="inline-block px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-200">
+                                PARTIAL (Paid ₹{paidNum.toLocaleString('en-IN')})
+                              </span>
+                              <div className="text-[10px] font-bold text-rose-700">
+                                Due: ₹{dueNum.toLocaleString('en-IN')}
+                              </div>
+                            </div>
+                          ) : pStatus === 'NOT_POSTED' ? (
+                            <span className="inline-block px-2.5 py-1 rounded-full text-[10px] font-bold bg-slate-100 text-slate-600 border border-slate-200">
+                              NOT POSTED (₹{dueNum.toLocaleString('en-IN')})
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-bold bg-rose-50 text-rose-700 border border-rose-200">
+                              <AlertCircle className="w-3 h-3" />
+                              <span>UNPAID (Due ₹{dueNum.toLocaleString('en-IN')})</span>
+                            </span>
+                          )}
+                        </div>
                       </div>
-                    </div>
-                    <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-700 font-semibold text-[11px] shrink-0">
-                      {st.class_name}
-                    </span>
-                  </div>
-                ))
-              )}
-            </div>
+                    );
+                  })
+                )}
+              </div>
 
-            <div className="p-3 bg-slate-50 border-t border-slate-100 flex justify-end">
-              <button
-                type="button"
-                onClick={() => setViewingParticipantsActivity(null)}
-                className="px-4 py-1.5 bg-slate-800 text-white rounded-xl text-xs font-bold cursor-pointer"
-              >
-                Close
-              </button>
+              <div className="p-3 bg-slate-50 border-t border-slate-100 flex items-center justify-between text-[11px] text-slate-500">
+                <span>
+                  Collected: <strong className="text-emerald-700">₹{allParticipants.reduce((sum, s) => sum + Number(s.paid || 0), 0).toLocaleString('en-IN')}</strong>
+                  {' '}&bull; Pending: <strong className="text-rose-700">₹{allParticipants.reduce((sum, s) => sum + Number(s.due || 0), 0).toLocaleString('en-IN')}</strong>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setViewingParticipantsActivity(null)}
+                  className="px-4 py-1.5 bg-slate-800 text-white rounded-xl text-xs font-bold cursor-pointer"
+                >
+                  Close
+                </button>
+              </div>
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
     </div>
   );
 }

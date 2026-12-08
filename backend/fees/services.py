@@ -13,7 +13,7 @@ from decimal import Decimal
 from datetime import date
 from django.utils import timezone
 from django.db import transaction
-from django.db.models import Sum
+from django.db.models import Sum, Count
 from .models import (
     Account, JournalEntry, JournalItem, FeeSlab, FeePaymentSession,
     FeeStudent, FeeClass, ActivityFee, CashDrawerClosing
@@ -238,6 +238,152 @@ def get_student_activity_fees_summary(student_id, academic_year="2026-2027"):
     }
 
 
+def get_activity_event_student_statuses(activity, students):
+    """
+    Bulk computes per-student billed, paid, due, payment_status, receipt_number,
+    and payment_mode for a specific ActivityFee event using only 2-3 queries total.
+    """
+    students = list(students)
+    if not students:
+        return {}
+
+    student_ids = [st.id for st in students]
+    academic_year = activity.academic_year
+
+    if not activity.is_posted:
+        amt = Decimal(str(activity.amount or "0.00"))
+        return {
+            st.id: {
+                "billed": "0.00",
+                "paid": "0.00",
+                "due": str(amt),
+                "payment_status": "NOT_POSTED",
+                "receipt_number": "",
+                "payment_mode": "",
+            }
+            for st in students
+        }
+
+    from collections import defaultdict
+    billed_rows = (
+        JournalItem.objects.filter(
+            student_id__in=student_ids,
+            account__code__startswith="1100",
+            debit__gt=0,
+            journal_entry__academic_year=academic_year,
+            journal_entry__reference_type="ACTIVITY_FEE",
+        )
+        .select_related("journal_entry")
+        .order_by("journal_entry__date", "journal_entry__id")
+    )
+    paid_rows = (
+        JournalItem.objects.filter(
+            student_id__in=student_ids,
+            account__code__startswith="1100",
+            credit__gt=0,
+            journal_entry__academic_year=academic_year,
+            journal_entry__quarter="ACTIVITY",
+            journal_entry__reference_type__in=["CASH_RECEIPT", "BANK_RECEIPT", "ANNUAL_DISCOUNT"],
+        )
+        .select_related("journal_entry")
+        .order_by("journal_entry__date", "journal_entry__id")
+    )
+    sessions_qs = (
+        FeePaymentSession.objects.filter(
+            student_id__in=student_ids,
+            academic_year=academic_year,
+            status="VERIFIED",
+            quarter="ACTIVITY",
+        )
+        .select_related("journal_entry")
+        .order_by("-created_at")
+    )
+
+    sessions_by_je = {s.journal_entry_id: s for s in sessions_qs if s.journal_entry_id}
+    student_billed = defaultdict(list)
+    for bit in billed_rows:
+        student_billed[bit.student_id].append(
+            (_extract_activity_tag_id(bit.journal_entry.narration), bit.debit or Decimal("0.00"))
+        )
+
+    student_tagged_paid = defaultdict(lambda: defaultdict(Decimal))
+    student_untagged_paid = defaultdict(Decimal)
+    receipt_by_st_act = {}
+    fallback_receipt_by_st = {}
+
+    for pit in paid_rows:
+        st_id = pit.student_id
+        cr = pit.credit or Decimal("0.00")
+        act_id = _extract_activity_tag_id(pit.journal_entry.narration)
+        sess = sessions_by_je.get(pit.journal_entry_id)
+        rcp_no = (sess.receipt_number if sess else None) or pit.journal_entry.receipt_number or pit.journal_entry.entry_number or ""
+        mode_val = (sess.payment_mode if sess else None) or ("ONLINE" if pit.journal_entry.reference_type == "BANK_RECEIPT" else "CASH")
+
+        if act_id:
+            student_tagged_paid[st_id][act_id] += cr
+            receipt_by_st_act[(st_id, act_id)] = (rcp_no, mode_val)
+        else:
+            student_untagged_paid[st_id] += cr
+            fallback_receipt_by_st[st_id] = (rcp_no, mode_val)
+
+    result = {}
+    for st in students:
+        events = []
+        tagged_map = dict(student_tagged_paid[st.id])
+        untagged_pool = student_untagged_paid[st.id]
+
+        for act_id, billed_amt in student_billed[st.id]:
+            paid_amt = Decimal("0.00")
+            if act_id and tagged_map.get(act_id, Decimal("0.00")) > 0:
+                take = min(billed_amt, tagged_map[act_id])
+                paid_amt += take
+                tagged_map[act_id] -= take
+            events.append({"activity_id": act_id, "billed": billed_amt, "paid": paid_amt})
+
+        untagged_pool += sum(tagged_map.values())
+        target_ev = None
+        for ev in events:
+            rem = ev["billed"] - ev["paid"]
+            if rem > 0 and untagged_pool > 0:
+                extra = min(rem, untagged_pool)
+                ev["paid"] += extra
+                untagged_pool -= extra
+            if ev["activity_id"] == activity.id:
+                target_ev = ev
+
+        if target_ev:
+            billed_val = target_ev["billed"]
+            paid_val = min(billed_val, target_ev["paid"])
+            due_val = max(Decimal("0.00"), billed_val - paid_val)
+            if due_val <= 0 and billed_val > 0:
+                p_status = "PAID"
+            elif paid_val > 0:
+                p_status = "PARTIAL"
+            else:
+                p_status = "UNPAID"
+            rcp_info = receipt_by_st_act.get((st.id, activity.id)) or (fallback_receipt_by_st.get(st.id) if paid_val > 0 else ("", ""))
+            result[st.id] = {
+                "billed": str(billed_val),
+                "paid": str(paid_val),
+                "due": str(due_val),
+                "payment_status": p_status,
+                "receipt_number": rcp_info[0] if paid_val > 0 else "",
+                "payment_mode": rcp_info[1] if paid_val > 0 else "",
+            }
+        else:
+            amt = Decimal(str(activity.amount or "0.00"))
+            result[st.id] = {
+                "billed": "0.00",
+                "paid": "0.00",
+                "due": str(amt),
+                "payment_status": "UNPAID",
+                "receipt_number": "",
+                "payment_mode": "",
+            }
+
+    return result
+
+
 def _apply_already_paid_penalties(student_id, academic_year, quarters_data, total_penalty, penalty_reasons):
     """Deduct any already-collected Account 4030 late fee credits from pending penalty."""
     if total_penalty <= 0:
@@ -273,13 +419,40 @@ def _apply_already_paid_penalties(student_id, academic_year, quarters_data, tota
     return new_total, new_reasons
 
 
+def _get_class_to_slab_fee_map(academic_year="2026-2027"):
+    """
+    Returns {fee_class_id: quarterly_fee} consistently across breakdown,
+    defaulters, student sync, and annual discount. Prefers active slabs for
+    academic_year and falls back to the latest active slab per class if a
+    new academic year has not cloned slabs yet.
+    """
+    class_to_slab_fee = {}
+    fallback_slabs = (
+        FeeSlab.objects.filter(is_active=True)
+        .prefetch_related("classes")
+        .order_by("academic_year", "id")
+    )
+    for slab in fallback_slabs:
+        for cls in slab.classes.all():
+            class_to_slab_fee[cls.id] = slab.quarterly_fee
+
+    year_slabs = FeeSlab.objects.filter(
+        academic_year=academic_year, is_active=True
+    ).prefetch_related("classes")
+    for slab in year_slabs:
+        for cls in slab.classes.all():
+            class_to_slab_fee[cls.id] = slab.quarterly_fee
+
+    return class_to_slab_fee
+
+
 # ─── Late Fee Penalty & Quarterly Breakdown Engine ─────────────────────────────
 
 def get_student_quarterly_fee_breakdown(student_id, academic_year="2026-2027", as_of_date=None):
     """
     Computes quarter-by-quarter TUITION accounting breakdown (Q1, Q2, Q3, Q4).
-    Strictly isolates Tuition dues from Activity / Event fees and excludes 4030 penalty
-    credits from reducing Tuition Receivable (1100-xxx).
+    For 2026-2027 transition year, Q1 & Q2 stay PRE_PORTAL (₹0) while remaining
+    quarters Q3 & Q4 are organized; all other academic years organize all 4 quarters.
     """
     check_date = as_of_date or timezone.now().date()
     base_year = int(academic_year[:4]) if academic_year and academic_year[:4].isdigit() else check_date.year
@@ -294,12 +467,8 @@ def get_student_quarterly_fee_breakdown(student_id, academic_year="2026-2027", a
 
     student = Student.objects.filter(id=student_id).select_related("fee_class").first()
     quarterly_slab_fee = Decimal("0.00")
-    if student and student.fee_class:
-        slab = FeeSlab.objects.filter(classes=student.fee_class, academic_year=academic_year, is_active=True).first()
-        if not slab:
-            slab = FeeSlab.objects.filter(classes=student.fee_class, is_active=True).first()
-        if slab:
-            quarterly_slab_fee = slab.quarterly_fee
+    if student and student.fee_class_id:
+        quarterly_slab_fee = _get_class_to_slab_fee_map(academic_year).get(student.fee_class_id, Decimal("0.00"))
 
     # 1. Total TUITION paid by student in this academic year (strictly 1100 credits, excluding ACTIVITY)
     total_paid_aggs = JournalItem.objects.filter(
@@ -448,6 +617,12 @@ def get_student_quarterly_fee_breakdown(student_id, academic_year="2026-2027", a
     )
 
     for item in quarters_data:
+        if item.get("status") == "PRE_PORTAL":
+            item["total_with_penalty"] = Decimal("0.00")
+            del item["cutoff"]
+            if "start_date" in item:
+                del item["start_date"]
+            continue
         item["total_with_penalty"] = item["due"] + item["penalty"]
         if item["billed"] <= 0:
             item["status"] = "NOT_BILLED"
@@ -537,12 +712,8 @@ def get_all_students_quarterly_defaulters(academic_year="2026-2027", class_id=No
 
     student_ids = [st.id for st in students]
 
-    # Query 2: Fetch Fee Slabs mapping
-    slabs = FeeSlab.objects.filter(academic_year=academic_year, is_active=True).prefetch_related("classes")
-    class_to_slab_fee = {}
-    for slab in slabs:
-        for cls in slab.classes.all():
-            class_to_slab_fee[cls.id] = slab.quarterly_fee
+    # Query 2: Fetch Fee Slabs mapping consistently
+    class_to_slab_fee = _get_class_to_slab_fee_map(academic_year)
 
     # Query 3: Bulk aggregate ALL debits & credits in 1 SQL query (separating 1100 vs 4030 & ACTIVITY)
     items_aggs = JournalItem.objects.filter(
@@ -920,11 +1091,7 @@ def sync_students_fees_due(academic_year="2026-2027"):
             return
 
         student_ids = [st.id for st in students]
-        slabs = FeeSlab.objects.filter(academic_year=academic_year, is_active=True).prefetch_related("classes")
-        class_to_slab_fee = {}
-        for slab in slabs:
-            for cls in slab.classes.all():
-                class_to_slab_fee[cls.id] = slab.quarterly_fee
+        class_to_slab_fee = _get_class_to_slab_fee_map(academic_year)
 
         items_aggs = JournalItem.objects.filter(
             student_id__in=student_ids,
@@ -1413,42 +1580,33 @@ def record_offline_direct_payment(
 def calculate_annual_advance_discount(student_id, academic_year="2026-2027"):
     """
     Calculates upfront 10% annual advance payment discount for a student:
-    - Identifies annual tuition fee from fee slab (quarterly_fee * 4).
-    - Determines already paid tuition for this academic year.
-    - Unpaid annual balance eligible for advance payment.
-    - 10% discount = round(eligible_amount * 0.10, 2).
-    - Net payable = eligible_amount - discount.
+    - Uses active academic-year tuition breakdown (respecting 2026-2027 Oct/Q3 start
+      for Q3+Q4, or full Q1-Q4 for standard years).
+    - 10% discount = round(remaining_tuition * 0.10, 2).
+    - Net payable = remaining_tuition - discount_amount.
     """
     student = Student.objects.filter(id=student_id).select_related("fee_class").first()
     if not student:
         raise ValueError(f"Student #{student_id} not found.")
 
     quarterly_slab_fee = Decimal("0.00")
-    if student.fee_class:
-        slab = FeeSlab.objects.filter(classes=student.fee_class, academic_year=academic_year, is_active=True).first()
-        if not slab:
-            slab = FeeSlab.objects.filter(classes=student.fee_class, is_active=True).first()
-        if slab:
-            quarterly_slab_fee = slab.quarterly_fee
+    if student.fee_class_id:
+        quarterly_slab_fee = _get_class_to_slab_fee_map(academic_year).get(student.fee_class_id, Decimal("0.00"))
 
-    annual_tuition = quarterly_slab_fee * Decimal("4.00")
+    breakdown = get_student_quarterly_fee_breakdown(student.id, academic_year=academic_year)
+    total_billed = breakdown.get("total_billed", Decimal("0.00"))
+    already_paid = breakdown.get("total_paid", Decimal("0.00"))
 
-    # Fetch total tuition paid so far this year (strictly 1100 credits, excluding ACTIVITY)
-    paid_aggs = JournalItem.objects.filter(
-        student_id=student.id,
-        account__code__startswith="1100",
-        journal_entry__academic_year=academic_year,
-        journal_entry__reference_type__in=["CASH_RECEIPT", "BANK_RECEIPT", "ANNUAL_DISCOUNT"]
-    ).exclude(journal_entry__quarter="ACTIVITY").aggregate(total_cr=Sum('credit'))
-    already_paid = paid_aggs['total_cr'] or Decimal("0.00")
+    base_year = int(academic_year[:4]) if academic_year and academic_year[:4].isdigit() else 2026
+    is_transition_year = (academic_year == "2026-2027" or base_year == 2026)
+    annual_tuition = total_billed if total_billed > 0 else (quarterly_slab_fee * Decimal("2.00" if is_transition_year else "4.00"))
 
-    # Remaining tuition subject to advance payment
+    # Remaining tuition subject to advance payment (strictly Tuition, excluding Activity Fees)
     remaining_tuition = max(Decimal("0.00"), annual_tuition - already_paid)
     discount_pct = Decimal("10.00")
     discount_amount = (remaining_tuition * Decimal("0.10")).quantize(Decimal("0.01"))
     net_payable = max(Decimal("0.00"), remaining_tuition - discount_amount)
 
-    breakdown = get_student_quarterly_fee_breakdown(student.id, academic_year=academic_year)
     total_penalty = breakdown.get("total_penalty", Decimal("0.00"))
 
     return {
@@ -1576,26 +1734,51 @@ def post_activity_fee_to_classes(activity_id, operator_name="Admin"):
 def get_cash_drawer_day_summary(date_val=None, academic_year="2026-2027"):
     """
     Day-End Cash Drawer Closing Report for Principal oversight:
-    - Opening balance from previous day's closing (or 0.00)
-    - System Cash Collected (Debits to 1010 on date_val)
-    - System Online / Bank Collected (Debits to 1020 on date_val)
-    - Total Concessions / Discounts granted (Debits to 4090 on date_val)
-    - Total Receipts Count
-    - Detailed list of receipts on date_val
-    - Existing closing report (if already created/submitted for this date)
+    - Strictly TODAY-ONLY reconciliation (opening_balance = 0.00 so prior closed/handed-over
+      cash never inflates today's expected drawer total or today's variance)
+    - Prior / cumulative cash totals returned separately for reference & Closing History
+    - System Cash Collected Today (Debits to 1010 on date_val)
+    - System Online / Bank Collected Today (Debits to 1020 on date_val)
+    - Total Concessions / Discounts granted today (Debits to 4090 on date_val)
+    - Detailed list of receipts on date_val & existing closing report
     """
     check_date = date_val or timezone.now().date()
     if isinstance(check_date, str):
         from datetime import datetime
         check_date = datetime.strptime(check_date[:10], "%Y-%m-%d").date()
 
-    # 1. Opening balance from latest prior closing
+    # 1. Prior closings & cumulative ledger totals (tracked separately — NOT added to today's expected cash)
     prior_closing = CashDrawerClosing.objects.filter(
         date__lt=check_date,
         academic_year=academic_year
     ).order_by("-date").first()
 
-    opening_balance = prior_closing.physical_cash_counted if prior_closing else Decimal("0.00")
+    prior_closed_aggs = CashDrawerClosing.objects.filter(
+        date__lt=check_date,
+        academic_year=academic_year
+    ).aggregate(total_closed=Sum("physical_cash_counted"), total_days=Count("id"))
+    prior_closed_total = prior_closed_aggs["total_closed"] or Decimal("0.00")
+    prior_closings_count = prior_closed_aggs["total_days"] or 0
+
+    cumulative_cash_aggs = JournalItem.objects.filter(
+        account__code="1010",
+        journal_entry__date__lte=check_date,
+        journal_entry__academic_year=academic_year,
+        journal_entry__reference_type__in=["CASH_RECEIPT", "BANK_RECEIPT", "ANNUAL_DISCOUNT"]
+    ).aggregate(total_cash=Sum("debit"))
+    cumulative_cash_total = cumulative_cash_aggs["total_cash"] or Decimal("0.00")
+
+    cumulative_online_aggs = JournalItem.objects.filter(
+        account__code="1020",
+        journal_entry__date__lte=check_date,
+        journal_entry__academic_year=academic_year,
+        journal_entry__reference_type__in=["CASH_RECEIPT", "BANK_RECEIPT", "ANNUAL_DISCOUNT"]
+    ).aggregate(total_online=Sum("debit"))
+    cumulative_online_total = cumulative_online_aggs["total_online"] or Decimal("0.00")
+
+    previous_closing_cash = prior_closing.physical_cash_counted if prior_closing else Decimal("0.00")
+    previous_closing_date = prior_closing.date.strftime("%d-%b-%Y") if prior_closing else None
+    opening_balance = Decimal("0.00")
 
     # 2. System cash collected today (Account 1010 debits)
     cash_aggs = JournalItem.objects.filter(
@@ -1666,10 +1849,14 @@ def get_cash_drawer_day_summary(date_val=None, academic_year="2026-2027"):
             "entry_number": s.journal_entry.entry_number if s.journal_entry else "-",
         })
 
+    # Expected cash for TODAY strictly equals today's physical cash collected (1010)
+    expected_drawer_cash = system_cash
+
     # 6. Check existing CashDrawerClosing
     existing_closing = CashDrawerClosing.objects.filter(date=check_date, academic_year=academic_year).first()
     closing_data = None
     if existing_closing:
+        live_closing_variance = existing_closing.physical_cash_counted - expected_drawer_cash
         closing_data = {
             "id": existing_closing.id,
             "date": existing_closing.date.strftime("%Y-%m-%d"),
@@ -1680,7 +1867,9 @@ def get_cash_drawer_day_summary(date_val=None, academic_year="2026-2027"):
             "total_discounts_granted": str(existing_closing.total_discounts_granted),
             "physical_cash_counted": str(existing_closing.physical_cash_counted),
             "denominations": existing_closing.denominations or {},
-            "variance": str(existing_closing.variance),
+            "variance": str(live_closing_variance if existing_closing.status != "APPROVED" else existing_closing.variance),
+            "saved_variance": str(existing_closing.variance),
+            "live_variance": str(live_closing_variance),
             "status": existing_closing.status,
             "operator_name": existing_closing.operator_name,
             "closing_notes": existing_closing.closing_notes,
@@ -1689,8 +1878,6 @@ def get_cash_drawer_day_summary(date_val=None, academic_year="2026-2027"):
             "signed_at": existing_closing.signed_at.strftime("%d-%b-%Y %I:%M %p") if existing_closing.signed_at else None,
         }
 
-    expected_drawer_cash = opening_balance + system_cash
-
     return {
         "date": check_date.strftime("%Y-%m-%d"),
         "date_display": check_date.strftime("%d %B %Y"),
@@ -1698,6 +1885,12 @@ def get_cash_drawer_day_summary(date_val=None, academic_year="2026-2027"):
         "opening_balance": opening_balance,
         "system_cash_collected": system_cash,
         "system_online_collected": system_online,
+        "previous_closing_cash": previous_closing_cash,
+        "previous_closing_date": previous_closing_date,
+        "prior_closed_total": prior_closed_total,
+        "prior_closings_count": prior_closings_count,
+        "cumulative_cash_total": cumulative_cash_total,
+        "cumulative_online_total": cumulative_online_total,
         "total_receipts_count": len(sessions),
         "total_discounts_granted": total_discounts,
         "expected_drawer_cash": expected_drawer_cash,
@@ -1715,8 +1908,8 @@ def record_cash_drawer_closing(
     academic_year="2026-2027"
 ):
     """
-    Records or updates Day-End Cash Drawer Closing report.
-    Calculates exact variance (physical_cash - expected_cash).
+    Records or updates Day-End Cash Drawer Closing report for check_date ONLY.
+    Calculates today-only variance (physical_cash_counted - system_cash_collected).
     """
     check_date = date_val or timezone.now().date()
     if isinstance(check_date, str):
@@ -1724,9 +1917,9 @@ def record_cash_drawer_closing(
         check_date = datetime.strptime(check_date[:10], "%Y-%m-%d").date()
 
     day_summary = get_cash_drawer_day_summary(check_date, academic_year=academic_year)
-    opening_bal = Decimal(str(day_summary["opening_balance"]))
+    opening_bal = Decimal("0.00")
     system_cash = Decimal(str(day_summary["system_cash_collected"]))
-    expected_cash = opening_bal + system_cash
+    expected_cash = system_cash
     counted_dec = Decimal(str(physical_cash_counted))
     variance = counted_dec - expected_cash
 
@@ -1758,10 +1951,21 @@ def record_cash_drawer_closing(
 def principal_sign_cash_drawer(closing_id, principal_name="Principal", remarks="", status="APPROVED"):
     """
     Principal signs and approves or flags a day-end cash drawer report.
+    Refreshes live system cash & variance at sign-off time so new receipts recorded
+    after operator submission are never hidden behind a stale 0.00 variance.
     """
     closing = CashDrawerClosing.objects.filter(id=closing_id).first()
     if not closing:
         raise ValueError(f"Closing report #{closing_id} not found.")
+
+    day_summary = get_cash_drawer_day_summary(closing.date, academic_year=closing.academic_year)
+    expected_cash = Decimal(str(day_summary["expected_drawer_cash"]))
+    closing.opening_balance = Decimal("0.00")
+    closing.system_cash_collected = Decimal(str(day_summary["system_cash_collected"]))
+    closing.system_online_collected = Decimal(str(day_summary["system_online_collected"]))
+    closing.total_receipts_count = day_summary["total_receipts_count"]
+    closing.total_discounts_granted = Decimal(str(day_summary["total_discounts_granted"]))
+    closing.variance = closing.physical_cash_counted - expected_cash
 
     closing.principal_signed_by = principal_name or "Principal"
     closing.principal_remarks = remarks or ""

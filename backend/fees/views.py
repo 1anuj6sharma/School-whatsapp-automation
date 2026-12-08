@@ -690,13 +690,15 @@ class ManagementAccountDetailsView(APIView):
                     if p_amt <= 0:
                         continue
                     running_bal += p_amt
+                    yr_tag = academic_year[:4] if academic_year else str(timezone.localdate().year)
+                    q_label = s_item.get("quarter_name") or s_item.get("quarter") or "Overdue"
                     entries.append({
                         "id": f"penalty-{s_item['student_id']}",
                         "journal_entry_id": None,
-                        "entry_number": f"PEN-2026-{s_item['student_id']:04d}",
-                        "date": "10-Nov-2026",
+                        "entry_number": f"PEN-{yr_tag}-{s_item['student_id']:04d}",
+                        "date": s_item.get("cutoff_date") or timezone.localdate().strftime("%d-%b-%Y"),
                         "time": "11:59 PM",
-                        "narration": f"Q3 Overdue Late Fee Penalty ({s_item.get('penalty_reason', 'Past 10th cutoff')})",
+                        "narration": f"{q_label} Late Fee Penalty ({s_item.get('penalty_reason', 'Past 10th cutoff')})",
                         "reference_type": "LATE_FEE_PENALTY",
                         "receipt_number": "",
                         "student_id": s_item["student_id"],
@@ -831,6 +833,8 @@ class ManagementPostQuarterlyFeesView(APIView):
         slabs = FeeSlab.objects.filter(academic_year=academic_year, is_active=True).prefetch_related("classes")
         if slab_id:
             slabs = slabs.filter(id=slab_id)
+        elif not slabs.exists():
+            slabs = FeeSlab.objects.filter(is_active=True).prefetch_related("classes").order_by("-academic_year", "-id")
 
         total_posted = 0
         total_amount = Decimal("0.00")
@@ -1456,12 +1460,13 @@ class OperatorStudentPassbookView(APIView):
 
             events = []
 
-            # 1. Billing entries for commenced quarters only
+            # 1. Billing entries for commenced quarters (or advance-paid future quarters)
             commenced_billed_sum = Decimal("0.00")
             for q in breakdown["quarters"]:
                 q_billed = Decimal(str(q.get("billed", "0.00")))
+                q_paid = Decimal(str(q.get("paid", "0.00")))
                 is_commenced = q.get("is_commenced", False)
-                if q_billed > 0 and is_commenced:
+                if q_billed > 0 and (is_commenced or q_paid > 0):
                     commenced_billed_sum += q_billed
                     q_code = q["quarter"]
                     b_date = quarter_dates.get(q_code, timezone.now())
@@ -1525,13 +1530,14 @@ class OperatorStudentPassbookView(APIView):
                         "status": "BILLED"
                     })
 
-            # 2. Payment entries from verified FeePaymentSession
+            # 2. Payment entries from verified FeePaymentSession (+ settled 4030 penalties & 4090 discounts)
             sessions = FeePaymentSession.objects.filter(
                 student_id=student.id,
                 academic_year=academic_year,
                 status="VERIFIED"
-            ).select_related("activity_fee", "journal_entry").order_by("created_at")
+            ).select_related("activity_fee", "journal_entry").prefetch_related("journal_entry__items__account").order_by("created_at")
 
+            settled_penalty_sum = Decimal("0.00")
             for sess in sessions:
                 ist_time = timezone.localtime(sess.created_at)
                 is_online_sess = (
@@ -1545,6 +1551,29 @@ class OperatorStudentPassbookView(APIView):
                     part_str = f"{mode_prefix} Activity Fee Payment ({act_label})"
                 else:
                     part_str = f"{mode_prefix} Fee Payment ({sess.quarter})"
+
+                # If this receipt settled Late Fee Income (4030), emit the charged penalty debit just before payment so running balance nets cleanly
+                pen_credit = Decimal("0.00")
+                if sess.journal_entry:
+                    for j_it in sess.journal_entry.items.all():
+                        if j_it.account and j_it.account.code == "4030" and j_it.credit > 0:
+                            pen_credit += j_it.credit
+                if pen_credit > 0:
+                    settled_penalty_sum += pen_credit
+                    events.append({
+                        "sort_key": ist_time - timezone.timedelta(seconds=2),
+                        "date": ist_time.strftime("%d-%b-%Y"),
+                        "time": ist_time.strftime("%I:%M %p"),
+                        "quarter": sess.quarter,
+                        "particulars": f"Late Fee Penalty Settled ({sess.quarter})",
+                        "reference_no": f"PEN-{sess.receipt_number or sess.id}",
+                        "type": "PENALTY",
+                        "debit": pen_credit,
+                        "credit": Decimal("0.00"),
+                        "payment_mode": "Penalty Engine",
+                        "handled_by": "System",
+                        "status": "PAID"
+                    })
 
                 events.append({
                     "sort_key": ist_time,
@@ -1560,6 +1589,22 @@ class OperatorStudentPassbookView(APIView):
                     "handled_by": (sess.collected_by or "Fee Counter Operator").split("|")[0],
                     "status": "VERIFIED (WhatsApp OTP)"
                 })
+
+                if sess.discount_amount and sess.discount_amount > 0:
+                    events.append({
+                        "sort_key": ist_time + timezone.timedelta(seconds=1),
+                        "date": ist_time.strftime("%d-%b-%Y"),
+                        "time": ist_time.strftime("%I:%M %p"),
+                        "quarter": sess.quarter,
+                        "particulars": "10% Upfront Annual Advance Discount (4090)",
+                        "reference_no": sess.receipt_number or f"DISC-{sess.id:05d}",
+                        "type": "DISCOUNT",
+                        "debit": Decimal("0.00"),
+                        "credit": sess.discount_amount,
+                        "payment_mode": "Annual Concession",
+                        "handled_by": "System",
+                        "status": "APPLIED"
+                    })
 
             # 3. Overdue late fee penalties for commenced quarters
             penalty_cutoffs = {

@@ -23,7 +23,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { api } from '../services/api';
-import { ACADEMIC_YEARS } from '../utils/academicYears';
+import { ACADEMIC_YEARS, DEFAULT_ACADEMIC_YEAR, getLocalDateString } from '../utils/academicYears';
 import { getPrintPortalContainer, triggerPortalPrint } from '../utils/printHelper';
 
 const DENOMINATION_DEFS = [
@@ -43,8 +43,8 @@ const INITIAL_DENOMINATION_COUNTS = Object.fromEntries(
 );
 
 export function CashDrawerPage({ showToast }) {
-  const [academicYear, setAcademicYear] = useState('2026-2027');
-  const [selectedDate, setSelectedDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [academicYear, setAcademicYear] = useState(DEFAULT_ACADEMIC_YEAR);
+  const [selectedDate, setSelectedDate] = useState(() => getLocalDateString());
   const [summaryData, setSummaryData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -135,7 +135,7 @@ export function CashDrawerPage({ showToast }) {
       0
     ) + Number(coinsTotal || 0);
 
-  const expectedDrawerCash = summaryData ? Number(summaryData.expected_drawer_cash || 0) : 0;
+  const expectedDrawerCash = summaryData ? Number(summaryData.system_cash_collected ?? summaryData.expected_drawer_cash ?? 0) : 0;
   const variance = countedFromNotes - expectedDrawerCash;
 
   // Submit Day-End Closing
@@ -318,48 +318,81 @@ export function CashDrawerPage({ showToast }) {
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
             <div className="bg-white p-4 rounded-2xl border border-slate-200/90 shadow-2xs">
               <div className="flex items-center gap-2 text-xs font-semibold text-slate-500">
-                <IndianRupee className="w-4 h-4 text-slate-600" />
-                <span>Opening Cash in Drawer</span>
-              </div>
-              <p className="text-xl font-bold text-slate-900 mt-1">
-                ₹{Number(summaryData?.opening_balance || 0).toLocaleString('en-IN')}
-              </p>
-              <p className="text-[11px] text-slate-400 mt-0.5">Brought forward from prior closing</p>
-            </div>
-
-            <div className="bg-white p-4 rounded-2xl border border-slate-200/90 shadow-2xs">
-              <div className="flex items-center gap-2 text-xs font-semibold text-slate-500">
                 <Receipt className="w-4 h-4 text-emerald-600" />
                 <span>Physical Cash Collected Today</span>
               </div>
-              <p className="text-xl font-bold text-emerald-700 mt-1">
-                ₹{Number(summaryData?.system_cash_collected || 0).toLocaleString('en-IN')}
-              </p>
+              {loading || !summaryData ? (
+                <div className="h-7 w-24 bg-emerald-100 animate-pulse rounded mt-1" />
+              ) : (
+                <p className="text-xl font-bold text-emerald-700 mt-1">
+                  ₹{Number(summaryData?.system_cash_collected || 0).toLocaleString('en-IN')}
+                </p>
+              )}
               <p className="text-[11px] text-emerald-600 font-medium mt-0.5">
-                Cash counter receipts (1010) &bull; {summaryData?.total_receipts_count || 0} total verified
+                {loading || !summaryData
+                  ? 'Fetching cash receipts...'
+                  : `Today's cash receipts (1010) • ${summaryData?.total_receipts_count || 0} verified today`}
               </p>
             </div>
 
             <div className="bg-white p-4 rounded-2xl border border-slate-200/90 shadow-2xs">
               <div className="flex items-center gap-2 text-xs font-semibold text-slate-500">
                 <Calculator className="w-4 h-4 text-indigo-600" />
-                <span>Expected Drawer Total</span>
+                <span>Expected Cash (Today Only)</span>
               </div>
-              <p className="text-xl font-bold text-indigo-700 mt-1">
-                ₹{Number(summaryData?.expected_drawer_cash || 0).toLocaleString('en-IN')}
-              </p>
-              <p className="text-[11px] text-slate-400 mt-0.5">Opening Balance + Cash Collected (1010)</p>
+              {loading || !summaryData ? (
+                <div className="h-7 w-24 bg-indigo-100 animate-pulse rounded mt-1" />
+              ) : (
+                <p className="text-xl font-bold text-indigo-700 mt-1">
+                  ₹{expectedDrawerCash.toLocaleString('en-IN')}
+                </p>
+              )}
+              <p className="text-[11px] text-slate-400 mt-0.5">Matches today&apos;s drawer count &amp; variance</p>
             </div>
 
             <div className="bg-white p-4 rounded-2xl border border-slate-200/90 shadow-2xs">
               <div className="flex items-center gap-2 text-xs font-semibold text-slate-500">
                 <TrendingUp className="w-4 h-4 text-amber-600" />
-                <span>Online / Bank Collections (1020)</span>
+                <span>Online / Bank Today (1020)</span>
               </div>
-              <p className="text-xl font-bold text-slate-900 mt-1">
-                ₹{Number(summaryData?.system_online_collected || 0).toLocaleString('en-IN')}
+              {loading || !summaryData ? (
+                <div className="h-7 w-24 bg-slate-200 animate-pulse rounded mt-1" />
+              ) : (
+                <p className="text-xl font-bold text-slate-900 mt-1">
+                  ₹{Number(summaryData?.system_online_collected || 0).toLocaleString('en-IN')}
+                </p>
+              )}
+              <p className="text-[11px] text-slate-400 mt-0.5">Today&apos;s UPI / Bank settlements (Non-Drawer)</p>
+            </div>
+
+            <div
+              onClick={() => setViewTab('HISTORY')}
+              className="bg-slate-50/90 hover:bg-slate-100/80 p-4 rounded-2xl border border-slate-200 shadow-2xs transition-colors cursor-pointer"
+              title="Click to inspect full daily Closing History"
+            >
+              <div className="flex items-center justify-between gap-2 text-xs font-semibold text-slate-600">
+                <span className="flex items-center gap-1.5">
+                  <History className="w-4 h-4 text-slate-600" />
+                  <span>Cumulative &amp; Prior Cash</span>
+                </span>
+                <span className="text-[10px] font-bold text-emerald-700 flex items-center gap-0.5">
+                  History <ArrowRight className="w-3 h-3" />
+                </span>
+              </div>
+              {loading || !summaryData ? (
+                <div className="h-7 w-24 bg-slate-200 animate-pulse rounded mt-1" />
+              ) : (
+                <p className="text-xl font-bold text-slate-900 mt-1">
+                  ₹{Number(summaryData?.cumulative_cash_total || 0).toLocaleString('en-IN')}
+                </p>
+              )}
+              <p className="text-[11px] text-slate-500 mt-0.5">
+                {loading || !summaryData
+                  ? 'Calculating cumulative cash...'
+                  : Number(summaryData?.previous_closing_cash || 0) > 0
+                  ? `Last closed: ₹${Number(summaryData.previous_closing_cash).toLocaleString('en-IN')} (${summaryData.previous_closing_date || 'prior'})`
+                  : 'All-time counter cash • Separate from today'}
               </p>
-              <p className="text-[11px] text-slate-400 mt-0.5">Online / UPI / Bank settlements (Non-Drawer)</p>
             </div>
           </div>
 
@@ -495,33 +528,47 @@ export function CashDrawerPage({ showToast }) {
                 </h3>
 
                 <div className="space-y-2.5 text-xs">
-                  <div className="flex justify-between text-slate-600">
-                    <span>Expected Drawer Total:</span>
-                    <span className="font-bold text-slate-900 font-mono">₹{expectedDrawerCash.toLocaleString('en-IN')}</span>
+                  <div className="flex justify-between text-slate-600 items-center">
+                    <span>Expected Cash (Today):</span>
+                    {loading || !summaryData ? (
+                      <div className="h-4 w-16 bg-slate-200 animate-pulse rounded" />
+                    ) : (
+                      <span className="font-bold text-slate-900 font-mono">₹{expectedDrawerCash.toLocaleString('en-IN')}</span>
+                    )}
                   </div>
-                  <div className="flex justify-between text-slate-600">
+                  <div className="flex justify-between text-slate-600 items-center">
                     <span>Physical Cash Counted:</span>
-                    <span className="font-bold text-slate-900 font-mono">₹{countedFromNotes.toLocaleString('en-IN')}</span>
+                    {loading || !summaryData ? (
+                      <div className="h-4 w-16 bg-slate-200 animate-pulse rounded" />
+                    ) : (
+                      <span className="font-bold text-slate-900 font-mono">₹{countedFromNotes.toLocaleString('en-IN')}</span>
+                    )}
                   </div>
 
                   <div className="pt-2 border-t border-slate-200">
                     <div className="flex justify-between items-center">
                       <span className="font-bold text-slate-800">Variance / Difference:</span>
-                      <span
-                        className={`text-sm font-black font-mono px-2 py-0.5 rounded-lg ${
-                          variance === 0
-                            ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                            : variance < 0
-                            ? 'bg-rose-50 text-rose-700 border border-rose-200'
-                            : 'bg-indigo-50 text-indigo-700 border border-indigo-200'
-                        }`}
-                      >
-                        {variance >= 0 ? `+₹${variance.toLocaleString('en-IN')}` : `-₹${Math.abs(variance).toLocaleString('en-IN')}`}
-                      </span>
+                      {loading || !summaryData ? (
+                        <div className="h-5 w-16 bg-slate-200 animate-pulse rounded-lg" />
+                      ) : (
+                        <span
+                          className={`text-sm font-black font-mono px-2 py-0.5 rounded-lg ${
+                            variance === 0
+                              ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                              : variance < 0
+                              ? 'bg-rose-50 text-rose-700 border border-rose-200'
+                              : 'bg-indigo-50 text-indigo-700 border border-indigo-200'
+                          }`}
+                        >
+                          {variance >= 0 ? `+₹${variance.toLocaleString('en-IN')}` : `-₹${Math.abs(variance).toLocaleString('en-IN')}`}
+                        </span>
+                      )}
                     </div>
 
                     <div className="mt-2">
-                      {variance === 0 ? (
+                      {loading || !summaryData ? (
+                        <div className="h-8 w-full bg-slate-100 animate-pulse rounded-xl" />
+                      ) : variance === 0 ? (
                         <div className="flex items-center gap-1.5 text-[11px] font-bold text-emerald-700 bg-emerald-50/60 p-2 rounded-xl border border-emerald-200">
                           <CheckCircle className="w-4 h-4 shrink-0" />
                           <span>Drawer Perfectly Balanced! Zero discrepancy.</span>
@@ -570,7 +617,10 @@ export function CashDrawerPage({ showToast }) {
                         <span>Report submitted. Awaiting Principal review &amp; signature.</span>
                       </div>
                       <button
-                        onClick={() => setShowSignModal(true)}
+                        onClick={() => {
+                          setSigningStatus(variance !== 0 ? 'FLAGGED' : 'APPROVED');
+                          setShowSignModal(true);
+                        }}
                         className="w-full py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer shadow-xs"
                       >
                         <UserCheck className="w-4 h-4 text-emerald-400" />
@@ -669,15 +719,23 @@ export function CashDrawerPage({ showToast }) {
       ) : (
         /* ─── Closing History & Audit Log ─────────────────────────────────── */
         <div className="bg-white rounded-2xl border border-slate-200/90 shadow-xs overflow-hidden">
-          <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
+          <div className="px-5 py-4 border-b border-slate-100 flex flex-wrap items-center justify-between gap-3">
             <div>
               <h2 className="text-sm font-bold text-slate-900">Historical Day-End Cash Drawer Closings</h2>
               <p className="text-xs text-slate-500 mt-0.5">
                 Audit trail of daily cash reconciliation reports signed by Principal
               </p>
             </div>
-            <div className="text-xs text-slate-500">
-              Total <span className="font-bold text-slate-800">{historyList.length}</span> daily reports
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <span className="px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-800 border border-emerald-200 font-bold">
+                Total Closed Cash: ₹{historyList.reduce((s, c) => s + Number(c.system_cash_collected || 0), 0).toLocaleString('en-IN')}
+              </span>
+              <span className="px-2.5 py-1 rounded-lg bg-indigo-50 text-indigo-800 border border-indigo-200 font-bold">
+                Total Online: ₹{historyList.reduce((s, c) => s + Number(c.system_online_collected || 0), 0).toLocaleString('en-IN')}
+              </span>
+              <span className="text-slate-500 ml-1">
+                Total <span className="font-bold text-slate-800">{historyList.length}</span> daily reports
+              </span>
             </div>
           </div>
 
@@ -814,20 +872,37 @@ export function CashDrawerPage({ showToast }) {
                   <span className="font-bold text-slate-900">{selectedDate}</span>
                 </div>
                 <div className="flex justify-between">
+                  <span className="text-slate-500">Expected Cash (Today):</span>
+                  <span className="font-bold text-slate-900">
+                    ₹{expectedDrawerCash.toLocaleString('en-IN')}
+                  </span>
+                </div>
+                <div className="flex justify-between">
                   <span className="text-slate-500">Physical Cash Counted:</span>
                   <span className="font-bold text-slate-900">
-                    ₹{Number(summaryData.closing.physical_cash_counted).toLocaleString('en-IN')}
+                    ₹{countedFromNotes.toLocaleString('en-IN')}
                   </span>
                 </div>
                 <div className="flex justify-between">
                   <span className="text-slate-500">Variance:</span>
-                  <span className="font-bold text-slate-900">
-                    {Number(summaryData.closing.variance) === 0
+                  <span className={`font-bold ${variance === 0 ? 'text-emerald-700' : 'text-rose-700'}`}>
+                    {variance === 0
                       ? 'Balanced (₹0)'
-                      : `₹${summaryData.closing.variance}`}
+                      : variance >= 0
+                      ? `+₹${variance.toLocaleString('en-IN')}`
+                      : `-₹${Math.abs(variance).toLocaleString('en-IN')}`}
                   </span>
                 </div>
               </div>
+
+              {(Number(summaryData.closing.system_cash_collected) !== Number(summaryData.system_cash_collected) ||
+                countedFromNotes !== Number(summaryData.closing.physical_cash_counted)) && (
+                <div className="p-2.5 bg-amber-50 border border-amber-200 rounded-xl text-[11px] text-amber-900">
+                  Note: New receipts or note count changes occurred after last closing submission (Saved system cash: ₹
+                  {Number(summaryData.closing.system_cash_collected).toLocaleString('en-IN')} &rarr; Live: ₹
+                  {Number(summaryData.system_cash_collected).toLocaleString('en-IN')}). Re-submit closing if drawer was recounted.
+                </div>
+              )}
 
               <div>
                 <label className="block text-xs font-bold text-slate-700 mb-1">Principal Name:</label>
@@ -919,35 +994,37 @@ export function CashDrawerPage({ showToast }) {
               {/* Financial Figures */}
               <div className="space-y-1.5 text-xs">
                 <div className="flex justify-between">
-                  <span className="text-slate-600">Opening Drawer Balance:</span>
-                  <span className="font-mono font-bold">₹{Number(summaryData.opening_balance).toLocaleString('en-IN')}</span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-slate-600">Physical Cash Collected (1010):</span>
+                  <span className="text-slate-600">Today&apos;s Physical Cash Collected (1010):</span>
                   <span className="font-mono font-bold text-emerald-700">
                     ₹{Number(summaryData.system_cash_collected).toLocaleString('en-IN')}
                   </span>
                 </div>
                 <div className="flex justify-between">
-                  <span className="text-slate-600">Online / Bank Collected (1020):</span>
+                  <span className="text-slate-600">Today&apos;s Online / Bank Collected (1020):</span>
                   <span className="font-mono font-bold text-indigo-700">
                     ₹{Number(summaryData.system_online_collected || 0).toLocaleString('en-IN')}
                   </span>
                 </div>
                 <div className="flex justify-between border-t border-slate-200 pt-1 font-bold">
-                  <span>Expected Physical Cash in Drawer:</span>
-                  <span className="font-mono">₹{Number(summaryData.expected_drawer_cash).toLocaleString('en-IN')}</span>
+                  <span>Expected Physical Cash (Today):</span>
+                  <span className="font-mono">₹{expectedDrawerCash.toLocaleString('en-IN')}</span>
                 </div>
                 <div className="flex justify-between font-bold">
                   <span>Physical Cash Counted:</span>
                   <span className="font-mono">₹{countedFromNotes.toLocaleString('en-IN')}</span>
                 </div>
                 <div className="flex justify-between border-t border-dashed border-slate-300 pt-1 font-black">
-                  <span>Variance / Discrepancy:</span>
+                  <span>Today&apos;s Variance:</span>
                   <span className={`font-mono ${variance === 0 ? 'text-emerald-700' : 'text-rose-700'}`}>
                     {variance >= 0 ? `+₹${variance}` : `-₹${Math.abs(variance)}`}
                   </span>
                 </div>
+                {Number(summaryData.cumulative_cash_total || 0) > 0 && (
+                  <div className="flex justify-between text-[11px] text-slate-500 pt-1 border-t border-slate-100">
+                    <span>Cumulative Cash Till Date (All Days):</span>
+                    <span className="font-mono font-semibold">₹{Number(summaryData.cumulative_cash_total).toLocaleString('en-IN')}</span>
+                  </div>
+                )}
               </div>
 
               {/* Denominations Breakdown */}
@@ -1025,34 +1102,36 @@ export function CashDrawerPage({ showToast }) {
             </div>
           </div>
 
-          {/* Part 2: Drawer Cash & Online Figures */}
+          {/* Part 2: Today's Drawer Cash & Online Figures */}
           <div className="py-1.5 border-b border-slate-200 text-[9px] space-y-0.5">
             <div className="flex justify-between">
-              <span className="text-slate-600">Opening Balance:</span>
-              <span className="font-mono font-bold">₹{Number(summaryData.opening_balance).toLocaleString('en-IN')}</span>
-            </div>
-            <div className="flex justify-between">
-              <span className="text-slate-600">Cash Collected (1010):</span>
+              <span className="text-slate-600">Today&apos;s Cash (1010):</span>
               <span className="font-mono font-bold text-emerald-700">₹{Number(summaryData.system_cash_collected).toLocaleString('en-IN')}</span>
             </div>
             <div className="flex justify-between">
-              <span className="text-slate-600">Online / Bank (1020):</span>
+              <span className="text-slate-600">Today&apos;s Online (1020):</span>
               <span className="font-mono font-bold text-indigo-700">₹{Number(summaryData.system_online_collected || 0).toLocaleString('en-IN')}</span>
             </div>
             <div className="flex justify-between border-t border-dotted border-slate-300 pt-0.5 font-bold">
-              <span>Expected Physical Cash:</span>
-              <span className="font-mono">₹{Number(summaryData.expected_drawer_cash).toLocaleString('en-IN')}</span>
+              <span>Expected Today:</span>
+              <span className="font-mono">₹{expectedDrawerCash.toLocaleString('en-IN')}</span>
             </div>
             <div className="flex justify-between font-bold">
               <span>Physical Counted:</span>
               <span className="font-mono">₹{countedFromNotes.toLocaleString('en-IN')}</span>
             </div>
             <div className="flex justify-between font-black">
-              <span>Variance:</span>
+              <span>Today&apos;s Variance:</span>
               <span className={`font-mono ${variance === 0 ? 'text-emerald-700' : 'text-rose-700'}`}>
                 {variance >= 0 ? `+₹${variance}` : `-₹${Math.abs(variance)}`}
               </span>
             </div>
+            {Number(summaryData.cumulative_cash_total || 0) > 0 && (
+              <div className="flex justify-between text-[8px] text-slate-500">
+                <span>Cumulative Cash:</span>
+                <span className="font-mono">₹{Number(summaryData.cumulative_cash_total).toLocaleString('en-IN')}</span>
+              </div>
+            )}
           </div>
 
           {/* Part 3: Currency Denominations */}

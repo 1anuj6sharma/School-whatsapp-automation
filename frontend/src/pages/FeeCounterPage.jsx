@@ -31,6 +31,7 @@ import {
 } from 'lucide-react';
 import { api } from '../services/api';
 import { sortClassesAscending } from '../utils/classSort';
+import { ACADEMIC_YEARS, DEFAULT_ACADEMIC_YEAR } from '../utils/academicYears';
 import { getPrintPortalContainer, triggerPortalPrint } from '../utils/printHelper';
 
 // Module-level in-memory cache for Quarter Due & Defaulters List (SWR)
@@ -42,6 +43,8 @@ const defaultersMemoryCache = {
 export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMode = false, onNavigate }) {
   // Sub-tabs: 'counter' | 'defaulters' | 'passbook'
   const [activeTab, setActiveTab] = useState(initialTab);
+  const [academicYear, setAcademicYear] = useState(DEFAULT_ACADEMIC_YEAR);
+  const isTransitionYear = academicYear === '2026-2027' || academicYear.startsWith('2026');
 
   const [searchQuery, setSearchQuery] = useState('');
   const [classes, setClasses] = useState([]);
@@ -164,7 +167,7 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
         student_id: offlineModalStudent.student_id,
         amount: offlineAmount,
         quarter: offlineModalStudent.quarter || selectedQuarter || 'Q3',
-        academic_year: '2026-2027',
+        academic_year: academicYear,
         payment_date: offlineDate,
         payment_mode: offlinePaymentMode,
         receipt_number: offlineReceiptNo.trim() || undefined,
@@ -209,7 +212,7 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
         class_id: defaulterClassId || undefined,
         only_late: onlyLate ? 'true' : 'false',
         search: defaulterSearch.trim() || undefined,
-        academic_year: '2026-2027',
+        academic_year: academicYear,
         page: pageToLoad,
         page_size: pageSizeToLoad,
       });
@@ -238,14 +241,15 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
       setDefaulterPage(1);
       loadDefaulters(1, defaulterPageSize);
     }
-  }, [activeTab, defaulterQuarter, onlyLate, defaulterClassId]);
+  }, [activeTab, academicYear, defaulterQuarter, onlyLate, defaulterClassId]);
 
   const getQuarterCutoff = (quarter) => {
-    if (quarter === 'Q3' || quarter === 'TILL_NOW' || quarter === 'ANNUAL') return '2026-11-10';
-    if (quarter === 'Q4') return '2027-02-10';
-    if (quarter === 'Q1') return '2026-05-10';
-    if (quarter === 'Q2') return '2026-08-10';
-    return '2026-11-10';
+    const baseYear = parseInt((academicYear || '2026-2027').slice(0, 4), 10) || 2026;
+    if (quarter === 'Q1') return `${baseYear}-05-10`;
+    if (quarter === 'Q2') return `${baseYear}-08-10`;
+    if (quarter === 'Q3') return `${baseYear}-11-10`;
+    if (quarter === 'Q4') return `${baseYear + 1}-02-10`;
+    return isTransitionYear ? `${baseYear}-11-10` : `${baseYear}-05-10`;
   };
 
   const handleQuickCollect = (defaulter) => {
@@ -281,7 +285,7 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
     setPassbookData(null);
     setLoadingPassbook(true);
     try {
-      const data = await api.getStudentPassbook(student.id, { academic_year: '2026-2027' });
+      const data = await api.getStudentPassbook(student.id, { academic_year: academicYear });
       setPassbookData(data);
     } catch (err) {
       showToast?.({ type: 'error', title: 'Error', message: 'Failed to load student passbook.' });
@@ -336,6 +340,7 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
       // 1. Search with live quarter breakdown and penalties for searched students
       const defaultersRes = await api.getFeeDefaulters({
         quarter: selectedQuarter,
+        academic_year: academicYear,
         class_id: selectedClassId || undefined,
         search: searchQuery.trim(),
         only_late: false,
@@ -365,7 +370,10 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
           ? await api.getFeeStudents({ search: searchQuery.trim(), class_id: selectedClassId || undefined })
           : await api.getStudents({ search: searchQuery.trim(), class_id: selectedClassId || undefined, limit: 25 });
         const list = res.students || res || [];
-        const arr = Array.isArray(list) ? list : [];
+        const arr = (Array.isArray(list) ? list : []).map((st) => ({
+          ...st,
+          activity_fee_due: st.activity_due || st.activity_fee_due || '0.00',
+        }));
         setStudents(arr);
         if (arr.length === 1) {
           handleSelectStudent(arr[0]);
@@ -403,6 +411,7 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
     try {
       const params = {
         quarter: targetQuarter,
+        academic_year: academicYear,
         waive_penalty: effectiveWaive ? 'true' : 'false',
       };
       if (targetQuarter === 'ACTIVITY' && effectiveActivityId) {
@@ -474,9 +483,9 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
     if (!selectedStudent) return;
     setLoadingDiscount(true);
     try {
-      const info = await api.getAnnualAdvanceDiscount(selectedStudent.id);
+      const info = await api.getAnnualAdvanceDiscount(selectedStudent.id, { academic_year: academicYear });
       setAnnualDiscountInfo(info);
-      setCashAmount(info.grand_total_with_penalty || info.net_payable);
+      setCashAmount(waiveLatePenalty ? info.net_payable : (info.grand_total_with_penalty || info.net_payable));
       setSelectedQuarter('ANNUAL');
       showToast?.({
         type: 'success',
@@ -507,7 +516,7 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
         student_id: selectedStudent.id,
         amount: cashAmount,
         quarter: selectedQuarter,
-        academic_year: '2026-2027',
+        academic_year: academicYear,
         operator_name: 'Fee Counter Operator',
         payment_mode: paymentMode,
         waive_penalty: waiveLatePenalty,
@@ -593,9 +602,9 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
     }
 
     const prompts = {
-      counter: `Clear ALL Cash Counter & OTP Payment Receipts for 2026-2027?\n\nThis will ONLY delete Counter OTP sessions and Cash/Bank payment receipts.\nTuition Billing, Activity Fees, Drawer Closings, Students, and WhatsApp Broadcast data will NOT be touched.`,
-      defaulters: `Clear ALL Quarterly Tuition Dues & Penalties for 2026-2027?\n\nThis will ONLY delete Quarterly Tuition Billing & Late Penalty entries.\nActivity Fees, Counter Receipts, Students, Slabs, and WhatsApp Broadcast data will NOT be touched.`,
-      passbook: `Clear Passbook Ledger for "${passbookStudent?.student_name}"?\n\nThis will ONLY delete fee & payment entries for this student.\nOther students, Fee Slabs, Activities, and WhatsApp Broadcast data will NOT be touched.`,
+      counter: `Clear ALL Cash Counter & OTP Payment Receipts for ${academicYear}?\n\nThis will ONLY delete Counter OTP sessions and Cash/Bank payment receipts.\nTuition Billing, Activity Fees, Drawer Closings, Students, and WhatsApp Broadcast data will NOT be touched.`,
+      defaulters: `Clear ALL Quarterly Tuition Dues & Penalties for ${academicYear}?\n\nThis will ONLY delete Quarterly Tuition Billing & Late Penalty entries.\nActivity Fees, Counter Receipts, Students, Slabs, and WhatsApp Broadcast data will NOT be touched.`,
+      passbook: `Clear Passbook Ledger for "${passbookStudent?.student_name}" (${academicYear})?\n\nThis will ONLY delete fee & payment entries for this student.\nOther students, Fee Slabs, Activities, and WhatsApp Broadcast data will NOT be touched.`,
     };
     if (!window.confirm(prompts[sectionKey])) return;
 
@@ -603,7 +612,7 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
     try {
       const res = await api.clearFeesSectionData({
         section: sectionKey,
-        academic_year: '2026-2027',
+        academic_year: academicYear,
         student_id: targetStudentId,
       });
       defaultersMemoryCache.data = null;
@@ -661,6 +670,33 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <div className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold text-slate-700">
+            <Calendar className="w-3.5 h-3.5 text-emerald-600" />
+            <select
+              value={academicYear}
+              onChange={(e) => {
+                const nextYr = e.target.value;
+                setAcademicYear(nextYr);
+                const nextIsTransition = nextYr === '2026-2027' || nextYr.startsWith('2026');
+                const nextQ = nextIsTransition ? 'Q3' : 'Q1';
+                setSelectedQuarter(nextQ);
+                setDefaulterQuarter('TILL_NOW');
+                defaultersMemoryCache.data = null;
+                if (selectedStudent) {
+                  handleSelectStudent(selectedStudent, nextQ, waiveLatePenalty, '');
+                }
+                if (passbookStudent) {
+                  api.getStudentPassbook(passbookStudent.id, { academic_year: nextYr }).then(setPassbookData).catch(() => {});
+                }
+              }}
+              className="bg-transparent outline-hidden cursor-pointer"
+              title="Select Academic Year"
+            >
+              {ACADEMIC_YEARS.map((y) => (
+                <option key={y} value={y}>{y}</option>
+              ))}
+            </select>
+          </div>
           {activeTab === 'counter' && (
             <button
               type="button"
@@ -1032,6 +1068,7 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
                                 q.status === 'PAID' ? 'bg-emerald-100 text-emerald-800' :
                                 q.status === 'OVERDUE' ? 'bg-red-100 text-red-800' :
                                 q.status === 'PARTIAL' ? 'bg-blue-100 text-blue-800' :
+                                q.status === 'PRE_PORTAL' ? 'bg-slate-100 text-slate-500' :
                                 q.status === 'NOT_BILLED' ? 'bg-slate-100 text-slate-600' :
                                 'bg-amber-100 text-amber-800'
                               }`}>
@@ -1179,17 +1216,35 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
                       }}
                       className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-bold text-slate-800 outline-hidden cursor-pointer"
                     >
-                      <option value="Q3">Q3 Tuition (Oct - Dec) &bull; Current Active Quarter</option>
-                      <option value="TILL_NOW">Till Now Tuition Due (Commenced Quarters Only)</option>
-                      <option value="ANNUAL">Pay Annually (Full Year Tuition: Q3 &amp; Q4)</option>
-                      {(Number(feeSummary?.activity_fee_due || 0) > 0 || (feeSummary?.activity_fees?.items?.length || 0) > 0) && (
-                        <option value="ACTIVITY">
-                          Activity &amp; Event Fees Only (₹{Number(feeSummary?.activity_fee_due || 0).toLocaleString('en-IN')} Due)
-                        </option>
+                      {isTransitionYear ? (
+                        <>
+                          <option value="Q3">Q3 Tuition (Oct - Dec) &bull; Active Quarter</option>
+                          <option value="TILL_NOW">Till Now Tuition Due (Remaining Quarters: Q3+)</option>
+                          <option value="ANNUAL">Pay Annually (2026-27 Remaining: Q3 &amp; Q4)</option>
+                          {(Number(feeSummary?.activity_fee_due || 0) > 0 || (feeSummary?.activity_fees?.items?.length || 0) > 0) && (
+                            <option value="ACTIVITY">
+                              Activity &amp; Event Fees Only (₹{Number(feeSummary?.activity_fee_due || 0).toLocaleString('en-IN')} Due)
+                            </option>
+                          )}
+                          <option value="Q4">Q4 Tuition (Jan - Mar)</option>
+                          <option value="Q1">Q1 Tuition (Apr - Jun) &bull; Pre-Portal Legacy</option>
+                          <option value="Q2">Q2 Tuition (Jul - Sep) &bull; Pre-Portal Legacy</option>
+                        </>
+                      ) : (
+                        <>
+                          <option value="Q1">Q1 Tuition (Apr - Jun) &bull; Cutoff 10-May</option>
+                          <option value="Q2">Q2 Tuition (Jul - Sep) &bull; Cutoff 10-Aug</option>
+                          <option value="Q3">Q3 Tuition (Oct - Dec) &bull; Cutoff 10-Nov</option>
+                          <option value="Q4">Q4 Tuition (Jan - Mar) &bull; Cutoff 10-Feb</option>
+                          <option value="TILL_NOW">Till Now Tuition Due (Commenced Quarters Only)</option>
+                          <option value="ANNUAL">Pay Annually (All 4 Quarters: Q1 to Q4)</option>
+                          {(Number(feeSummary?.activity_fee_due || 0) > 0 || (feeSummary?.activity_fees?.items?.length || 0) > 0) && (
+                            <option value="ACTIVITY">
+                              Activity &amp; Event Fees Only (₹{Number(feeSummary?.activity_fee_due || 0).toLocaleString('en-IN')} Due)
+                            </option>
+                          )}
+                        </>
                       )}
-                      <option value="Q4">Q4 Tuition (Jan - Mar)</option>
-                      <option value="Q1">Q1 Tuition (Apr - Jun) &bull; Pre-Portal Legacy</option>
-                      <option value="Q2">Q2 Tuition (Jul - Sep) &bull; Pre-Portal Legacy</option>
                     </select>
                   </div>
 
@@ -1427,12 +1482,25 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
                 onChange={(e) => setDefaulterQuarter(e.target.value)}
                 className="px-3 py-1.5 bg-white border border-slate-200 rounded-lg text-xs font-bold text-slate-800 outline-hidden cursor-pointer"
               >
-                <option value="TILL_NOW">Till Now Due (All Commenced to Date) &bull; Default</option>
-                <option value="ANNUAL">Annual Fee (Full Year / All Quarters)</option>
-                <option value="Q3">Q3 (Oct - Dec) &bull; Portal Active (Cutoff 10-Nov)</option>
-                <option value="Q4">Q4 (Jan - Mar) &bull; Cutoff 10-Feb</option>
-                <option value="Q1">Q1 (Apr - Jun) &bull; Pre-Portal Legacy</option>
-                <option value="Q2">Q2 (Jul - Sep) &bull; Pre-Portal Legacy</option>
+                <option value="TILL_NOW">Till Now Due (Commenced to Date) &bull; Default</option>
+                <option value="ANNUAL">
+                  {isTransitionYear ? 'Annual Fee (2026-27 Remaining: Q3 & Q4)' : 'Annual Fee (Full Year: All 4 Quarters)'}
+                </option>
+                {isTransitionYear ? (
+                  <>
+                    <option value="Q3">Q3 (Oct - Dec) &bull; Portal Active (Cutoff 10-Nov)</option>
+                    <option value="Q4">Q4 (Jan - Mar) &bull; Cutoff 10-Feb</option>
+                    <option value="Q1">Q1 (Apr - Jun) &bull; Pre-Portal Legacy</option>
+                    <option value="Q2">Q2 (Jul - Sep) &bull; Pre-Portal Legacy</option>
+                  </>
+                ) : (
+                  <>
+                    <option value="Q1">Q1 (Apr - Jun) &bull; Cutoff 10-May</option>
+                    <option value="Q2">Q2 (Jul - Sep) &bull; Cutoff 10-Aug</option>
+                    <option value="Q3">Q3 (Oct - Dec) &bull; Cutoff 10-Nov</option>
+                    <option value="Q4">Q4 (Jan - Mar) &bull; Cutoff 10-Feb</option>
+                  </>
+                )}
               </select>
             </div>
 

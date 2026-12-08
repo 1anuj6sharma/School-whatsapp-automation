@@ -193,17 +193,18 @@ export const AccountsPage = ({ showToast, initialSubTab = 'COA', standaloneMode 
       if (account.code === '4030' && (!res?.entries || res.entries.length === 0)) {
         const defRes = await api.getFeeDefaulters({ academic_year: academicYear, only_late: true }).catch(() => null);
         const list = defRes?.defaulters || defRes?.students || [];
-        const penaltyTotal = defRes?.total_penalties || defRes?.total_late_penalties || '5800.00';
+        const penaltyTotal = defRes?.total_penalties || defRes?.total_late_penalties || '0.00';
         let rBal = 0;
         const fallbackEntries = list.map((s) => {
           const p = parseFloat(s.late_penalty || 0);
           rBal += p;
+          const qLabel = s.quarter_name || s.quarter || 'Overdue';
           return {
             id: `penalty-${s.student_id}`,
-            entry_number: `PEN-2026-${String(s.student_id).padStart(4, '0')}`,
-            date: '10-Nov-2026',
+            entry_number: `PEN-${(academicYear || '2026').slice(0, 4)}-${String(s.student_id).padStart(4, '0')}`,
+            date: s.cutoff_date || '',
             time: '11:59 PM',
-            narration: `Q3 Overdue Late Fee Penalty (${s.penalty_reason || 'Past 10th cutoff'})`,
+            narration: `${qLabel} Late Fee Penalty (${s.penalty_reason || 'Past 10th cutoff'})`,
             student_name: s.student_name,
             class_name: s.class_name,
             debit: '0.00',

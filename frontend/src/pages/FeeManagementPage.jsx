@@ -65,7 +65,7 @@ export function FeeManagementPage({ showToast, initialTab = 'slabs', standaloneM
 
   // Fee Students State (Accounts Roster)
   const [feeStudents, setFeeStudents] = useState([]);
-  const [loadingStudents, setLoadingStudents] = useState(false);
+  const [loadingStudents, setLoadingStudents] = useState(true);
   const [studentSearch, setStudentSearch] = useState('');
   const [studentClassId, setStudentClassId] = useState('');
   const [studentPage, setStudentPage] = useState(1);
@@ -456,7 +456,11 @@ export function FeeManagementPage({ showToast, initialTab = 'slabs', standaloneM
   };
 
   const handlePostQuarterlyFees = async () => {
-    const qLabel = selectedQuarterToBill === 'ALL' ? 'All Active Quarters (Q3 & Q4)' : selectedQuarterToBill;
+    const isTransitionYear = academicYear === '2026-2027' || academicYear.startsWith('2026');
+    const qLabel =
+      selectedQuarterToBill === 'ALL'
+        ? (isTransitionYear ? 'Remaining Active Quarters (Q3 & Q4)' : 'All 4 Quarters (Q1 to Q4)')
+        : selectedQuarterToBill;
     if (!window.confirm(`Post double-entry tuition fee billing for ${qLabel} (${academicYear})?`)) {
       return;
     }
@@ -693,12 +697,24 @@ export function FeeManagementPage({ showToast, initialTab = 'slabs', standaloneM
               onChange={(e) => setSelectedQuarterToBill(e.target.value)}
               className="px-3 py-2 bg-white border border-teal-300 rounded-xl text-xs font-bold text-slate-800 outline-hidden cursor-pointer"
             >
-              <option value="ALL">All Active Quarters (Oct - Mar: Q3 &amp; Q4) • Recommended</option>
-              <option value="Q3">Q3 (Oct - Dec) • Portal Launch Quarter (Cutoff 10-Nov)</option>
-              <option value="Q4">Q4 (Jan - Mar) • Cutoff 10-Feb</option>
-              <option value="ALL_YEAR">All 4 Quarters (Full Year: Q1 to Q4)</option>
-              <option value="Q1">Q1 (Apr - Jun) • Pre-Portal Legacy</option>
-              <option value="Q2">Q2 (Jul - Sep) • Pre-Portal Legacy</option>
+              {academicYear === '2026-2027' || academicYear.startsWith('2026') ? (
+                <>
+                  <option value="ALL">Remaining Active Quarters (Oct - Mar: Q3 &amp; Q4) &bull; Recommended</option>
+                  <option value="Q3">Q3 (Oct - Dec) &bull; Portal Launch Quarter (Cutoff 10-Nov)</option>
+                  <option value="Q4">Q4 (Jan - Mar) &bull; Cutoff 10-Feb</option>
+                  <option value="ALL_YEAR">All 4 Quarters (Full Year: Q1 to Q4)</option>
+                  <option value="Q1">Q1 (Apr - Jun) &bull; Pre-Portal Legacy</option>
+                  <option value="Q2">Q2 (Jul - Sep) &bull; Pre-Portal Legacy</option>
+                </>
+              ) : (
+                <>
+                  <option value="ALL">All 4 Quarters (Full Year: Q1 to Q4) &bull; Recommended</option>
+                  <option value="Q1">Q1 (Apr - Jun) &bull; Cutoff 10-May</option>
+                  <option value="Q2">Q2 (Jul - Sep) &bull; Cutoff 10-Aug</option>
+                  <option value="Q3">Q3 (Oct - Dec) &bull; Cutoff 10-Nov</option>
+                  <option value="Q4">Q4 (Jan - Mar) &bull; Cutoff 10-Feb</option>
+                </>
+              )}
             </select>
 
             <button
@@ -1197,12 +1213,24 @@ export function FeeManagementPage({ showToast, initialTab = 'slabs', standaloneM
                 onChange={(e) => setSelectedQuarterToBill(e.target.value)}
                 className="px-3 py-2.5 bg-white border border-teal-300 rounded-xl text-xs font-bold text-slate-800 outline-hidden cursor-pointer"
               >
-                <option value="ALL">All Active Quarters (Oct - Mar: Q3 &amp; Q4) • Recommended</option>
-                <option value="Q3">Q3 (Oct - Dec) • Portal Launch Quarter (Cutoff 10-Nov)</option>
-                <option value="Q4">Q4 (Jan - Mar) • Cutoff 10-Feb</option>
-                <option value="ALL_YEAR">All 4 Quarters (Full Year: Q1 to Q4)</option>
-                <option value="Q1">Q1 (Apr - Jun) • Pre-Portal Legacy</option>
-                <option value="Q2">Q2 (Jul - Sep) • Pre-Portal Legacy</option>
+                {academicYear === '2026-2027' || academicYear.startsWith('2026') ? (
+                  <>
+                    <option value="ALL">Remaining Active Quarters (Oct - Mar: Q3 &amp; Q4) &bull; Recommended</option>
+                    <option value="Q3">Q3 (Oct - Dec) &bull; Portal Launch Quarter (Cutoff 10-Nov)</option>
+                    <option value="Q4">Q4 (Jan - Mar) &bull; Cutoff 10-Feb</option>
+                    <option value="ALL_YEAR">All 4 Quarters (Full Year: Q1 to Q4)</option>
+                    <option value="Q1">Q1 (Apr - Jun) &bull; Pre-Portal Legacy</option>
+                    <option value="Q2">Q2 (Jul - Sep) &bull; Pre-Portal Legacy</option>
+                  </>
+                ) : (
+                  <>
+                    <option value="ALL">All 4 Quarters (Full Year: Q1 to Q4) &bull; Recommended</option>
+                    <option value="Q1">Q1 (Apr - Jun) &bull; Cutoff 10-May</option>
+                    <option value="Q2">Q2 (Jul - Sep) &bull; Cutoff 10-Aug</option>
+                    <option value="Q3">Q3 (Oct - Dec) &bull; Cutoff 10-Nov</option>
+                    <option value="Q4">Q4 (Jan - Mar) &bull; Cutoff 10-Feb</option>
+                  </>
+                )}
               </select>
 
               <button
@@ -1232,7 +1260,11 @@ export function FeeManagementPage({ showToast, initialTab = 'slabs', standaloneM
                 <Layers className="w-4 h-4 text-teal-600" />
                 <span>Configured Fee Slabs</span>
               </div>
-              <p className="text-xl font-bold text-slate-900 mt-1">{slabs.length}</p>
+              {loading ? (
+                <div className="h-7 w-16 bg-slate-200 animate-pulse rounded mt-1" />
+              ) : (
+                <p className="text-xl font-bold text-slate-900 mt-1">{slabs.length}</p>
+              )}
               <p className="text-[11px] text-slate-400 mt-0.5">Slabs active for {academicYear}</p>
             </div>
 
@@ -1241,7 +1273,11 @@ export function FeeManagementPage({ showToast, initialTab = 'slabs', standaloneM
                 <GraduationCap className="w-4 h-4 text-emerald-600" />
                 <span>Classes Covered</span>
               </div>
-              <p className="text-xl font-bold text-slate-900 mt-1">{classes.length}</p>
+              {loading ? (
+                <div className="h-7 w-16 bg-emerald-100 animate-pulse rounded mt-1" />
+              ) : (
+                <p className="text-xl font-bold text-slate-900 mt-1">{classes.length}</p>
+              )}
               <p className="text-[11px] text-slate-400 mt-0.5">Academic class sections</p>
             </div>
 
@@ -1250,7 +1286,11 @@ export function FeeManagementPage({ showToast, initialTab = 'slabs', standaloneM
                 <Users className="w-4 h-4 text-indigo-600" />
                 <span>Enrolled Fee Students</span>
               </div>
-              <p className="text-xl font-bold text-slate-900 mt-1">{feeStudents.length}</p>
+              {loadingStudents ? (
+                <div className="h-7 w-16 bg-indigo-100 animate-pulse rounded mt-1" />
+              ) : (
+                <p className="text-xl font-bold text-slate-900 mt-1">{feeStudents.length}</p>
+              )}
               <p className="text-[11px] text-slate-400 mt-0.5">Eligible student sub-ledgers</p>
             </div>
           </div>

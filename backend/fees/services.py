@@ -669,7 +669,7 @@ def calculate_late_penalty(student_id, quarter="Q1", academic_year="2026-2027", 
     return breakdown["total_penalty"], breakdown["penalty_reason"]
 
 
-def get_all_students_quarterly_defaulters(academic_year="2026-2027", class_id=None, search=None, only_late=False, quarter="ALL", as_of_date=None, page=None, page_size=25):
+def get_all_students_quarterly_defaulters(academic_year="2026-2027", class_id=None, search=None, only_late=False, quarter="ALL", as_of_date=None, page=None, page_size=25, class_name=None, section=None):
     """
     High-Performance Bulk Defaulters Query:
     Replaces N+1 query loop (which caused 504 Gateway Timeout) with exactly 3 bulk queries!
@@ -694,6 +694,10 @@ def get_all_students_quarterly_defaulters(academic_year="2026-2027", class_id=No
     students_qs = Student.objects.select_related("fee_class")
     if class_id:
         students_qs = students_qs.filter(fee_class_id=class_id)
+    if class_name:
+        students_qs = students_qs.filter(fee_class__name__iexact=str(class_name).strip())
+    if section:
+        students_qs = students_qs.filter(fee_class__section__iexact=str(section).strip())
     if search:
         students_qs = students_qs.filter(
             Q(student_name__icontains=search) |
@@ -901,7 +905,9 @@ def get_all_students_quarterly_defaulters(academic_year="2026-2027", class_id=No
             item["penalty"] = str(item["penalty"])
             del item["cutoff"]
 
-        cls_name = f"{st.fee_class.name} - {st.fee_class.section}" if st.fee_class and st.fee_class.section else (st.fee_class.name if st.fee_class else "N/A")
+        cls_only = st.fee_class.name if st.fee_class else "N/A"
+        cls_section = st.fee_class.section if (st.fee_class and st.fee_class.section) else ""
+        cls_name = f"{cls_only} - {cls_section}" if cls_section else cls_only
 
         if quarter in ("Q1", "Q2", "Q3", "Q4"):
             target = next((item for item in st_quarters if item["quarter"] == quarter), None)
@@ -927,6 +933,8 @@ def get_all_students_quarterly_defaulters(academic_year="2026-2027", class_id=No
                 "parent_name": st.parent_name or "",
                 "whatsapp_number": st.whatsapp_number or "",
                 "class_name": cls_name,
+                "fee_class_name": cls_only,
+                "section": cls_section,
                 "quarter": quarter,
                 "quarter_name": target["name"],
                 "cutoff_date": target["cutoff_date"],
@@ -950,6 +958,8 @@ def get_all_students_quarterly_defaulters(academic_year="2026-2027", class_id=No
                 "parent_name": st.parent_name or "",
                 "whatsapp_number": st.whatsapp_number or "",
                 "class_name": cls_name,
+                "fee_class_name": cls_only,
+                "section": cls_section,
                 "quarter": "ACTIVITY",
                 "quarter_name": "Activity & Event Fees",
                 "cutoff_date": "",
@@ -982,6 +992,8 @@ def get_all_students_quarterly_defaulters(academic_year="2026-2027", class_id=No
                 "parent_name": st.parent_name or "",
                 "whatsapp_number": st.whatsapp_number or "",
                 "class_name": cls_name,
+                "fee_class_name": cls_only,
+                "section": cls_section,
                 "quarter": "ANNUAL",
                 "quarter_name": "Annual Tuition Fee (Full Year)",
                 "cutoff_date": "",
@@ -1016,6 +1028,8 @@ def get_all_students_quarterly_defaulters(academic_year="2026-2027", class_id=No
                 "parent_name": st.parent_name or "",
                 "whatsapp_number": st.whatsapp_number or "",
                 "class_name": cls_name,
+                "fee_class_name": cls_only,
+                "section": cls_section,
                 "quarter": "TILL_NOW",
                 "quarter_name": "Till Now Tuition Due (All Commenced Quarters)",
                 "cutoff_date": "",
@@ -1178,7 +1192,7 @@ def sync_students_fees_due(academic_year="2026-2027"):
 def generate_counter_payment_otp(
     student_id, amount, operator_name="Operator", quarter="Q1", academic_year="2026-2027",
     payment_date=None, waive_penalty=False, is_annual_advance=False, discount_amount=Decimal("0.00"),
-    gross_amount=None, payment_mode="CASH", activity_fee_id=None
+    gross_amount=None, payment_mode="CASH", activity_fee_id=None, note=""
 ):
     """
     Step 1 of Anti-Fraud Counter Collection:
@@ -1222,6 +1236,7 @@ def generate_counter_payment_otp(
         academic_year=academic_year,
         otp_expires_at=expires_at,
         collected_by=collected_by_str,
+        note=(note or "").strip(),
         status="PENDING",
     )
 
@@ -1254,7 +1269,7 @@ def _resolve_target_due_and_penalty(breakdown, quarter, waive_penalty=False):
     return base, pen
 
 
-def verify_counter_payment_otp_and_commit(session_id, input_otp, operator_name="Operator", payment_date=None, waive_penalty=None, payment_mode=None):
+def verify_counter_payment_otp_and_commit(session_id, input_otp, operator_name="Operator", payment_date=None, waive_penalty=None, payment_mode=None, note=None):
     """
     Step 2 of Anti-Fraud Counter Collection:
     Validates the OTP entered by staff and commits Double-Entry Journal Entry:
@@ -1416,6 +1431,8 @@ def verify_counter_payment_otp_and_commit(session_id, input_otp, operator_name="
         session.status = "VERIFIED"
         session.receipt_number = receipt_number
         session.journal_entry = entry
+        if note is not None and str(note).strip():
+            session.note = str(note).strip()
         session.save()
 
     return session, receipt_number
@@ -1557,7 +1574,7 @@ def record_offline_direct_payment(
             discount_amount=discount_dec,
             is_annual_advance=bool(is_annual_advance),
             payment_mode="ONLINE" if is_online_offline else "CASH",
-            otp_code="OFFLINE",
+            otp_code="NO-OTP",
             parent_phone=student.whatsapp_number or "",
             quarter=quarter,
             academic_year=academic_year,

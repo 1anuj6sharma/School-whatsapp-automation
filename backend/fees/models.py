@@ -255,6 +255,7 @@ class FeePaymentSession(models.Model):
         help_text="Specific Activity / Event fee paid in this session (if any)"
     )
     collected_by = models.CharField(max_length=150, default="Operator")
+    note = models.TextField(blank=True, default="", help_text="Optional operator note (e.g., UPI/Online transaction ref)")
     journal_entry = models.ForeignKey(
         JournalEntry, on_delete=models.SET_NULL, null=True, blank=True, related_name="payment_session"
     )

@@ -30,6 +30,7 @@ import {
 } from 'lucide-react';
 import { api } from '../services/api';
 import { ACADEMIC_YEARS } from '../utils/academicYears';
+import { OnlineNoteModal } from '../components/OnlineNoteModal';
 
 // Module-level in-memory cache for Stale-While-Revalidate (persists across navigation)
 const coaMemoryCache = {
@@ -65,6 +66,7 @@ export const AccountsPage = ({ showToast, initialSubTab = 'COA', standaloneMode 
   const [selectedStudentPassbook, setSelectedStudentPassbook] = useState(null);
   const [studentPassbookData, setStudentPassbookData] = useState(null);
   const [loadingStudentPassbook, setLoadingStudentPassbook] = useState(false);
+  const [selectedOnlineNoteEntry, setSelectedOnlineNoteEntry] = useState(null);
   const [clearingSection, setClearingSection] = useState(false);
   const [syncingClasses, setSyncingClasses] = useState(false);
 
@@ -574,11 +576,10 @@ export const AccountsPage = ({ showToast, initialSubTab = 'COA', standaloneMode 
           <div className="flex items-center gap-1.5 bg-slate-100/80 p-1 rounded-xl">
             <button
               onClick={() => setActiveSubTab('COA')}
-              className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center gap-2 ${
-                activeSubTab === 'COA'
-                  ? 'bg-white text-slate-900 shadow-2xs border border-slate-200/60'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
+              className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center gap-2 ${activeSubTab === 'COA'
+                ? 'bg-white text-slate-900 shadow-2xs border border-slate-200/60'
+                : 'text-slate-600 hover:text-slate-900'
+                }`}
             >
               <BookOpen className="w-3.5 h-3.5 text-emerald-600" />
               Chart of Accounts (COA)
@@ -593,11 +594,10 @@ export const AccountsPage = ({ showToast, initialSubTab = 'COA', standaloneMode 
 
             <button
               onClick={() => setActiveSubTab('JOURNAL')}
-              className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center gap-2 ${
-                activeSubTab === 'JOURNAL'
-                  ? 'bg-white text-slate-900 shadow-2xs border border-slate-200/60'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
+              className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center gap-2 ${activeSubTab === 'JOURNAL'
+                ? 'bg-white text-slate-900 shadow-2xs border border-slate-200/60'
+                : 'text-slate-600 hover:text-slate-900'
+                }`}
             >
               <Receipt className="w-3.5 h-3.5 text-sky-600" />
               General Journal (Audit Log)
@@ -614,11 +614,10 @@ export const AccountsPage = ({ showToast, initialSubTab = 'COA', standaloneMode 
               <>
                 <button
                   onClick={() => setActiveSubTab('STUDENTS')}
-                  className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center gap-2 ${
-                    activeSubTab === 'STUDENTS'
-                      ? 'bg-white text-slate-900 shadow-2xs border border-slate-200/60'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
+                  className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center gap-2 ${activeSubTab === 'STUDENTS'
+                    ? 'bg-white text-slate-900 shadow-2xs border border-slate-200/60'
+                    : 'text-slate-600 hover:text-slate-900'
+                    }`}
                 >
                   <Users className="w-3.5 h-3.5 text-indigo-600" />
                   Fee Students Ledger Roster
@@ -629,11 +628,10 @@ export const AccountsPage = ({ showToast, initialSubTab = 'COA', standaloneMode 
 
                 <button
                   onClick={() => setActiveSubTab('CLASSES')}
-                  className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center gap-2 ${
-                    activeSubTab === 'CLASSES'
-                      ? 'bg-white text-slate-900 shadow-2xs border border-slate-200/60'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
+                  className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center gap-2 ${activeSubTab === 'CLASSES'
+                    ? 'bg-white text-slate-900 shadow-2xs border border-slate-200/60'
+                    : 'text-slate-600 hover:text-slate-900'
+                    }`}
                 >
                   <GraduationCap className="w-3.5 h-3.5 text-amber-600" />
                   Fee Classes
@@ -662,11 +660,10 @@ export const AccountsPage = ({ showToast, initialSubTab = 'COA', standaloneMode 
           {activeSubTab === 'COA' && (
             <button
               onClick={() => setShowOnlyStandard(!showOnlyStandard)}
-              className={`px-3 py-1.5 rounded-xl text-xs font-medium border transition-colors cursor-pointer ${
-                showOnlyStandard
-                  ? 'bg-emerald-50 text-emerald-800 border-emerald-200 font-semibold'
-                  : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
-              }`}
+              className={`px-3 py-1.5 rounded-xl text-xs font-medium border transition-colors cursor-pointer ${showOnlyStandard
+                ? 'bg-emerald-50 text-emerald-800 border-emerald-200 font-semibold'
+                : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+                }`}
             >
               {showOnlyStandard ? 'Standard COA Only' : 'Showing All Sub-ledgers'}
             </button>
@@ -755,15 +752,14 @@ export const AccountsPage = ({ showToast, initialSubTab = 'COA', standaloneMode 
                         </td>
                         <td className="py-3.5 px-4">
                           <span
-                            className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold border ${
-                              acc.type_label === 'Asset'
-                                ? 'bg-sky-50 text-sky-700 border-sky-200'
-                                : acc.type_label === 'Income'
+                            className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold border ${acc.type_label === 'Asset'
+                              ? 'bg-sky-50 text-sky-700 border-sky-200'
+                              : acc.type_label === 'Income'
                                 ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
                                 : acc.type_label === 'Contra-Income'
-                                ? 'bg-amber-50 text-amber-700 border-amber-200'
-                                : 'bg-slate-50 text-slate-700 border-slate-200'
-                            }`}
+                                  ? 'bg-amber-50 text-amber-700 border-amber-200'
+                                  : 'bg-slate-50 text-slate-700 border-slate-200'
+                              }`}
                           >
                             {acc.type_label || acc.account_type}
                           </span>
@@ -1225,8 +1221,14 @@ export const AccountsPage = ({ showToast, initialSubTab = 'COA', standaloneMode 
       {/* MODAL 1: ACCOUNT DETAILS & GENERAL LEDGER POSTINGS */}
       {/* ═════════════════════════════════════════════════════════════════════════ */}
       {selectedAccount && (
-        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-4xl w-full max-h-[90vh] flex flex-col shadow-2xl border border-slate-200 overflow-hidden animate-in fade-in zoom-in-95 duration-150">
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-6"
+          onClick={() => setSelectedAccount(null)}
+        >
+          <div
+            className="bg-white rounded-2xl max-w-6xl w-full max-h-[92vh] flex flex-col shadow-2xl border border-slate-200 overflow-hidden animate-in fade-in zoom-in-95 duration-150"
+            onClick={(e) => e.stopPropagation()}
+          >
             {/* Header */}
             <div className="px-6 py-5 bg-gradient-to-r from-slate-900 to-slate-800 text-white flex items-center justify-between">
               <div className="flex items-center gap-3">
@@ -1299,50 +1301,68 @@ export const AccountsPage = ({ showToast, initialSubTab = 'COA', standaloneMode 
                   <p className="text-xs font-medium">No ledger postings recorded for this account yet.</p>
                 </div>
               ) : (
-                <div className="overflow-x-auto border border-slate-200 rounded-xl">
+                <div className="overflow-x-auto max-h-[48vh] overflow-y-auto border border-slate-200 rounded-xl shadow-2xs">
                   <table className="w-full text-left text-xs border-collapse">
-                    <thead>
-                      <tr className="bg-slate-100 font-bold text-slate-700 text-[11px] uppercase border-b border-slate-200">
-                        <th className="py-2.5 px-3 w-28">Date</th>
-                        <th className="py-2.5 px-3 w-32">Entry No</th>
-                        <th className="py-2.5 px-3">Narration</th>
-                        <th className="py-2.5 px-3 w-28">Ref Type</th>
-                        <th className="py-2.5 px-3 text-right w-24">Debit (Dr)</th>
-                        <th className="py-2.5 px-3 text-right w-24">Credit (Cr)</th>
-                        <th className="py-2.5 px-3 text-right w-28">Balance</th>
+                    <thead className="sticky top-0 z-10 bg-slate-100 shadow-[0_1px_0_0_#e2e8f0]">
+                      <tr className="font-bold text-slate-700 text-[11px] uppercase">
+                        <th className="py-3 px-3.5 whitespace-nowrap">Date</th>
+                        <th className="py-3 px-3.5 whitespace-nowrap">Entry No</th>
+                        <th className="py-3 px-3.5 min-w-[240px]">Narration</th>
+                        <th className="py-3 px-3.5 whitespace-nowrap">Ref Type</th>
+                        <th className="py-3 px-3.5 text-right whitespace-nowrap">Debit (Dr)</th>
+                        <th className="py-3 px-3.5 text-right whitespace-nowrap">Credit (Cr)</th>
+                        <th className="py-3 px-3.5 text-right whitespace-nowrap">Balance</th>
+                        {selectedAccount?.code === '1020' && (
+                          <th className="py-3 px-3.5 min-w-[160px]">Note</th>
+                        )}
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-slate-100">
-                      {accountDetailsData.entries.map((entry) => (
-                        <tr key={entry.id} className="hover:bg-slate-50 transition-colors">
-                          <td className="py-2.5 px-3 text-slate-600 font-mono text-[11px]">
-                            {entry.date}
+                    <tbody className="divide-y divide-slate-100 bg-white">
+                      {accountDetailsData.entries.map((entry, idx) => (
+                        <tr
+                          key={entry.id}
+                          className={`transition-colors hover:bg-emerald-50/40 ${idx % 2 === 1 ? 'bg-slate-50/40' : ''}`}
+                        >
+                          <td className="py-3 px-3.5 text-slate-600 font-mono text-[11px] whitespace-nowrap align-top">
+                            <div>{entry.date}</div>
+                            {entry.time && <div className="text-[10px] text-slate-400">{entry.time}</div>}
                           </td>
-                          <td className="py-2.5 px-3 font-mono font-bold text-emerald-700 text-[11px]">
+                          <td className="py-3 px-3.5 font-mono font-bold text-emerald-700 text-[11px] whitespace-nowrap align-top">
                             {entry.entry_number}
                           </td>
-                          <td className="py-2.5 px-3 text-slate-800">
-                            {entry.narration}
+                          <td className="py-3 px-3.5 text-slate-800 align-top leading-relaxed">
+                            <div className="font-medium">{entry.narration}</div>
                             {entry.student_name && (
-                              <span className="block text-[10px] text-slate-500 mt-0.5">
-                                Student: {entry.student_name} ({entry.class_name})
+                              <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-slate-600 bg-slate-100 px-2 py-0.5 rounded-md mt-1">
+                                Student: {entry.student_name}{entry.class_name ? ` (${entry.class_name})` : ''}
                               </span>
                             )}
                           </td>
-                          <td className="py-2.5 px-3">
-                            <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-slate-100 text-slate-700">
+                          <td className="py-3 px-3.5 whitespace-nowrap align-top">
+                            <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-slate-100 text-slate-700 border border-slate-200">
                               {entry.reference_type}
                             </span>
                           </td>
-                          <td className="py-2.5 px-3 text-right font-mono text-emerald-700 font-semibold">
+                          <td className="py-3 px-3.5 text-right font-mono text-emerald-700 font-semibold whitespace-nowrap align-top">
                             {parseFloat(entry.debit) > 0 ? formatINR(entry.debit) : '—'}
                           </td>
-                          <td className="py-2.5 px-3 text-right font-mono text-rose-700 font-semibold">
+                          <td className="py-3 px-3.5 text-right font-mono text-rose-700 font-semibold whitespace-nowrap align-top">
                             {parseFloat(entry.credit) > 0 ? formatINR(entry.credit) : '—'}
                           </td>
-                          <td className="py-2.5 px-3 text-right font-mono font-bold text-slate-900">
+                          <td className="py-3 px-3.5 text-right font-mono font-bold text-slate-900 whitespace-nowrap align-top">
                             {formatINR(entry.running_balance)}
                           </td>
+                          {selectedAccount?.code === '1020' && (
+                            <td className="py-3 px-3.5 text-[11px] align-top">
+                              {entry.note ? (
+                                <span className="inline-block px-2 py-1 rounded-lg bg-indigo-50 text-indigo-800 border border-indigo-200 font-medium break-words">
+                                  {entry.note}
+                                </span>
+                              ) : (
+                                <span className="text-slate-400 italic">No note</span>
+                              )}
+                            </td>
+                          )}
                         </tr>
                       ))}
                     </tbody>
@@ -1404,8 +1424,14 @@ export const AccountsPage = ({ showToast, initialSubTab = 'COA', standaloneMode 
       {/* MODAL 2: JOURNAL ENTRY VOUCHER VIEW DETAILS */}
       {/* ═════════════════════════════════════════════════════════════════════════ */}
       {selectedJournalEntry && (
-        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-3xl w-full max-h-[90vh] flex flex-col shadow-2xl border border-slate-200 overflow-hidden animate-in fade-in zoom-in-95 duration-150">
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-6"
+          onClick={() => setSelectedJournalEntry(null)}
+        >
+          <div
+            className="bg-white rounded-2xl max-w-4xl w-full max-h-[92vh] flex flex-col shadow-2xl border border-slate-200 overflow-hidden animate-in fade-in zoom-in-95 duration-150"
+            onClick={(e) => e.stopPropagation()}
+          >
             {/* Header */}
             <div className="px-6 py-5 bg-gradient-to-r from-slate-900 to-slate-800 text-white flex items-center justify-between">
               <div className="flex items-center gap-3">
@@ -1627,6 +1653,16 @@ export const AccountsPage = ({ showToast, initialSubTab = 'COA', standaloneMode 
                                 </td>
                                 <td className="py-2.5 px-3 text-slate-800">
                                   <div className="font-medium">{row.particulars || row.description || '—'}</div>
+                                  {row.type === 'PAYMENT' && (row.is_online || String(row.payment_mode || '').toLowerCase().includes('online')) && (
+                                    <button
+                                      type="button"
+                                      onClick={() => setSelectedOnlineNoteEntry(row)}
+                                      className="mt-1 inline-flex items-center gap-1 px-2 py-0.5 rounded bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 text-[10px] font-bold cursor-pointer transition-colors"
+                                    >
+                                      <FileText className="w-2.5 h-2.5" />
+                                      <span>Note</span>
+                                    </button>
+                                  )}
                                   {row.type === 'ACTIVITY_FEE' && (
                                     <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-bold bg-purple-50 text-purple-700 border border-purple-200 mt-0.5">
                                       Activity Fee
@@ -1674,6 +1710,11 @@ export const AccountsPage = ({ showToast, initialSubTab = 'COA', standaloneMode 
           </div>
         </div>
       )}
+
+      <OnlineNoteModal
+        entry={selectedOnlineNoteEntry}
+        onClose={() => setSelectedOnlineNoteEntry(null)}
+      />
     </div>
   );
 };

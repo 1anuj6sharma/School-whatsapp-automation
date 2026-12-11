@@ -197,6 +197,8 @@ class ActivityFeeSerializer(serializers.ModelSerializer):
                 "id": st.id,
                 "student_name": st.student_name,
                 "class_id": st.fee_class_id,
+                "fee_class_name": st.fee_class.name if st.fee_class else "General",
+                "section": st.fee_class.section if (st.fee_class and st.fee_class.section) else "",
                 "class_name": (
                     f"{st.fee_class.name} ({st.fee_class.section})"
                     if (st.fee_class and st.fee_class.section)

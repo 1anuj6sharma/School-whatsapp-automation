@@ -743,6 +743,46 @@ export const api = {
     return handleResponse(res);
   },
 
+  async exportFeeDefaultersExcel(params = {}) {
+    const url = new URL(`${API_BASE}/api/fees/operator/defaulters/export-excel/`, window.location.origin);
+    Object.keys(params).forEach(k => {
+      if (params[k] !== undefined && params[k] !== null && params[k] !== '') url.searchParams.append(k, params[k]);
+    });
+    const res = await fetch(url.pathname + url.search, { headers: getAuthHeaders() });
+    if (!res.ok) throw new Error(`Export failed (${res.status}): ${res.statusText}`);
+    const blob = await res.blob();
+    const downloadUrl = window.URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = downloadUrl;
+    const cd = res.headers.get('Content-Disposition') || '';
+    const match = cd.match(/filename="?([^";]+)"?/);
+    a.download = (match && match[1]) ? match[1] : 'quarter_due_list.xlsx';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    window.URL.revokeObjectURL(downloadUrl);
+  },
+
+  async exportActivityParticipantsExcel(activityId, params = {}) {
+    const url = new URL(`${API_BASE}/api/fees/management/activities/${activityId}/export-excel/`, window.location.origin);
+    Object.keys(params).forEach(k => {
+      if (params[k] !== undefined && params[k] !== null && params[k] !== '') url.searchParams.append(k, params[k]);
+    });
+    const res = await fetch(url.pathname + url.search, { headers: getAuthHeaders() });
+    if (!res.ok) throw new Error(`Export failed (${res.status}): ${res.statusText}`);
+    const blob = await res.blob();
+    const downloadUrl = window.URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = downloadUrl;
+    const cd = res.headers.get('Content-Disposition') || '';
+    const match = cd.match(/filename="?([^";]+)"?/);
+    a.download = (match && match[1]) ? match[1] : 'activity_students.xlsx';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    window.URL.revokeObjectURL(downloadUrl);
+  },
+
   async getStudentPassbook(studentId, params = {}) {
     const url = new URL(`${API_BASE}/api/fees/operator/student-passbook/${studentId}/`, window.location.origin);
     Object.keys(params).forEach(k => {

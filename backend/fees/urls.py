@@ -21,12 +21,14 @@ from .views import (
     OperatorSendCashPaymentOTPView,
     OperatorVerifyPaymentOTPView,
     OperatorDefaultersListView,
+    OperatorDefaultersExcelExportView,
     OperatorStudentPassbookView,
     OperatorRecordOfflinePaymentView,
     # Phase 2 Endpoints
     ActivityFeeListCreateView,
     ActivityFeeDetailView,
     ActivityFeePostView,
+    ActivityParticipantsExcelExportView,
     AnnualAdvanceDiscountCalculationView,
     CashDrawerSummaryView,
     CashDrawerCloseView,
@@ -82,6 +84,8 @@ urlpatterns = [
     path("operator/verify-otp/", OperatorVerifyPaymentOTPView.as_view(), name="operator-verify-otp-slash"),
     path("operator/defaulters", OperatorDefaultersListView.as_view(), name="operator-defaulters"),
     path("operator/defaulters/", OperatorDefaultersListView.as_view(), name="operator-defaulters-slash"),
+    path("operator/defaulters/export-excel", OperatorDefaultersExcelExportView.as_view(), name="operator-defaulters-export-excel"),
+    path("operator/defaulters/export-excel/", OperatorDefaultersExcelExportView.as_view(), name="operator-defaulters-export-excel-slash"),
     path("operator/record-offline-payment", OperatorRecordOfflinePaymentView.as_view(), name="operator-record-offline-payment"),
     path("operator/record-offline-payment/", OperatorRecordOfflinePaymentView.as_view(), name="operator-record-offline-payment-slash"),
 
@@ -92,6 +96,8 @@ urlpatterns = [
     path("management/activities/<int:pk>/", ActivityFeeDetailView.as_view(), name="activity-fee-detail-slash"),
     path("management/activities/<int:pk>/post", ActivityFeePostView.as_view(), name="activity-fee-post"),
     path("management/activities/<int:pk>/post/", ActivityFeePostView.as_view(), name="activity-fee-post-slash"),
+    path("management/activities/<int:pk>/export-excel", ActivityParticipantsExcelExportView.as_view(), name="activity-fee-export-excel"),
+    path("management/activities/<int:pk>/export-excel/", ActivityParticipantsExcelExportView.as_view(), name="activity-fee-export-excel-slash"),
 
     # ── Phase 2: 10% Annual Advance Discount ──
     path("operator/annual-discount/<int:student_id>", AnnualAdvanceDiscountCalculationView.as_view(), name="operator-annual-discount"),

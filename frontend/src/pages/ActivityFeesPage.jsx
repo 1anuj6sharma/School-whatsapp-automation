@@ -20,6 +20,7 @@ import {
   GraduationCap,
   Search,
   Eye,
+  Download,
 } from 'lucide-react';
 import { api } from '../services/api';
 import { sortClassesAscending } from '../utils/classSort';
@@ -902,6 +903,25 @@ export function ActivityFeesPage({ showToast }) {
                     }`}
                   >
                     Unpaid ({partialCount + unpaidCount})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      try {
+                        await api.exportActivityParticipantsExcel(viewingParticipantsActivity.id, {
+                          status: participantStatusFilter,
+                          search: participantSearch.trim() || undefined,
+                        });
+                      } catch (err) {
+                        showToast?.({ type: 'error', title: 'Export Failed', message: err.message || 'Could not export Excel.' });
+                      }
+                    }}
+                    disabled={filteredParticipants.length === 0}
+                    className="px-2.5 py-1 rounded-lg cursor-pointer transition-colors bg-emerald-600 hover:bg-emerald-700 text-white flex items-center gap-1 disabled:opacity-50"
+                    title="Download participant details as Excel (.xlsx)"
+                  >
+                    <Download className="w-3 h-3" />
+                    <span>Export Excel</span>
                   </button>
                 </div>
 

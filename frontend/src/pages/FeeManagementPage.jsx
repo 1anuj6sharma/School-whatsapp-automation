@@ -33,6 +33,7 @@ import {
 import { api } from '../services/api';
 import { sortClassesAscending } from '../utils/classSort';
 import { ACADEMIC_YEARS } from '../utils/academicYears';
+import { OnlineNoteModal } from '../components/OnlineNoteModal';
 
 export function FeeManagementPage({ showToast, initialTab = 'slabs', standaloneMode = false }) {
   // Active Tab: 'slabs' | 'students'
@@ -84,6 +85,7 @@ export function FeeManagementPage({ showToast, initialTab = 'slabs', standaloneM
   const [selectedStudentPassbook, setSelectedStudentPassbook] = useState(null);
   const [studentPassbookData, setStudentPassbookData] = useState(null);
   const [loadingStudentPassbook, setLoadingStudentPassbook] = useState(false);
+  const [selectedOnlineNoteEntry, setSelectedOnlineNoteEntry] = useState(null);
 
   // Multi-select & Delete State
   const [selectedStudentIds, setSelectedStudentIds] = useState([]);
@@ -1714,8 +1716,18 @@ export function FeeManagementPage({ showToast, initialTab = 'slabs', standaloneM
                                 <td className="py-2 px-3 font-mono text-[10px] text-slate-600">
                                   {entry.voucher_number || entry.reference_no || '—'}
                                 </td>
-                                <td className="py-2 px-3 text-slate-700 max-w-xs truncate" title={entry.description || entry.particulars}>
-                                  {entry.description || entry.particulars || (entry.type === 'PENALTY' ? 'Overdue Late Fee Penalty' : '—')}
+                                <td className="py-2 px-3 text-slate-700 max-w-xs" title={entry.description || entry.particulars}>
+                                  <div className="truncate">{entry.description || entry.particulars || (entry.type === 'PENALTY' ? 'Overdue Late Fee Penalty' : '—')}</div>
+                                  {entry.type === 'PAYMENT' && (entry.is_online || String(entry.payment_mode || '').toLowerCase().includes('online')) && (
+                                    <button
+                                      type="button"
+                                      onClick={() => setSelectedOnlineNoteEntry(entry)}
+                                      className="mt-1 inline-flex items-center gap-1 px-2 py-0.5 rounded bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 text-[10px] font-bold cursor-pointer transition-colors"
+                                    >
+                                      <FileText className="w-2.5 h-2.5" />
+                                      <span>Note</span>
+                                    </button>
+                                  )}
                                 </td>
                                 <td className="py-2 px-3 text-right font-mono font-semibold text-slate-900">
                                   {Number(entry.debit) > 0 ? `₹${Number(entry.debit).toLocaleString('en-IN')}` : '—'}
@@ -2041,6 +2053,10 @@ export function FeeManagementPage({ showToast, initialTab = 'slabs', standaloneM
         </div>
       )}
 
+      <OnlineNoteModal
+        entry={selectedOnlineNoteEntry}
+        onClose={() => setSelectedOnlineNoteEntry(null)}
+      />
     </div>
   );
 }

@@ -28,11 +28,13 @@ import {
   Tag,
   Trash2,
   CreditCard,
+  Download,
 } from 'lucide-react';
 import { api } from '../services/api';
 import { sortClassesAscending } from '../utils/classSort';
 import { ACADEMIC_YEARS, DEFAULT_ACADEMIC_YEAR } from '../utils/academicYears';
 import { getPrintPortalContainer, triggerPortalPrint } from '../utils/printHelper';
+import { OnlineNoteModal } from '../components/OnlineNoteModal';
 
 // Module-level in-memory cache for Quarter Due & Defaulters List (SWR)
 const defaultersMemoryCache = {
@@ -61,6 +63,7 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
   const [cashAmount, setCashAmount] = useState('');
   const [selectedQuarter, setSelectedQuarter] = useState('Q3');
   const [paymentMode, setPaymentMode] = useState('CASH');
+  const [paymentNote, setPaymentNote] = useState('');
   const [waiveLatePenalty, setWaiveLatePenalty] = useState(false);
   const [selectedActivityFeeId, setSelectedActivityFeeId] = useState('');
   const [initiatingSession, setInitiatingSession] = useState(false);
@@ -94,10 +97,14 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
   const [defaulterQuarter, setDefaulterQuarter] = useState('TILL_NOW');
   const [onlyLate, setOnlyLate] = useState(false);
   const [defaulterClassId, setDefaulterClassId] = useState('');
+  const [defaulterClassName, setDefaulterClassName] = useState('');
+  const [defaulterSection, setDefaulterSection] = useState('');
   const [defaulterSearch, setDefaulterSearch] = useState('');
   const [defaulterPage, setDefaulterPage] = useState(1);
   const [defaulterPageSize, setDefaulterPageSize] = useState(25);
   const [defaulterTotalPages, setDefaulterTotalPages] = useState(() => defaultersMemoryCache.totalPages || 1);
+  const [exportingDefaultersExcel, setExportingDefaultersExcel] = useState(false);
+  const [selectedOnlineNoteEntry, setSelectedOnlineNoteEntry] = useState(null);
 
   // Passbook Section State
   const [passbookStudent, setPassbookStudent] = useState(null);
@@ -210,6 +217,8 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
       const res = await api.getFeeDefaulters({
         quarter: defaulterQuarter,
         class_id: defaulterClassId || undefined,
+        class_name: defaulterClassName || undefined,
+        section: defaulterSection || undefined,
         only_late: onlyLate ? 'true' : 'false',
         search: defaulterSearch.trim() || undefined,
         academic_year: academicYear,
@@ -236,12 +245,31 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
     }
   };
 
+  const handleDownloadDefaultersExcel = async () => {
+    setExportingDefaultersExcel(true);
+    try {
+      await api.exportFeeDefaultersExcel({
+        quarter: defaulterQuarter,
+        class_id: defaulterClassId || undefined,
+        class_name: defaulterClassName || undefined,
+        section: defaulterSection || undefined,
+        only_late: onlyLate ? 'true' : 'false',
+        search: defaulterSearch.trim() || undefined,
+        academic_year: academicYear,
+      });
+    } catch (err) {
+      showToast?.({ type: 'error', title: 'Export Failed', message: err.message || 'Could not download Quarter Due List Excel.' });
+    } finally {
+      setExportingDefaultersExcel(false);
+    }
+  };
+
   useEffect(() => {
     if (activeTab === 'defaulters') {
       setDefaulterPage(1);
       loadDefaulters(1, defaulterPageSize);
     }
-  }, [activeTab, academicYear, defaulterQuarter, onlyLate, defaulterClassId]);
+  }, [activeTab, academicYear, defaulterQuarter, onlyLate, defaulterClassId, defaulterClassName, defaulterSection]);
 
   const getQuarterCutoff = (quarter) => {
     const baseYear = parseInt((academicYear || '2026-2027').slice(0, 4), 10) || 2026;
@@ -519,6 +547,7 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
         academic_year: academicYear,
         operator_name: 'Fee Counter Operator',
         payment_mode: paymentMode,
+        note: paymentMode === 'ONLINE' ? paymentNote.trim() : '',
         waive_penalty: waiveLatePenalty,
         activity_fee_id: isActivityMode && selectedActivityFeeId ? Number(selectedActivityFeeId) : null,
         is_annual_advance: !isActivityMode && applyAnnualDiscount,
@@ -574,9 +603,11 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
         otp_code: inputOtp.trim(),
         operator_name: 'Fee Counter Operator',
         payment_mode: otpSession.payment_mode || paymentMode,
+        note: (otpSession.payment_mode || paymentMode) === 'ONLINE' ? paymentNote.trim() : '',
       });
 
       setShowOtpModal(false);
+      setPaymentNote('');
       setVerifiedReceipt(res);
       showToast?.({
         type: 'success',
@@ -697,6 +728,53 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
               ))}
             </select>
           </div>
+          {activeTab === 'defaulters' && (
+            <>
+              <select
+                value={defaulterClassName}
+                onChange={(e) => {
+                  setDefaulterClassName(e.target.value);
+                  setDefaulterSection('');
+                }}
+                className="px-2.5 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold text-slate-700 outline-hidden cursor-pointer"
+                title="Filter by Class"
+              >
+                <option value="">All Classes</option>
+                {Array.from(new Set(classes.map((c) => c.name).filter(Boolean))).map((cname) => (
+                  <option key={cname} value={cname}>{cname}</option>
+                ))}
+              </select>
+              <select
+                value={defaulterSection}
+                onChange={(e) => setDefaulterSection(e.target.value)}
+                className="px-2.5 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold text-slate-700 outline-hidden cursor-pointer"
+                title="Filter by Section"
+              >
+                <option value="">All Sections</option>
+                {Array.from(
+                  new Set(
+                    classes
+                      .filter((c) => (!defaulterClassName || c.name === defaulterClassName) && c.section)
+                      .map((c) => c.section)
+                  )
+                )
+                  .sort()
+                  .map((sec) => (
+                    <option key={sec} value={sec}>{sec}</option>
+                  ))}
+              </select>
+              <button
+                type="button"
+                onClick={handleDownloadDefaultersExcel}
+                disabled={exportingDefaultersExcel}
+                className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer disabled:opacity-50"
+                title="Download Quarter Due List as Excel (.xlsx)"
+              >
+                {exportingDefaultersExcel ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />}
+                <span>{exportingDefaultersExcel ? 'Exporting...' : 'Export Excel'}</span>
+              </button>
+            </>
+          )}
           {activeTab === 'counter' && (
             <button
               type="button"
@@ -1174,7 +1252,10 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
                   <div className="grid grid-cols-2 gap-2">
                     <button
                       type="button"
-                      onClick={() => setPaymentMode('CASH')}
+                      onClick={() => {
+                        setPaymentMode('CASH');
+                        setPaymentNote('');
+                      }}
                       className={`px-3 py-2 rounded-xl border text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
                         paymentMode === 'CASH'
                           ? 'bg-emerald-600 text-white border-emerald-600 shadow-xs'
@@ -1197,6 +1278,18 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
                       <span>Online / UPI / Bank (1020)</span>
                     </button>
                   </div>
+                  {paymentMode === 'ONLINE' && (
+                    <div className="flex items-start gap-3 mt-2.5">
+                      <label className="text-[11px] font-semibold text-slate-700 pt-2 shrink-0">Note</label>
+                      <textarea
+                        rows={2}
+                        value={paymentNote}
+                        onChange={(e) => setPaymentNote(e.target.value)}
+                        placeholder="Enter UPI / transaction reference or note..."
+                        className="flex-1 px-3 py-1.5 bg-white border border-slate-200 rounded-xl text-xs text-slate-800 focus:border-indigo-500 outline-hidden resize-none"
+                      />
+                    </div>
+                  )}
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -2008,7 +2101,17 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
                             </td>
                             <td className="py-2.5 px-3 text-slate-600 whitespace-nowrap">
                               <span className="font-semibold text-slate-800 block">{entry.payment_mode}</span>
-                              <span className="text-[10px] text-slate-400 block">{entry.handled_by}</span>
+                              {entry.type === 'PAYMENT' && (entry.is_online || String(entry.payment_mode || '').toLowerCase().includes('online')) && (
+                                <button
+                                  type="button"
+                                  onClick={() => setSelectedOnlineNoteEntry(entry)}
+                                  className="mt-1 inline-flex items-center gap-1 px-2 py-0.5 rounded bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 text-[10px] font-bold cursor-pointer transition-colors"
+                                >
+                                  <FileText className="w-2.5 h-2.5" />
+                                  <span>Note</span>
+                                </button>
+                              )}
+                              <span className="text-[10px] text-slate-400 block mt-0.5">{entry.handled_by}</span>
                             </td>
                           </tr>
                         ))
@@ -2191,6 +2294,12 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
                   <span className="text-slate-500">Date:</span>
                   <span className="text-slate-700">{verifiedReceipt.date}</span>
                 </div>
+                {verifiedReceipt.note && (
+                  <div className="flex justify-between gap-3 pt-1 border-t border-slate-200/70">
+                    <span className="text-slate-500 shrink-0">Note:</span>
+                    <span className="font-semibold text-slate-800 text-right break-words">{verifiedReceipt.note}</span>
+                  </div>
+                )}
               </div>
 
               <p className="text-[11px] text-emerald-700 font-medium">
@@ -2407,6 +2516,12 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
         </div>
       )}
 
+      {/* Online Payment Note Popup */}
+      <OnlineNoteModal
+        entry={selectedOnlineNoteEntry}
+        onClose={() => setSelectedOnlineNoteEntry(null)}
+      />
+
       {/* ─── Isolated 1-Page Print Portal (Quarter-A4 4-Part Receipt OR Compact Passbook) ─── */}
       {getPrintPortalContainer() && verifiedReceipt && createPortal(
         <div
@@ -2490,6 +2605,11 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
               </span>
               <span className="text-slate-600">By: {verifiedReceipt.collected_by || 'Counter'}</span>
             </div>
+            {verifiedReceipt.note && (
+              <div className="text-[8px] text-slate-700 bg-slate-50 border border-slate-200 rounded px-1.5 py-0.5 break-words">
+                <span className="font-bold">Note:</span> {verifiedReceipt.note}
+              </div>
+            )}
             <div className="pt-4 flex justify-between items-end text-[8px]">
               <div className="border-t border-slate-400 pt-0.5 w-24 text-center font-semibold">
                 Parent / Payer

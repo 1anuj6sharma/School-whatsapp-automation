@@ -620,12 +620,12 @@ class ManagementAccountDetailsView(APIView):
             items_qs = JournalItem.objects.filter(
                 Q(account=account) | Q(account__code__startswith="1100-"),
                 journal_entry__academic_year=academic_year
-            ).select_related("journal_entry", "student", "student__fee_class").order_by("journal_entry__date", "id")
+            ).select_related("journal_entry", "student", "student__fee_class").prefetch_related("journal_entry__payment_session__student__fee_class").order_by("journal_entry__date", "id")
         else:
             items_qs = JournalItem.objects.filter(
                 account=account,
                 journal_entry__academic_year=academic_year
-            ).select_related("journal_entry", "student", "student__fee_class").order_by("journal_entry__date", "id")
+            ).select_related("journal_entry", "student", "student__fee_class").prefetch_related("journal_entry__payment_session__student__fee_class").order_by("journal_entry__date", "id")
 
         # Fast DB aggregate
         db_aggs = items_qs.aggregate(
@@ -655,8 +655,19 @@ class ManagementAccountDetailsView(APIView):
                 running_bal += (cr - dr)
 
             ist_time = timezone.localtime(it.journal_entry.created_at)
-            st_name = it.student.student_name if it.student else ""
-            cls_name = f"{it.student.fee_class.name} ({it.student.fee_class.section})" if (it.student and it.student.fee_class) else ""
+            ps_list = list(it.journal_entry.payment_session.all()) if it.journal_entry_id else []
+            sess = ps_list[0] if ps_list else None
+            st_obj = it.student or (sess.student if sess else None)
+            st_name = st_obj.student_name if st_obj else ""
+            cls_name = (
+                f"{st_obj.fee_class.name} ({st_obj.fee_class.section})"
+                if (st_obj and st_obj.fee_class and st_obj.fee_class.section)
+                else (st_obj.fee_class.name if (st_obj and st_obj.fee_class) else "")
+            )
+            narration_text = it.journal_entry.narration or ""
+            if st_name and st_name.lower() not in narration_text.lower():
+                narration_text = f"{narration_text} ({st_name})" if narration_text else st_name
+            note_text = (getattr(sess, "note", "") or "").strip() if sess else ""
 
             entries.append({
                 "id": it.id,
@@ -664,12 +675,13 @@ class ManagementAccountDetailsView(APIView):
                 "entry_number": it.journal_entry.entry_number,
                 "date": it.journal_entry.date.strftime("%d-%b-%Y"),
                 "time": ist_time.strftime("%I:%M %p"),
-                "narration": it.journal_entry.narration,
+                "narration": narration_text,
                 "reference_type": it.journal_entry.reference_type,
                 "receipt_number": it.journal_entry.receipt_number or "",
-                "student_id": it.student_id,
+                "student_id": st_obj.id if st_obj else it.student_id,
                 "student_name": st_name,
                 "class_name": cls_name,
+                "note": note_text,
                 "debit": str(dr),
                 "credit": str(cr),
                 "running_balance": str(running_bal),
@@ -1118,6 +1130,7 @@ class OperatorSendCashPaymentOTPView(APIView):
         gross_amount = request.data.get("gross_amount", None)
         payment_mode = request.data.get("payment_mode", "CASH")
         activity_fee_id = request.data.get("activity_fee_id")
+        note = request.data.get("note", "")
 
         if not student_id or not amount:
             return Response({"error": "student_id and amount are required."}, status=status.HTTP_400_BAD_REQUEST)
@@ -1142,6 +1155,7 @@ class OperatorSendCashPaymentOTPView(APIView):
                 gross_amount=Decimal(str(gross_amount)) if gross_amount is not None else None,
                 payment_mode=payment_mode,
                 activity_fee_id=activity_fee_id,
+                note=note,
             )
 
             # Local Indian Standard Time (IST) formatting
@@ -1222,6 +1236,7 @@ class OperatorVerifyPaymentOTPView(APIView):
         payment_date = request.data.get("payment_date")
         waive_penalty = request.data.get("waive_penalty")
         payment_mode = request.data.get("payment_mode")
+        note = request.data.get("note")
 
         if not session_id or not input_otp:
             return Response({"error": "session_id and otp_code are required."}, status=status.HTTP_400_BAD_REQUEST)
@@ -1234,6 +1249,7 @@ class OperatorVerifyPaymentOTPView(APIView):
                 payment_date=payment_date,
                 waive_penalty=waive_penalty,
                 payment_mode=payment_mode,
+                note=note,
             )
 
             student = session.student
@@ -1342,6 +1358,7 @@ class OperatorVerifyPaymentOTPView(APIView):
                 "new_due_balance": str(total_due_with_late_fees),
                 "total_due_with_late_fees": str(total_due_with_late_fees),
                 "collected_by": (session.collected_by or "Fee Counter Operator").split("|")[0],
+                "note": session.note or "",
                 "date": receipt_date_str,
                 "status": "VERIFIED"
             })
@@ -1420,6 +1437,8 @@ class OperatorDefaultersListView(APIView):
         academic_year = request.query_params.get("academic_year", "2026-2027")
         only_late = request.query_params.get("only_late", "false").lower() in ("true", "1", "yes")
         class_id = request.query_params.get("class_id")
+        class_name = request.query_params.get("class_name")
+        section = request.query_params.get("section")
         search = request.query_params.get("search")
         page = request.query_params.get("page")
         page_size = request.query_params.get("page_size", 25)
@@ -1427,6 +1446,8 @@ class OperatorDefaultersListView(APIView):
         defaulters_data = get_all_students_quarterly_defaulters(
             academic_year=academic_year,
             class_id=class_id,
+            class_name=class_name,
+            section=section,
             search=search,
             only_late=only_late,
             quarter=quarter,
@@ -1587,6 +1608,8 @@ class OperatorStudentPassbookView(APIView):
                     "credit": sess.amount,
                     "payment_mode": mode_text,
                     "handled_by": (sess.collected_by or "Fee Counter Operator").split("|")[0],
+                    "note": getattr(sess, "note", "") or "",
+                    "is_online": is_online_sess,
                     "status": "VERIFIED (WhatsApp OTP)"
                 })
 
@@ -1658,6 +1681,8 @@ class OperatorStudentPassbookView(APIView):
                     "balance": str(running_bal),
                     "payment_mode": ev["payment_mode"],
                     "handled_by": ev["handled_by"],
+                    "note": ev.get("note", ""),
+                    "is_online": ev.get("is_online", False),
                     "status": ev["status"],
                 })
 
@@ -1898,3 +1923,260 @@ class ManagementClearSectionView(APIView):
             return Response({"error": str(ve)}, status=status.HTTP_400_BAD_REQUEST)
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+
+_PRE_PRIMARY_RANKS = {
+    "PLAY": 1,
+    "PLAYWAY": 1,
+    "PLAY-WAY": 1,
+    "PRE-NURSERY": 1,
+    "PRE NURSERY": 1,
+    "NURSERY": 2,
+    "NURSURY": 2,
+    "KG": 3,
+    "LKG": 3,
+    "L.K.G": 3,
+    "L.K.G.": 3,
+    "JR. KG": 3,
+    "JR KG": 3,
+    "UKG": 4,
+    "U.K.G": 4,
+    "U.K.G.": 4,
+    "SR. KG": 4,
+    "SR KG": 4,
+    "PREP": 4,
+}
+
+
+def _natural_class_sort_key(class_name, section, student_name):
+    import re
+    raw = str(class_name or "").strip().upper()
+    sec = str(section or "").strip().upper()
+    name = str(student_name or "").strip().upper()
+
+    group = 2
+    rank = 999
+    matched_pre = False
+    for key, r in _PRE_PRIMARY_RANKS.items():
+        if key in raw:
+            group = 0
+            rank = r
+            matched_pre = True
+            break
+    if not matched_pre:
+        m = re.search(r"\b(\d+)\b", raw) or re.search(r"(\d+)", raw)
+        if m:
+            group = 1
+            rank = int(m.group(1))
+
+    return (group, rank, raw, sec, name)
+
+
+def _build_styled_excel_response(sheet_title, headers, rows, filename, text_col_indices=None):
+    import io
+    import openpyxl
+    from django.http import HttpResponse
+    from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+    from openpyxl.utils import get_column_letter
+
+    text_cols = set(text_col_indices or [])
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = str(sheet_title or "Export")[:31]
+
+    ws.append(headers)
+    header_font = Font(name="Calibri", size=11, bold=True, color="FFFFFF")
+    header_fill = PatternFill(start_color="059669", end_color="059669", fill_type="solid")
+    header_align = Alignment(horizontal="center", vertical="center", wrap_text=True)
+
+    for col_num in range(1, len(headers) + 1):
+        cell = ws.cell(row=1, column=col_num)
+        cell.font = header_font
+        cell.fill = header_fill
+        cell.alignment = header_align
+    ws.row_dimensions[1].height = 28
+
+    thin_side = Side(border_style="thin", color="E2E8F0")
+    thin_border = Border(left=thin_side, right=thin_side, top=thin_side, bottom=thin_side)
+    row_align = Alignment(vertical="center")
+
+    for r_idx, row_vals in enumerate(rows, start=2):
+        for c_idx, val in enumerate(row_vals, start=1):
+            cell = ws.cell(row=r_idx, column=c_idx)
+            if c_idx in text_cols:
+                cell.value = "" if val is None else str(val)
+                cell.number_format = "@"
+            else:
+                cell.value = val
+            cell.border = thin_border
+            cell.alignment = row_align
+
+    for col_idx in range(1, len(headers) + 1):
+        col_letter = get_column_letter(col_idx)
+        max_len = len(str(headers[col_idx - 1]))
+        for r_idx in range(2, len(rows) + 2):
+            v = ws.cell(row=r_idx, column=col_idx).value
+            if v is not None:
+                max_len = max(max_len, len(str(v)))
+        ws.column_dimensions[col_letter].width = min(max(max_len + 4, 14), 45)
+
+    buffer = io.BytesIO()
+    wb.save(buffer)
+    buffer.seek(0)
+    response = HttpResponse(
+        buffer.getvalue(),
+        content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    )
+    response["Content-Disposition"] = f'attachment; filename="{filename}"'
+    return response
+
+
+class OperatorDefaultersExcelExportView(APIView):
+    """
+    Exports Quarter Due List as a styled Excel (.xlsx) workbook,
+    sorted by Class -> Section -> Student Name, respecting active filters.
+    """
+    def get(self, request):
+        import re
+        quarter = request.query_params.get("quarter", "TILL_NOW").upper()
+        academic_year = request.query_params.get("academic_year", "2026-2027")
+        only_late = request.query_params.get("only_late", "false").lower() in ("true", "1", "yes")
+        class_id = request.query_params.get("class_id")
+        class_name = request.query_params.get("class_name")
+        section = request.query_params.get("section")
+        search = request.query_params.get("search")
+
+        defaulters_data = get_all_students_quarterly_defaulters(
+            academic_year=academic_year,
+            class_id=class_id,
+            class_name=class_name,
+            section=section,
+            search=search,
+            only_late=only_late,
+            quarter=quarter,
+            page="all",
+        )
+        items = list(defaulters_data.get("defaulters") or [])
+        items.sort(
+            key=lambda d: _natural_class_sort_key(
+                d.get("fee_class_name") or d.get("class_name"),
+                d.get("section", ""),
+                d.get("student_name", ""),
+            )
+        )
+
+        headers = [
+            "Student Name",
+            "Class",
+            "Section",
+            "Parent Name",
+            "Parent Contact Number",
+            "Remarks",
+            "Base Due",
+            "Late Penalty",
+            "Quarter Pending",
+            "Total Payable",
+            "Status",
+        ]
+        rows = []
+        for d in items:
+            pen_val = float(d.get("late_penalty") or 0)
+            reason = str(d.get("penalty_reason") or "")
+            if pen_val > 0 and reason:
+                seen = []
+                for q_code in re.findall(r"\bQ[1-4]\b", reason):
+                    if q_code not in seen:
+                        seen.append(q_code)
+                pending_quarters = ", ".join(seen)
+            else:
+                pending_quarters = ""
+
+            rows.append([
+                d.get("student_name") or "",
+                d.get("fee_class_name") or d.get("class_name") or "",
+                d.get("section") or "",
+                d.get("parent_name") or "",
+                str(d.get("whatsapp_number") or ""),
+                d.get("quarter_name") or d.get("quarter") or "",
+                float(d.get("base_due") or 0),
+                pen_val,
+                pending_quarters,
+                float(d.get("total_payable") or 0),
+                "OVERDUE" if d.get("is_overdue") else "DUE",
+            ])
+
+        safe_year = re.sub(r"[^a-zA-Z0-9-]+", "_", str(academic_year or "year"))
+        safe_q = str(quarter or "all").lower()
+        filename = f"quarter_due_list_{safe_year}_{safe_q}.xlsx"
+        # Column 5 is Parent Contact Number (1-based)
+        return _build_styled_excel_response("Quarter Due List", headers, rows, filename, text_col_indices=[5])
+
+
+class ActivityParticipantsExcelExportView(APIView):
+    """
+    Exports Activity & Event eligible students as a styled Excel (.xlsx) workbook,
+    sorted by Class -> Section -> Student Name.
+    """
+    def get(self, request, pk):
+        import re
+        activity = get_object_or_404(ActivityFee, pk=pk)
+        status_filter = request.query_params.get("status", "ALL").upper()
+        search = (request.query_params.get("search") or "").strip().lower()
+
+        serializer = ActivityFeeSerializer(activity)
+        participants = list(serializer.data.get("students_summary") or [])
+
+        filtered = []
+        for st in participants:
+            p_status = st.get("payment_status") or ("UNPAID" if activity.is_posted else "NOT_POSTED")
+            if status_filter == "PAID" and p_status != "PAID":
+                continue
+            if status_filter == "UNPAID" and p_status == "PAID":
+                continue
+            if search:
+                hay = " ".join([
+                    str(st.get("student_name") or ""),
+                    str(st.get("class_name") or ""),
+                    str(st.get("whatsapp_number") or ""),
+                ]).lower()
+                if search not in hay:
+                    continue
+            filtered.append(st)
+
+        filtered.sort(
+            key=lambda st: _natural_class_sort_key(
+                st.get("fee_class_name") or st.get("class_name"),
+                st.get("section", ""),
+                st.get("student_name", ""),
+            )
+        )
+
+        headers = ["Student Name", "Phone", "Class", "Section", "Activity", "Due", "Status"]
+        rows = []
+        for st in filtered:
+            p_status = st.get("payment_status") or ("UNPAID" if activity.is_posted else "NOT_POSTED")
+            due_num = float(st.get("due") if st.get("due") is not None else (activity.amount or 0))
+            if p_status == "PAID":
+                due_val = 0
+                status_label = "Paid"
+            elif p_status == "PARTIAL":
+                due_val = due_num
+                status_label = "Partial"
+            else:
+                due_val = due_num
+                status_label = "Unpaid"
+
+            rows.append([
+                st.get("student_name") or "",
+                str(st.get("whatsapp_number") or ""),
+                st.get("fee_class_name") or st.get("class_name") or "",
+                st.get("section") or "",
+                activity.title or "",
+                due_val,
+                status_label,
+            ])
+
+        safe_title = re.sub(r"[^a-zA-Z0-9]+", "_", activity.title or "activity").strip("_").lower() or "activity"
+        filename = f"{safe_title}_students.xlsx"
+        # Column 2 is Phone (1-based)
+        return _build_styled_excel_response("Eligible Students", headers, rows, filename, text_col_indices=[2])

@@ -127,14 +127,6 @@ export function ActivityFeesPage({ showToast }) {
       return;
     }
 
-    const derivedClassIds = Array.from(
-      new Set(
-        allStudents
-          .filter((s) => selectedStudentIds.includes(s.id) && s.class_id)
-          .map((s) => s.class_id)
-      )
-    );
-
     setSaving(true);
     try {
       const payload = {
@@ -144,7 +136,7 @@ export function ActivityFeesPage({ showToast }) {
         due_date: editingActivity?.due_date || getLocalDateString(),
         academic_year: academicYear,
         student_ids: selectedStudentIds,
-        class_ids: derivedClassIds,
+        class_ids: [],
       };
 
       if (editingActivity) {

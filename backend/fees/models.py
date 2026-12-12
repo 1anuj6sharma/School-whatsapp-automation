@@ -44,6 +44,11 @@ class FeeStudent(models.Model):
         max_digits=10, decimal_places=2, default=0.00,
         help_text="Double-entry ledger calculated balance for this student"
     )
+    q1_fee = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)
+    q2_fee = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)
+    q3_fee = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)
+    q4_fee = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)
+    total_fee = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)
     admission_number = models.CharField(max_length=50, blank=True, default="")
     is_active = models.BooleanField(default=True)
     created_at = models.DateTimeField(default=timezone.now)
@@ -352,3 +357,33 @@ class CashDrawerClosing(models.Model):
 
     def __str__(self):
         return f"Drawer Closing: {self.date} - Cash: ₹{self.system_cash_collected} (Status: {self.status})"
+
+
+class FeeStudentImportAudit(models.Model):
+    """
+    Preserves previous FeeStudent details before bulk import updates so
+    prior records and the import batch that changed them can be reviewed later.
+    """
+    ACTION_CHOICES = [
+        ("CREATED", "Created"),
+        ("UPDATED", "Updated"),
+    ]
+
+    student = models.ForeignKey(
+        FeeStudent, on_delete=models.CASCADE, related_name="import_audits"
+    )
+    import_batch_id = models.CharField(max_length=64, db_index=True)
+    source_filename = models.CharField(max_length=255, blank=True, default="")
+    action = models.CharField(max_length=20, choices=ACTION_CHOICES, default="UPDATED")
+    previous_data = models.JSONField(default=dict, blank=True)
+    new_data = models.JSONField(default=dict, blank=True)
+    created_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        db_table = "fee_student_import_audits"
+        verbose_name = "Fee Student Import Audit"
+        verbose_name_plural = "Fee Student Import Audits"
+        ordering = ["-created_at", "-id"]
+
+    def __str__(self):
+        return f"{self.action} {self.student_id} (Batch {self.import_batch_id})"

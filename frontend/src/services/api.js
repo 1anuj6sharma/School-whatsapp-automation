@@ -621,6 +621,16 @@ export const api = {
     return handleResponse(res);
   },
 
+  async updateFeeStudent(studentId, data) {
+    _feeClassesCache = null;
+    const res = await fetch(`${API_BASE}/api/fees/management/students/${studentId}/`, {
+      method: 'PATCH',
+      headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify(data),
+    });
+    return handleResponse(res);
+  },
+
   async deleteFeeStudent(studentId) {
     _feeClassesCache = null;
     const res = await fetch(`${API_BASE}/api/fees/management/students/${studentId}`, {

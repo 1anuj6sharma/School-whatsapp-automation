@@ -77,6 +77,8 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
   const [showOtpModal, setShowOtpModal] = useState(false);
   const [otpSession, setOtpSession] = useState(null);
   const [inputOtp, setInputOtp] = useState('');
+  const [otpVerifiedStep, setOtpVerifiedStep] = useState(false);
+  const [inputReceiptNumber, setInputReceiptNumber] = useState('');
   const [verifyingOtp, setVerifyingOtp] = useState(false);
   const [countdown, setCountdown] = useState(300);
 
@@ -365,50 +367,20 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
 
     setSearching(true);
     try {
-      // 1. Search with live quarter breakdown and penalties for searched students
-      const defaultersRes = await api.getFeeDefaulters({
-        quarter: selectedQuarter,
-        academic_year: academicYear,
-        class_id: selectedClassId || undefined,
-        search: searchQuery.trim(),
-        only_late: false,
-      });
-
-      if (defaultersRes?.defaulters && defaultersRes.defaulters.length > 0) {
-        const mapped = defaultersRes.defaulters.map((d) => ({
-          id: d.student_id,
-          student_name: d.student_name,
-          parent_name: d.parent_name,
-          whatsapp_number: d.whatsapp_number,
-          class_name: d.class_name,
-          quarter_due: d.base_due,
-          late_penalty: d.late_penalty,
-          activity_fee_due: d.activity_fee_due || '0.00',
-          total_payable: d.total_payable,
-          fees_due: d.total_payable || d.base_due,
-          is_overdue: d.is_overdue,
-          status: d.status,
-        }));
-        setStudents(mapped);
-        if (mapped.length === 1) {
-          handleSelectStudent(mapped[0]);
-        }
-      } else {
-        const res = api.getFeeStudents
-          ? await api.getFeeStudents({ search: searchQuery.trim(), class_id: selectedClassId || undefined })
-          : await api.getStudents({ search: searchQuery.trim(), class_id: selectedClassId || undefined, limit: 25 });
-        const list = res.students || res || [];
-        const arr = (Array.isArray(list) ? list : []).map((st) => ({
-          ...st,
-          activity_fee_due: st.activity_due || st.activity_fee_due || '0.00',
-        }));
-        setStudents(arr);
-        if (arr.length === 1) {
-          handleSelectStudent(arr[0]);
-        }
+      const res = api.getFeeStudents
+        ? await api.getFeeStudents({ search: searchQuery.trim(), class_id: selectedClassId || undefined, academic_year: academicYear })
+        : await api.getStudents({ search: searchQuery.trim(), class_id: selectedClassId || undefined, limit: 25 });
+      const list = res.students || res || [];
+      const arr = (Array.isArray(list) ? list : []).map((st) => ({
+        ...st,
+        activity_fee_due: st.activity_due || st.activity_fee_due || '0.00',
+      }));
+      setStudents(arr);
+      if (arr.length === 1) {
+        handleSelectStudent(arr[0]);
       }
     } catch (err) {
-      showToast?.({ type: 'error', title: 'Search Failed', message: 'Could not search students.' });
+      showToast?.({ type: 'error', title: 'Search Failed', message: err.message || 'Could not search students.' });
     } finally {
       setSearching(false);
     }
@@ -456,15 +428,14 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
         if (!effectiveActivityId && pendingItems.length === 1) {
           setSelectedActivityFeeId(String(pendingItems[0].activity_id || ''));
         }
-        if (Number(data.total_payable_now) > 0) {
-          setCashAmount(data.total_payable_now);
-        }
-      } else if (Number(data.total_payable_now) > 0) {
-        setCashAmount(data.total_payable_now);
+        setCashAmount(Number(data.total_payable_now) > 0 ? data.total_payable_now : '0');
+      } else {
+        setCashAmount(Number(data.total_payable_now) > 0 ? data.total_payable_now : '0');
       }
 
       // Instantly update the selected student card on the left with live calculated fees!
-      const activeDue = data.total_payable_now || data.quarter_base_due || data.current_due;
+      const activeDue = data.tuition_payable_now ?? data.total_payable_now ?? data.quarter_base_due ?? data.current_due;
+      const totalPen = data.total_late_penalty ?? data.penalty?.amount ?? '0.00';
       setStudents((prev) =>
         prev.map((item) =>
           item.id === st.id
@@ -472,9 +443,10 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
                 ...item,
                 quarter_due: data.quarter_base_due,
                 total_payable: data.total_payable_now,
-                late_penalty: data.penalty?.amount,
+                tuition_with_penalty_due: data.tuition_payable_now ?? activeDue,
+                late_penalty: totalPen,
                 activity_fee_due: data.activity_fee_due,
-                fees_due: activeDue,
+                fees_due: data.tuition_due_till_now ?? activeDue,
               }
             : item
         )
@@ -485,9 +457,10 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
               ...prev,
               quarter_due: data.quarter_base_due,
               total_payable: data.total_payable_now,
-              late_penalty: data.penalty?.amount,
+              tuition_with_penalty_due: data.tuition_payable_now ?? activeDue,
+              late_penalty: totalPen,
               activity_fee_due: data.activity_fee_due,
-              fees_due: activeDue,
+              fees_due: data.tuition_due_till_now ?? activeDue,
             }
           : prev
       );
@@ -557,6 +530,8 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
 
       setOtpSession(res);
       setInputOtp('');
+      setOtpVerifiedStep(false);
+      setInputReceiptNumber('');
       setCountdown(res.expires_in_seconds || 300);
       setShowOtpModal(true);
       if (res.whatsapp_warning) {
@@ -588,11 +563,38 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
     return () => clearInterval(timer);
   }, [showOtpModal, countdown]);
 
-  // Step 2: Verify OTP & Commit to Double-Entry Ledger
+  // Step 2: Verify OTP -> then prompt for Receipt Number -> Commit to Double-Entry Ledger
   const handleVerifyOtpAndCollect = async (e) => {
     e.preventDefault();
-    if (!inputOtp || inputOtp.trim().length !== 6) {
-      showToast?.({ type: 'error', title: 'Invalid OTP', message: 'Please enter 6-digit OTP code.' });
+    if (!otpVerifiedStep) {
+      if (!inputOtp || inputOtp.trim().length !== 6) {
+        showToast?.({ type: 'error', title: 'Invalid OTP', message: 'Please enter 6-digit OTP code.' });
+        return;
+      }
+
+      setVerifyingOtp(true);
+      try {
+        await api.verifyPaymentOTP({
+          session_id: otpSession.session_id,
+          otp_code: inputOtp.trim(),
+          validate_only: true,
+        });
+        setOtpVerifiedStep(true);
+        showToast?.({
+          type: 'success',
+          title: 'OTP Verified',
+          message: 'OTP verified! Please enter the Receipt Number to complete.',
+        });
+      } catch (err) {
+        showToast?.({ type: 'error', title: 'Verification Failed', message: err.message || 'Incorrect OTP code.' });
+      } finally {
+        setVerifyingOtp(false);
+      }
+      return;
+    }
+
+    if (!inputReceiptNumber || !inputReceiptNumber.trim()) {
+      showToast?.({ type: 'error', title: 'Receipt Number Required', message: 'Please enter the receipt number.' });
       return;
     }
 
@@ -601,12 +603,15 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
       const res = await api.verifyPaymentOTP({
         session_id: otpSession.session_id,
         otp_code: inputOtp.trim(),
+        receipt_number: inputReceiptNumber.trim(),
         operator_name: 'Fee Counter Operator',
         payment_mode: otpSession.payment_mode || paymentMode,
         note: (otpSession.payment_mode || paymentMode) === 'ONLINE' ? paymentNote.trim() : '',
       });
 
       setShowOtpModal(false);
+      setOtpVerifiedStep(false);
+      setInputReceiptNumber('');
       setPaymentNote('');
       setVerifiedReceipt(res);
       showToast?.({
@@ -615,8 +620,21 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
         message: `Receipt ${res.receipt_number} (${res.payment_mode || paymentMode}) generated and sent to WhatsApp.`,
       });
 
-      // Refresh student dues
-      handleSelectStudent(selectedStudent, selectedQuarter, waiveLatePenalty, selectedActivityFeeId);
+      // Refresh student dues and left search list
+      await handleSelectStudent(selectedStudent, selectedQuarter, waiveLatePenalty, selectedActivityFeeId);
+      setStudents((prev) =>
+        prev.map((s) =>
+          s.id === selectedStudent.id
+            ? {
+                ...s,
+                fees_due: res.tuition_balance ?? s.fees_due,
+                tuition_with_penalty_due: res.tuition_balance ?? s.tuition_with_penalty_due,
+                late_penalty: res.late_penalty ?? s.late_penalty,
+                activity_due: res.activity_due ?? s.activity_due,
+              }
+            : s
+        )
+      );
     } catch (err) {
       showToast?.({ type: 'error', title: 'Verification Failed', message: err.message || 'Incorrect OTP code.' });
     } finally {
@@ -923,23 +941,21 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
                     <div className="text-right shrink-0">
                       <span className="text-xs font-bold text-slate-900 block">
                         ₹{Number(
-                          (isSelected && feeSummary?.total_payable_now !== undefined)
-                            ? feeSummary.total_payable_now
-                            : (st.total_payable !== undefined
-                                ? st.total_payable
-                                : (st.quarter_due !== undefined ? st.quarter_due : (st.fees_due || 0)))
+                          (isSelected && feeSummary?.tuition_payable_now !== undefined)
+                            ? feeSummary.tuition_payable_now
+                            : (st.tuition_with_penalty_due !== undefined
+                                ? st.tuition_with_penalty_due
+                                : (Number(st.fees_due || 0) + Number(st.late_penalty || 0)))
                         ).toLocaleString('en-IN')}
                       </span>
                       <span className="text-[10px] text-slate-400 block">
-                        {(isSelected && Number(feeSummary?.penalty?.amount || 0) > 0) || (Number(st.late_penalty || 0) > 0)
+                        {(isSelected && Number(feeSummary?.total_late_penalty ?? feeSummary?.penalty?.amount ?? 0) > 0) || Number(st.late_penalty || 0) > 0
                           ? 'Tuition + Late Fee'
-                          : selectedQuarter === 'ACTIVITY'
-                          ? 'Activity Fee'
-                          : `${selectedQuarter} Tuition`}
+                          : 'Tuition Due'}
                       </span>
-                      {Number((isSelected ? feeSummary?.activity_fee_due : st.activity_fee_due) || 0) > 0 && (
+                      {Number((isSelected ? feeSummary?.activity_fee_due : (st.activity_fee_due ?? st.activity_due)) || 0) > 0 && (
                         <span className="mt-0.5 inline-block px-1.5 py-0.5 rounded bg-purple-50 text-purple-700 border border-purple-200 text-[9px] font-bold">
-                          +₹{Number(isSelected ? feeSummary.activity_fee_due : st.activity_fee_due).toLocaleString('en-IN')} Activity
+                          +₹{Number(isSelected ? feeSummary.activity_fee_due : (st.activity_fee_due ?? st.activity_due)).toLocaleString('en-IN')} Activity
                         </span>
                       )}
                     </div>
@@ -965,7 +981,7 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
                 Select a student from the left panel to inspect their live double-entry ledger and collect cash.
               </p>
             </div>
-          ) : loadingSummary ? (
+          ) : loadingSummary || !feeSummary ? (
             <div className="p-12 flex flex-col items-center justify-center text-slate-400 gap-2">
               <Loader2 className="w-8 h-8 animate-spin text-emerald-600" />
               <p className="text-xs font-semibold">Calculating live ledger dues &amp; late penalty...</p>
@@ -993,13 +1009,19 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
 
                 <div className="text-right">
                   <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">
-                    {selectedQuarter === 'ACTIVITY' ? 'Activity Payable Now' : 'Tuition Payable Now'}
+                    Total Tuition Payable (Incl. Late Fee)
                   </span>
                   <span className="text-xl font-black text-slate-900 flex items-center justify-end">
                     <IndianRupee className="w-5 h-5 text-emerald-600" />
-                    <span>{Number(feeSummary.total_payable_now).toLocaleString('en-IN')}</span>
+                    <span>
+                      {Number(
+                        feeSummary.tuition_payable_now !== undefined
+                          ? feeSummary.tuition_payable_now
+                          : (feeSummary.due_till_now_payable ?? feeSummary.total_payable_now ?? 0)
+                      ).toLocaleString('en-IN')}
+                    </span>
                   </span>
-                  {selectedQuarter !== 'ACTIVITY' && Number(feeSummary.activity_fee_due || 0) > 0 && (
+                  {Number(feeSummary.activity_fee_due || 0) > 0 && (
                     <span className="text-[10px] text-purple-700 font-bold block mt-0.5">
                       + ₹{Number(feeSummary.activity_fee_due).toLocaleString('en-IN')} Activity Fee (Separate)
                     </span>
@@ -1023,13 +1045,9 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
                 <div className="p-3 rounded-xl border border-slate-200 bg-white">
                   <div className="flex items-center justify-between">
                     <span className="text-[11px] font-medium text-slate-500 block">
-                      {selectedQuarter === 'ANNUAL'
-                        ? 'Annual Tuition Due:'
-                        : selectedQuarter === 'ACTIVITY'
-                        ? 'Tuition Fee Due:'
-                        : `Tuition Due (${feeSummary.selected_quarter || selectedQuarter}):`}
+                      Total Tuition Due:
                     </span>
-                    {feeSummary.annual_ledger_due && selectedQuarter !== 'ANNUAL' && (
+                    {feeSummary.annual_ledger_due && (
                       <span className="text-[10px] text-slate-400 font-semibold" title="Full Academic Year Dues">
                         Year: ₹{Number(feeSummary.annual_ledger_due).toLocaleString('en-IN')}
                       </span>
@@ -1037,11 +1055,11 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
                   </div>
                   <span className="text-base font-bold text-slate-900 flex items-center mt-0.5">
                     <IndianRupee className="w-4 h-4 text-slate-400" />
-                    <span>{Number(feeSummary.tuition_due !== undefined ? feeSummary.tuition_due : feeSummary.current_due).toLocaleString('en-IN')}</span>
+                    <span>{Number(feeSummary.tuition_due_till_now ?? feeSummary.total_ledger_due ?? 0).toLocaleString('en-IN')}</span>
                   </span>
-                  {selectedQuarter !== 'ANNUAL' && feeSummary.annual_ledger_due && (
+                  {feeSummary.annual_ledger_due && (
                     <span className="text-[10px] text-emerald-700 font-medium block mt-1">
-                      Active: ₹{Number(feeSummary.total_ledger_due || feeSummary.current_due).toLocaleString('en-IN')} till now
+                      Excl. Late Penalty &amp; Activity
                     </span>
                   )}
                 </div>
@@ -1078,20 +1096,20 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
                   </div>
                 </div>
 
-                <div className={`p-3 rounded-xl border ${Number(feeSummary.penalty?.amount || 0) > 0 ? 'border-amber-200 bg-amber-50/50' : 'border-slate-200 bg-white'}`}>
+                <div className={`p-3 rounded-xl border ${Number(feeSummary.total_late_penalty ?? feeSummary.penalty?.amount ?? 0) > 0 ? 'border-amber-200 bg-amber-50/50' : 'border-slate-200 bg-white'}`}>
                   <div className="flex items-center justify-between">
-                    <span className={`text-[11px] font-bold ${Number(feeSummary.penalty?.amount || 0) > 0 ? 'text-amber-900' : 'text-slate-500'}`}>
+                    <span className={`text-[11px] font-bold ${Number(feeSummary.total_late_penalty ?? feeSummary.penalty?.amount ?? 0) > 0 ? 'text-amber-900' : 'text-slate-500'}`}>
                       Late Fee Penalty:
                     </span>
-                    <span className={`text-base font-bold flex items-center ${Number(feeSummary.penalty?.amount || 0) > 0 ? 'text-amber-900' : 'text-slate-900'}`}>
+                    <span className={`text-base font-bold flex items-center ${Number(feeSummary.total_late_penalty ?? feeSummary.penalty?.amount ?? 0) > 0 ? 'text-amber-900' : 'text-slate-900'}`}>
                       <IndianRupee className="w-4 h-4" />
-                      <span>{Number(feeSummary.penalty?.amount || 0).toLocaleString('en-IN')}</span>
+                      <span>{Number(feeSummary.total_late_penalty ?? feeSummary.penalty?.amount ?? 0).toLocaleString('en-IN')}</span>
                     </span>
                   </div>
-                  <p className={`text-[10px] mt-1 line-clamp-1 ${Number(feeSummary.penalty?.amount || 0) > 0 ? 'text-amber-800' : 'text-slate-400'}`}>
-                    {waiveLatePenalty ? 'Late fee waived for this collection' : (feeSummary.penalty?.reason || 'No late penalty applicable')}
+                  <p className={`text-[10px] mt-1 line-clamp-1 ${Number(feeSummary.total_late_penalty ?? feeSummary.penalty?.amount ?? 0) > 0 ? 'text-amber-800' : 'text-slate-400'}`}>
+                    {waiveLatePenalty ? 'Late fee waived for this collection' : (feeSummary.total_penalty_reason || feeSummary.penalty?.reason || 'No late penalty applicable')}
                   </p>
-                  {(Number(feeSummary.penalty?.amount || 0) > 0 || waiveLatePenalty) && selectedQuarter !== 'ACTIVITY' && (
+                  {(Number(feeSummary.total_late_penalty ?? feeSummary.penalty?.amount ?? 0) > 0 || waiveLatePenalty) && selectedQuarter !== 'ACTIVITY' && (
                     <label className="mt-1.5 flex items-center gap-1.5 cursor-pointer select-none text-[10px] font-bold text-amber-900">
                       <input
                         type="checkbox"
@@ -1322,6 +1340,7 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
                           <option value="Q4">Q4 Tuition (Jan - Mar)</option>
                           <option value="Q1">Q1 Tuition (Apr - Jun) &bull; Pre-Portal Legacy</option>
                           <option value="Q2">Q2 Tuition (Jul - Sep) &bull; Pre-Portal Legacy</option>
+                          <option value="OTHER">Other (Custom Amount &bull; Q1→Q4 Sequential)</option>
                         </>
                       ) : (
                         <>
@@ -1336,6 +1355,7 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
                               Activity &amp; Event Fees Only (₹{Number(feeSummary?.activity_fee_due || 0).toLocaleString('en-IN')} Due)
                             </option>
                           )}
+                          <option value="OTHER">Other (Custom Amount &bull; Q1→Q4 Sequential)</option>
                         </>
                       )}
                     </select>
@@ -1689,13 +1709,21 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
                         <td className="py-2.5 px-3 text-right font-mono font-bold text-slate-900">
                           ₹{Number(d.base_due).toLocaleString('en-IN')}
                         </td>
-                        <td className="py-2.5 px-3 text-right font-mono font-bold text-amber-700">
+                        <td className="py-2.5 px-3 text-right font-mono font-bold text-amber-700 align-top">
                           {Number(d.late_penalty) > 0 ? (
-                            <div>
-                              <span>+₹{Number(d.late_penalty).toLocaleString('en-IN')}</span>
-                              <span className="block text-[9px] font-normal text-amber-800 line-clamp-1" title={d.penalty_reason}>
-                                {d.penalty_reason}
-                              </span>
+                            <div className="max-w-[220px] ml-auto space-y-0.5">
+                              <span className="block">+₹{Number(d.late_penalty).toLocaleString('en-IN')}</span>
+                              {d.penalty_reason && (
+                                <div className="font-sans text-[9px] font-normal text-amber-800 space-y-0.5 leading-snug">
+                                  {String(d.penalty_reason)
+                                    .split(' + ')
+                                    .map((reasonPart, rIdx) => (
+                                      <div key={rIdx} className="whitespace-normal">
+                                        {reasonPart}
+                                      </div>
+                                    ))}
+                                </div>
+                              )}
                             </div>
                           ) : (
                             <span className="text-slate-400 font-normal">₹0</span>
@@ -2165,54 +2193,97 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
                 </p>
               </div>
 
-              <div>
-                <label className="block text-xs font-bold text-slate-700 text-center mb-2">
-                  Enter 6-Digit OTP Spoken by Parent:
-                </label>
-                <input
-                  type="text"
-                  maxLength={6}
-                  placeholder="000000"
-                  value={inputOtp}
-                  onChange={(e) => setInputOtp(e.target.value.replace(/\D/g, ''))}
-                  autoFocus
-                  required
-                  className="w-full text-center text-2xl font-mono font-black tracking-widest py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-slate-900 focus:bg-white focus:border-emerald-600 outline-hidden"
-                />
-              </div>
+              {!otpVerifiedStep ? (
+                <>
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 text-center mb-2">
+                      Enter 6-Digit OTP Spoken by Parent:
+                    </label>
+                    <input
+                      type="text"
+                      maxLength={6}
+                      placeholder="000000"
+                      value={inputOtp}
+                      onChange={(e) => setInputOtp(e.target.value.replace(/\D/g, ''))}
+                      autoFocus
+                      required
+                      className="w-full text-center text-2xl font-mono font-black tracking-widest py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-slate-900 focus:bg-white focus:border-emerald-600 outline-hidden"
+                    />
+                  </div>
 
-              <div className="flex items-center justify-between text-xs text-slate-500 font-semibold px-1">
-                <span className="flex items-center gap-1">
-                  <Clock className="w-3.5 h-3.5 text-slate-400" />
-                  Expires in: {Math.floor(countdown / 60)}:{(countdown % 60).toString().padStart(2, '0')}
-                </span>
+                  <div className="flex items-center justify-between text-xs text-slate-500 font-semibold px-1">
+                    <span className="flex items-center gap-1">
+                      <Clock className="w-3.5 h-3.5 text-slate-400" />
+                      Expires in: {Math.floor(countdown / 60)}:{(countdown % 60).toString().padStart(2, '0')}
+                    </span>
 
-                <button
-                  type="button"
-                  onClick={handleInitiateCashPayment}
-                  className="text-emerald-700 hover:underline cursor-pointer flex items-center gap-1"
-                >
-                  <RotateCcw className="w-3 h-3" />
-                  <span>Resend OTP</span>
-                </button>
-              </div>
+                    <button
+                      type="button"
+                      onClick={handleInitiateCashPayment}
+                      className="text-emerald-700 hover:underline cursor-pointer flex items-center gap-1"
+                    >
+                      <RotateCcw className="w-3 h-3" />
+                      <span>Resend OTP</span>
+                    </button>
+                  </div>
 
-              <div className="pt-2">
-                <button
-                  type="submit"
-                  disabled={verifyingOtp || inputOtp.length !== 6}
-                  className="w-full py-2.5 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white rounded-xl text-xs font-bold shadow-xs flex items-center justify-center gap-1.5 transition-all cursor-pointer"
-                >
-                  {verifyingOtp ? (
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                  ) : (
-                    <>
-                      <CheckCircle className="w-4 h-4" />
-                      <span>Verify OTP &amp; Commit to Ledger</span>
-                    </>
-                  )}
-                </button>
-              </div>
+                  <div className="pt-2">
+                    <button
+                      type="submit"
+                      disabled={verifyingOtp || inputOtp.length !== 6}
+                      className="w-full py-2.5 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white rounded-xl text-xs font-bold shadow-xs flex items-center justify-center gap-1.5 transition-all cursor-pointer"
+                    >
+                      {verifyingOtp ? (
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                      ) : (
+                        <>
+                          <CheckCircle className="w-4 h-4" />
+                          <span>Verify OTP</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div className="px-3 py-2 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-bold flex items-center justify-center gap-1.5">
+                    <CheckCircle className="w-4 h-4 text-emerald-600" />
+                    <span>OTP Verified! Enter Receipt Number to Complete</span>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                      Receipt Number
+                    </label>
+                    <input
+                      type="text"
+                      placeholder="Enter receipt number"
+                      value={inputReceiptNumber}
+                      onChange={(e) => setInputReceiptNumber(e.target.value)}
+                      autoFocus
+                      required
+                      className="w-full px-3 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-sm font-mono font-bold text-slate-900 focus:bg-white focus:border-emerald-600 outline-hidden"
+                    />
+                  </div>
+
+                  <div className="pt-2">
+                    <button
+                      type="submit"
+                      disabled={verifyingOtp || !inputReceiptNumber.trim()}
+                      className="w-full py-2.5 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white rounded-xl text-xs font-bold shadow-xs flex items-center justify-center gap-1.5 transition-all cursor-pointer"
+                    >
+                      {verifyingOtp ? (
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                      ) : (
+                        <>
+                          <CheckCircle className="w-4 h-4" />
+                          <span>Save Receipt &amp; Commit to Ledger</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
+                </>
+              )}
             </form>
           </div>
         </div>

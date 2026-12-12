@@ -148,7 +148,7 @@ class ActivityFeeSerializer(serializers.ModelSerializer):
         many=True, queryset=FeeStudent.objects.all(), write_only=True, source="students", required=False
     )
     students_summary = serializers.SerializerMethodField()
-    due_date = serializers.DateField(required=False, default=timezone.now)
+    due_date = serializers.DateField(required=False, default=timezone.localdate)
     target_students_count = serializers.SerializerMethodField()
 
     class Meta:
@@ -183,13 +183,6 @@ class ActivityFeeSerializer(serializers.ModelSerializer):
         from .services import get_activity_event_student_statuses
 
         st_qs = obj.students.select_related("fee_class").filter(is_active=True).order_by("student_name")
-        if not st_qs.exists():
-            # Legacy fallback: derive from assigned classes if no explicit event students were stored
-            class_ids = list(obj.classes.values_list("id", flat=True))
-            if class_ids:
-                st_qs = FeeStudent.objects.select_related("fee_class").filter(
-                    fee_class_id__in=class_ids, is_active=True
-                ).order_by("student_name")
         students_list = list(st_qs)
         statuses = get_activity_event_student_statuses(obj, students_list)
         return [
@@ -218,11 +211,7 @@ class ActivityFeeSerializer(serializers.ModelSerializer):
         ]
 
     def get_target_students_count(self, obj):
-        explicit_count = obj.students.filter(is_active=True).count()
-        if explicit_count > 0:
-            return explicit_count
-        class_ids = obj.classes.values_list("id", flat=True)
-        return FeeStudent.objects.filter(fee_class_id__in=class_ids, is_active=True).count()
+        return obj.students.filter(is_active=True).count()
 
 
 class CashDrawerClosingSerializer(serializers.ModelSerializer):

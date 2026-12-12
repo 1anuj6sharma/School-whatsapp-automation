@@ -81,6 +81,20 @@ export function FeeManagementPage({ showToast, initialTab = 'slabs', standaloneM
   const [newClassId, setNewClassId] = useState('');
   const [savingStudent, setSavingStudent] = useState(false);
 
+  // Edit Fee Student Modal State
+  const [editingFeeStudent, setEditingFeeStudent] = useState(null);
+  const [editStudentName, setEditStudentName] = useState('');
+  const [editParentName, setEditParentName] = useState('');
+  const [editPhone, setEditPhone] = useState('');
+  const [editClassId, setEditClassId] = useState('');
+  const [editQ1Fee, setEditQ1Fee] = useState('');
+  const [editQ2Fee, setEditQ2Fee] = useState('');
+  const [editQ3Fee, setEditQ3Fee] = useState('');
+  const [editQ4Fee, setEditQ4Fee] = useState('');
+  const [editQuarterFeeTouched, setEditQuarterFeeTouched] = useState({});
+  const [editTotalFee, setEditTotalFee] = useState('');
+  const [updatingStudent, setUpdatingStudent] = useState(false);
+
   // Passbook Modal for Student in Roster
   const [selectedStudentPassbook, setSelectedStudentPassbook] = useState(null);
   const [studentPassbookData, setStudentPassbookData] = useState(null);
@@ -293,12 +307,12 @@ export function FeeManagementPage({ showToast, initialTab = 'slabs', standaloneM
 
   const handleDownloadSampleTemplate = () => {
     const csvContent =
-      'student_name,parent_name,class,section,phone\n' +
-      'AARNA GARG,MR. YASH GARG,1,A,9102742082830\n' +
-      'AARAV SHARMA,MR. ROHIT SHARMA,1,B,919876543210\n' +
-      'ANANYA VERMA,MRS. PRIYA VERMA,2,A,919812345678\n' +
-      'VIHAAN MEHTA,MR. RAJESH MEHTA,2,B,919823456789\n' +
-      'ISHAN GUPTA,MR. AMIT GUPTA,3,A,919834567890\n';
+      'student_name,parent_name,class,section,phone,quarter 1 fee,quarter 2 fee,quarter 3 fee,quarter 4 fee,Total fee\n' +
+      'AARNA GARG,MR. YASH GARG,1,A,9102742082830,1500,1500,1500,1500,6000\n' +
+      'AARAV SHARMA,MR. ROHIT SHARMA,1,B,919876543210,1500,1500,1500,1500,6000\n' +
+      'ANANYA VERMA,MRS. PRIYA VERMA,2,A,919812345678,1800,1800,1800,1800,7200\n' +
+      'VIHAAN MEHTA,MR. RAJESH MEHTA,2,B,919823456789,1800,1800,1800,1800,7200\n' +
+      'ISHAN GUPTA,MR. AMIT GUPTA,3,A,919834567890,2000,2000,2000,2000,8000\n';
 
     const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
@@ -317,6 +331,81 @@ export function FeeManagementPage({ showToast, initialTab = 'slabs', standaloneM
     setShowImportModal(true);
   };
 
+  const handleOpenEditStudent = (st) => {
+    setEditingFeeStudent(st);
+    setEditStudentName(st.student_name || '');
+    setEditParentName(st.parent_name || '');
+    setEditPhone(st.whatsapp_number || '');
+    setEditClassId(st.class_id ? String(st.class_id) : '');
+    // Match the editable values to the remaining due shown in the roster.
+    const q1 = String(st.q1_fee ?? '0');
+    const q2 = String(st.q2_fee ?? '0');
+    const q3 = String(st.q3_fee ?? '0');
+    const q4 = String(st.q4_fee ?? '0');
+    setEditQ1Fee(q1);
+    setEditQ2Fee(q2);
+    setEditQ3Fee(q3);
+    setEditQ4Fee(q4);
+    setEditQuarterFeeTouched({});
+    const computedTotal = (parseFloat(q1) || 0) + (parseFloat(q2) || 0) + (parseFloat(q3) || 0) + (parseFloat(q4) || 0);
+    setEditTotalFee(String(computedTotal));
+  };
+
+  const handleQuarterFeeChange = (setter, qKey, nextVal) => {
+    setter(nextVal);
+    const touched = { ...editQuarterFeeTouched, [qKey]: true };
+    setEditQuarterFeeTouched(touched);
+    const vals = {
+      q1: qKey === 'q1' ? nextVal : editQ1Fee,
+      q2: qKey === 'q2' ? nextVal : editQ2Fee,
+      q3: qKey === 'q3' ? nextVal : editQ3Fee,
+      q4: qKey === 'q4' ? nextVal : editQ4Fee,
+    };
+    const sum = ['q1', 'q2', 'q3', 'q4'].reduce(
+      (total, key) => total + (parseFloat(vals[key]) || 0),
+      0
+    );
+    setEditTotalFee(String(sum));
+  };
+
+  const handleSaveEditStudent = async (e) => {
+    e.preventDefault();
+    if (!editingFeeStudent) return;
+    setUpdatingStudent(true);
+    try {
+      const updateData = {
+        student_name: editStudentName.trim(),
+        parent_name: editParentName.trim(),
+        whatsapp_number: editPhone.trim(),
+        class_id: editClassId ? Number(editClassId) : null,
+        total_fee: editTotalFee === '' ? null : editTotalFee,
+        academic_year: academicYear,
+      };
+      const quarterInputs = { q1: editQ1Fee, q2: editQ2Fee, q3: editQ3Fee, q4: editQ4Fee };
+      Object.entries(quarterInputs).forEach(([quarter, value]) => {
+        if (editQuarterFeeTouched[quarter]) {
+          const originalDue = Number(editingFeeStudent[`${quarter}_fee`] || 0);
+          if (value === '' || Number(value) !== originalDue) {
+            updateData[`${quarter}_fee_due`] = value === '' ? null : value;
+          }
+        }
+      });
+      await api.updateFeeStudent(editingFeeStudent.id, updateData);
+      const editedId = editingFeeStudent.id;
+      showToast?.({ type: 'success', title: 'Student Updated', message: `Fee details updated for ${editStudentName}.` });
+      setEditingFeeStudent(null);
+      await loadFeeStudents();
+      await loadData();
+      if (selectedStudentPassbook?.id === editedId) {
+        await handleViewStudentPassbook({ ...selectedStudentPassbook, id: editedId });
+      }
+    } catch (err) {
+      showToast?.({ type: 'error', title: 'Update Failed', message: err.message || 'Could not update student fee details.' });
+    } finally {
+      setUpdatingStudent(false);
+    }
+  };
+
   const handleImportStudents = async (e) => {
     e.preventDefault();
     if (!importFile) {
@@ -333,6 +422,7 @@ export function FeeManagementPage({ showToast, initialTab = 'slabs', standaloneM
     try {
       const formData = new FormData();
       formData.append('file', importFile);
+      formData.append('academic_year', academicYear);
       const res = await api.importFeeStudents(formData);
       setImportResult(res);
       showToast?.({
@@ -1058,8 +1148,13 @@ export function FeeManagementPage({ showToast, initialTab = 'slabs', standaloneM
                       <th className="py-3 px-4">Class &amp; Section</th>
                       <th className="py-3 px-4">Parent Name</th>
                       <th className="py-3 px-4">WhatsApp Contact</th>
+                      <th className="py-3 px-4 text-right">Q1 Due</th>
+                      <th className="py-3 px-4 text-right">Q2 Due</th>
+                      <th className="py-3 px-4 text-right">Q3 Due</th>
+                      <th className="py-3 px-4 text-right">Q4 Due</th>
+                      <th className="py-3 px-4 text-right">Late Penalty</th>
                       <th className="py-3 px-4 text-right">Ledger Outstanding</th>
-                      <th className="py-3 px-4 text-center w-48">Action</th>
+                      <th className="py-3 px-4 text-center w-56">Action</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
@@ -1105,6 +1200,27 @@ export function FeeManagementPage({ showToast, initialTab = 'slabs', standaloneM
                         <td className="py-3 px-4 font-mono text-slate-700">
                           {st.whatsapp_number ? `+${st.whatsapp_number}` : '—'}
                         </td>
+                        <td className="py-3 px-3 text-right font-mono text-xs text-slate-700 whitespace-nowrap">
+                          ₹{Number(st.q1_fee || 0).toLocaleString('en-IN')}
+                        </td>
+                        <td className="py-3 px-3 text-right font-mono text-xs text-slate-700 whitespace-nowrap">
+                          ₹{Number(st.q2_fee || 0).toLocaleString('en-IN')}
+                        </td>
+                        <td className="py-3 px-3 text-right font-mono text-xs text-slate-700 whitespace-nowrap">
+                          ₹{Number(st.q3_fee || 0).toLocaleString('en-IN')}
+                        </td>
+                        <td className="py-3 px-3 text-right font-mono text-xs text-slate-700 whitespace-nowrap">
+                          ₹{Number(st.q4_fee || 0).toLocaleString('en-IN')}
+                        </td>
+                        <td className="py-3 px-3 text-right font-mono font-bold text-xs whitespace-nowrap">
+                          {Number(st.late_penalty || 0) > 0 ? (
+                            <span className="px-2 py-0.5 rounded bg-amber-100 text-amber-800 border border-amber-200">
+                              ₹{Number(st.late_penalty).toLocaleString('en-IN')}
+                            </span>
+                          ) : (
+                            <span className="text-slate-400 font-normal">₹0</span>
+                          )}
+                        </td>
                         <td className="py-3 px-4 text-right font-mono font-bold text-xs">
                           {Number(st.fees_due || 0) > 0 ? (
                             <span className="text-rose-600 block">
@@ -1121,6 +1237,14 @@ export function FeeManagementPage({ showToast, initialTab = 'slabs', standaloneM
                         </td>
                         <td className="py-3 px-4 text-center">
                           <div className="flex items-center justify-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => handleOpenEditStudent(st)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-bold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 transition-colors cursor-pointer"
+                              title="Edit Fee Student & Quarterly Fees"
+                            >
+                              <Edit2 className="w-3.5 h-3.5" />
+                            </button>
                             <button
                               type="button"
                               onClick={() => handleViewStudentPassbook(st)}
@@ -1935,7 +2059,7 @@ export function FeeManagementPage({ showToast, initialTab = 'slabs', standaloneM
                     <span>Download Sample Template</span>
                   </span>
                   <p className="text-[11px] text-emerald-800">
-                    Get pre-formatted spreadsheet with <code className="font-mono font-bold text-[10px]">student_name</code>, <code className="font-mono font-bold text-[10px]">parent_name</code>, <code className="font-mono font-bold text-[10px]">class</code>, <code className="font-mono font-bold text-[10px]">section</code>, <code className="font-mono font-bold text-[10px]">phone</code>.
+                    Get pre-formatted spreadsheet with <code className="font-mono font-bold text-[10px]">student_name</code>, <code className="font-mono font-bold text-[10px]">parent_name</code>, <code className="font-mono font-bold text-[10px]">class</code>, <code className="font-mono font-bold text-[10px]">section</code>, <code className="font-mono font-bold text-[10px]">phone</code>, <code className="font-mono font-bold text-[10px]">quarter 1 fee</code>, <code className="font-mono font-bold text-[10px]">quarter 2 fee</code>, <code className="font-mono font-bold text-[10px]">quarter 3 fee</code>, <code className="font-mono font-bold text-[10px]">quarter 4 fee</code>, <code className="font-mono font-bold text-[10px]">Total fee</code>.
                   </p>
                 </div>
                 <button
@@ -2046,6 +2170,166 @@ export function FeeManagementPage({ showToast, initialTab = 'slabs', standaloneM
                       <span>Upload &amp; Import</span>
                     </>
                   )}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* ─── MODAL: Edit Fee Student & Quarterly Fees ───────────────────── */}
+      {editingFeeStudent && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4"
+          onClick={() => setEditingFeeStudent(null)}
+        >
+          <div
+            className="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-lg overflow-hidden animate-in fade-in zoom-in-95 duration-150"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="p-4 border-b border-slate-100 flex items-center justify-between bg-slate-900 text-white">
+              <h3 className="text-sm font-bold flex items-center gap-2">
+                <Edit2 className="w-4 h-4 text-emerald-400" />
+                <span>Edit Fee Student &amp; Quarterly Fees</span>
+              </h3>
+              <button
+                type="button"
+                onClick={() => setEditingFeeStudent(null)}
+                className="p-1 rounded-lg hover:bg-white/10 text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveEditStudent} className="p-5 space-y-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-700 mb-1">Student Name *</label>
+                  <input
+                    type="text"
+                    value={editStudentName}
+                    onChange={(e) => setEditStudentName(e.target.value)}
+                    required
+                    className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-semibold text-slate-800 focus:border-emerald-500 outline-hidden"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-700 mb-1">Parent Name</label>
+                  <input
+                    type="text"
+                    value={editParentName}
+                    onChange={(e) => setEditParentName(e.target.value)}
+                    className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-semibold text-slate-800 focus:border-emerald-500 outline-hidden"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-700 mb-1">WhatsApp Phone *</label>
+                  <input
+                    type="text"
+                    value={editPhone}
+                    onChange={(e) => setEditPhone(e.target.value)}
+                    required
+                    className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-mono font-semibold text-slate-800 focus:border-emerald-500 outline-hidden"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-700 mb-1">Class &amp; Section</label>
+                  <select
+                    value={editClassId}
+                    onChange={(e) => setEditClassId(e.target.value)}
+                    className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-semibold text-slate-800 focus:border-emerald-500 outline-hidden cursor-pointer"
+                  >
+                    <option value="">General Class</option>
+                    {classes.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name} {c.section ? `(${c.section})` : ''}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
+                <span className="text-[11px] font-bold text-slate-700 uppercase tracking-wider block">
+                  Quarterly Remaining Due (₹)
+                </span>
+                <p className="text-[10px] text-slate-500">
+                  Values match the remaining due shown in the student roster. Future quarters show ₹0 until their start date.
+                </p>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                  <div>
+                    <label className="block text-[10px] font-bold text-slate-600 mb-1">Quarter 1 Due</label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      value={editQ1Fee}
+                      onChange={(e) => handleQuarterFeeChange(setEditQ1Fee, 'q1', e.target.value)}
+                      className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-xs font-mono font-bold text-slate-900 focus:border-emerald-500 outline-hidden"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-bold text-slate-600 mb-1">Quarter 2 Due</label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      value={editQ2Fee}
+                      onChange={(e) => handleQuarterFeeChange(setEditQ2Fee, 'q2', e.target.value)}
+                      className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-xs font-mono font-bold text-slate-900 focus:border-emerald-500 outline-hidden"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-bold text-slate-600 mb-1">Quarter 3 Due</label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      value={editQ3Fee}
+                      onChange={(e) => handleQuarterFeeChange(setEditQ3Fee, 'q3', e.target.value)}
+                      className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-xs font-mono font-bold text-slate-900 focus:border-emerald-500 outline-hidden"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-bold text-slate-600 mb-1">Quarter 4 Due</label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      value={editQ4Fee}
+                      onChange={(e) => handleQuarterFeeChange(setEditQ4Fee, 'q4', e.target.value)}
+                      className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-xs font-mono font-bold text-slate-900 focus:border-emerald-500 outline-hidden"
+                    />
+                  </div>
+                </div>
+                <div>
+                  <label className="block text-[10px] font-bold text-slate-600 mb-1">Total Fee (₹)</label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    value={editTotalFee}
+                    onChange={(e) => setEditTotalFee(e.target.value)}
+                    className="w-full px-3 py-1.5 bg-white border border-emerald-300 rounded-lg text-xs font-mono font-black text-emerald-900 focus:border-emerald-500 outline-hidden"
+                  />
+                </div>
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setEditingFeeStudent(null)}
+                  className="px-4 py-2 border border-slate-200 text-slate-700 hover:bg-slate-50 rounded-xl text-xs font-bold cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={updatingStudent}
+                  className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                >
+                  {updatingStudent ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <CheckCircle className="w-3.5 h-3.5" />}
+                  <span>Save Changes</span>
                 </button>
               </div>
             </form>

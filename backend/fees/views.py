@@ -1605,6 +1605,7 @@ class OperatorSendCashPaymentOTPView(APIView):
         payment_mode = request.data.get("payment_mode", "CASH")
         activity_fee_id = request.data.get("activity_fee_id")
         note = request.data.get("note", "")
+        cash_denominations = request.data.get("cash_denominations")
 
         if not student_id or not amount:
             return Response({"error": "student_id and amount are required."}, status=status.HTTP_400_BAD_REQUEST)
@@ -1630,6 +1631,7 @@ class OperatorSendCashPaymentOTPView(APIView):
                 payment_mode=payment_mode,
                 activity_fee_id=activity_fee_id,
                 note=note,
+                cash_denominations=cash_denominations,
             )
 
             # Local Indian Standard Time (IST) formatting
@@ -1713,6 +1715,7 @@ class OperatorVerifyPaymentOTPView(APIView):
         note = request.data.get("note")
         validate_only = bool(request.data.get("validate_only", False))
         receipt_number = (request.data.get("receipt_number") or "").strip()
+        cash_denominations = request.data.get("cash_denominations")
 
         if not session_id or not input_otp:
             return Response({"error": "session_id and otp_code are required."}, status=status.HTTP_400_BAD_REQUEST)
@@ -1745,6 +1748,7 @@ class OperatorVerifyPaymentOTPView(APIView):
                 payment_mode=payment_mode,
                 note=note,
                 receipt_number=receipt_number,
+                cash_denominations=cash_denominations,
             )
 
             student = session.student
@@ -1856,6 +1860,7 @@ class OperatorVerifyPaymentOTPView(APIView):
                 "total_due_with_late_fees": str(total_due_with_late_fees),
                 "collected_by": (session.collected_by or "Fee Counter Operator").split("|")[0],
                 "note": session.note or "",
+                "cash_denominations": session.cash_denominations if (session.payment_mode or "CASH") == "CASH" else None,
                 "date": receipt_date_str,
                 "status": "VERIFIED"
             })

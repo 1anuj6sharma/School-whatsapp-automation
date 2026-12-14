@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect } from "react";
 import {
   Layers,
   Plus,
@@ -29,13 +29,17 @@ import {
   FileSpreadsheet,
   CheckSquare,
   Square,
-} from 'lucide-react';
-import { api } from '../services/api';
-import { sortClassesAscending } from '../utils/classSort';
-import { ACADEMIC_YEARS } from '../utils/academicYears';
-import { OnlineNoteModal } from '../components/OnlineNoteModal';
+} from "lucide-react";
+import { api } from "../services/api";
+import { sortClassesAscending } from "../utils/classSort";
+import { ACADEMIC_YEARS } from "../utils/academicYears";
+import { OnlineNoteModal } from "../components/OnlineNoteModal";
 
-export function FeeManagementPage({ showToast, initialTab = 'slabs', standaloneMode = false }) {
+export function FeeManagementPage({
+  showToast,
+  initialTab = "slabs",
+  standaloneMode = false,
+}) {
   // Active Tab: 'slabs' | 'students'
   const [activeTab, setActiveTab] = useState(initialTab);
 
@@ -43,56 +47,56 @@ export function FeeManagementPage({ showToast, initialTab = 'slabs', standaloneM
   const [slabs, setSlabs] = useState([]);
   const [classes, setClasses] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [academicYear, setAcademicYear] = useState('2026-2027');
+  const [academicYear, setAcademicYear] = useState("2026-2027");
   const [clearingSection, setClearingSection] = useState(false);
 
   // Slab Modal State
   const [showModal, setShowModal] = useState(false);
-  const [modalMode, setModalMode] = useState('CREATE'); // 'CREATE' | 'EDIT'
+  const [modalMode, setModalMode] = useState("CREATE"); // 'CREATE' | 'EDIT'
   const [editingSlabId, setEditingSlabId] = useState(null);
   const [saving, setSaving] = useState(false);
   const [selectedViewSlab, setSelectedViewSlab] = useState(null);
 
   // Slab Form State
-  const [formName, setFormName] = useState('');
-  const [formQuarterlyFee, setFormQuarterlyFee] = useState('');
+  const [formName, setFormName] = useState("");
+  const [formQuarterlyFee, setFormQuarterlyFee] = useState("");
   const [formClassIds, setFormClassIds] = useState([]);
-  const [formDesc, setFormDesc] = useState('');
+  const [formDesc, setFormDesc] = useState("");
 
   // Quarterly Billing Trigger State
   const [postingQuarter, setPostingQuarter] = useState(false);
-  const [selectedQuarterToBill, setSelectedQuarterToBill] = useState('ALL');
+  const [selectedQuarterToBill, setSelectedQuarterToBill] = useState("ALL");
   const [autoPostBilling, setAutoPostBilling] = useState(true);
 
   // Fee Students State (Accounts Roster)
   const [feeStudents, setFeeStudents] = useState([]);
   const [loadingStudents, setLoadingStudents] = useState(true);
-  const [studentSearch, setStudentSearch] = useState('');
-  const [studentClassId, setStudentClassId] = useState('');
+  const [studentSearch, setStudentSearch] = useState("");
+  const [studentClassId, setStudentClassId] = useState("");
   const [studentPage, setStudentPage] = useState(1);
   const studentPageSize = 25;
 
   // Add Fee Student Modal State
   const [showAddStudentModal, setShowAddStudentModal] = useState(false);
-  const [newStudentName, setNewStudentName] = useState('');
-  const [newParentName, setNewParentName] = useState('');
-  const [newWhatsappNumber, setNewWhatsappNumber] = useState('');
-  const [newAdmissionNumber, setNewAdmissionNumber] = useState('');
-  const [newClassId, setNewClassId] = useState('');
+  const [newStudentName, setNewStudentName] = useState("");
+  const [newParentName, setNewParentName] = useState("");
+  const [newWhatsappNumber, setNewWhatsappNumber] = useState("");
+  const [newAdmissionNumber, setNewAdmissionNumber] = useState("");
+  const [newClassId, setNewClassId] = useState("");
   const [savingStudent, setSavingStudent] = useState(false);
 
   // Edit Fee Student Modal State
   const [editingFeeStudent, setEditingFeeStudent] = useState(null);
-  const [editStudentName, setEditStudentName] = useState('');
-  const [editParentName, setEditParentName] = useState('');
-  const [editPhone, setEditPhone] = useState('');
-  const [editClassId, setEditClassId] = useState('');
-  const [editQ1Fee, setEditQ1Fee] = useState('');
-  const [editQ2Fee, setEditQ2Fee] = useState('');
-  const [editQ3Fee, setEditQ3Fee] = useState('');
-  const [editQ4Fee, setEditQ4Fee] = useState('');
+  const [editStudentName, setEditStudentName] = useState("");
+  const [editParentName, setEditParentName] = useState("");
+  const [editPhone, setEditPhone] = useState("");
+  const [editClassId, setEditClassId] = useState("");
+  const [editQ1Fee, setEditQ1Fee] = useState("");
+  const [editQ2Fee, setEditQ2Fee] = useState("");
+  const [editQ3Fee, setEditQ3Fee] = useState("");
+  const [editQ4Fee, setEditQ4Fee] = useState("");
   const [editQuarterFeeTouched, setEditQuarterFeeTouched] = useState({});
-  const [editTotalFee, setEditTotalFee] = useState('');
+  const [editTotalFee, setEditTotalFee] = useState("");
   const [updatingStudent, setUpdatingStudent] = useState(false);
 
   // Passbook Modal for Student in Roster
@@ -115,10 +119,12 @@ export function FeeManagementPage({ showToast, initialTab = 'slabs', standaloneM
     setLoadingStudents(true);
     try {
       const res = await api.getFeeStudents({ academic_year: academicYear });
-      const list = Array.isArray(res) ? res : (res?.students || res?.results || []);
+      const list = Array.isArray(res)
+        ? res
+        : res?.students || res?.results || [];
       setFeeStudents(list);
     } catch (err) {
-      console.error('Failed to load fee students:', err);
+      console.error("Failed to load fee students:", err);
     } finally {
       setLoadingStudents(false);
     }
@@ -134,13 +140,15 @@ export function FeeManagementPage({ showToast, initialTab = 'slabs', standaloneM
     setStudentPassbookData(null);
     setLoadingStudentPassbook(true);
     try {
-      const res = await api.getStudentPassbook(student.id, { academic_year: academicYear });
+      const res = await api.getStudentPassbook(student.id, {
+        academic_year: academicYear,
+      });
       setStudentPassbookData(res);
     } catch (err) {
       showToast?.({
-        type: 'error',
-        title: 'Passbook Error',
-        message: err.message || 'Could not load student passbook.'
+        type: "error",
+        title: "Passbook Error",
+        message: err.message || "Could not load student passbook.",
       });
     } finally {
       setLoadingStudentPassbook(false);
@@ -148,11 +156,11 @@ export function FeeManagementPage({ showToast, initialTab = 'slabs', standaloneM
   };
 
   const handleOpenAddStudentModal = () => {
-    setNewStudentName('');
-    setNewParentName('');
-    setNewWhatsappNumber('');
-    setNewAdmissionNumber('');
-    setNewClassId(classes.length > 0 ? String(classes[0].id) : '');
+    setNewStudentName("");
+    setNewParentName("");
+    setNewWhatsappNumber("");
+    setNewAdmissionNumber("");
+    setNewClassId(classes.length > 0 ? String(classes[0].id) : "");
     setShowAddStudentModal(true);
   };
 
@@ -160,17 +168,18 @@ export function FeeManagementPage({ showToast, initialTab = 'slabs', standaloneM
     e.preventDefault();
     if (!newStudentName.trim() || !newWhatsappNumber.trim()) {
       showToast?.({
-        type: 'error',
-        title: 'Validation Error',
-        message: 'Student name and WhatsApp number are required.',
+        type: "error",
+        title: "Validation Error",
+        message: "Student name and WhatsApp number are required.",
       });
       return;
     }
 
     setSavingStudent(true);
     try {
-      const cleanDigits = newWhatsappNumber.replace(/\D/g, '');
-      const formattedPhone = cleanDigits.length === 10 ? `91${cleanDigits}` : cleanDigits;
+      const cleanDigits = newWhatsappNumber.replace(/\D/g, "");
+      const formattedPhone =
+        cleanDigits.length === 10 ? `91${cleanDigits}` : cleanDigits;
 
       await api.createFeeStudent({
         student_name: newStudentName.trim(),
@@ -181,23 +190,23 @@ export function FeeManagementPage({ showToast, initialTab = 'slabs', standaloneM
       });
 
       showToast?.({
-        type: 'success',
-        title: 'Student Added',
+        type: "success",
+        title: "Student Added",
         message: `${newStudentName.trim()} has been enrolled into the Fee Accounts roster!`,
       });
 
       setShowAddStudentModal(false);
-      setNewStudentName('');
-      setNewParentName('');
-      setNewWhatsappNumber('');
-      setNewAdmissionNumber('');
-      setNewClassId('');
+      setNewStudentName("");
+      setNewParentName("");
+      setNewWhatsappNumber("");
+      setNewAdmissionNumber("");
+      setNewClassId("");
       loadFeeStudents();
     } catch (err) {
       showToast?.({
-        type: 'error',
-        title: 'Failed to Add Student',
-        message: err.message || 'Could not register fee student.',
+        type: "error",
+        title: "Failed to Add Student",
+        message: err.message || "Could not register fee student.",
       });
     } finally {
       setSavingStudent(false);
@@ -219,10 +228,13 @@ export function FeeManagementPage({ showToast, initialTab = 'slabs', standaloneM
     );
   });
 
-  const studentTotalPages = Math.max(1, Math.ceil(filteredFeeStudents.length / studentPageSize));
+  const studentTotalPages = Math.max(
+    1,
+    Math.ceil(filteredFeeStudents.length / studentPageSize),
+  );
   const paginatedStudents = filteredFeeStudents.slice(
     (studentPage - 1) * studentPageSize,
-    studentPage * studentPageSize
+    studentPage * studentPageSize,
   );
 
   const currentPageStudentIds = paginatedStudents.map((s) => s.id);
@@ -232,22 +244,26 @@ export function FeeManagementPage({ showToast, initialTab = 'slabs', standaloneM
 
   const handleToggleSelectAll = () => {
     if (allCurrentPageSelected) {
-      setSelectedStudentIds((prev) => prev.filter((id) => !currentPageStudentIds.includes(id)));
+      setSelectedStudentIds((prev) =>
+        prev.filter((id) => !currentPageStudentIds.includes(id)),
+      );
     } else {
-      setSelectedStudentIds((prev) => Array.from(new Set([...prev, ...currentPageStudentIds])));
+      setSelectedStudentIds((prev) =>
+        Array.from(new Set([...prev, ...currentPageStudentIds])),
+      );
     }
   };
 
   const handleToggleSelectStudent = (id) => {
     setSelectedStudentIds((prev) =>
-      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id],
     );
   };
 
   const handleDeleteSingleStudent = async (student) => {
     if (
       !window.confirm(
-        `Are you sure you want to delete ${student.student_name} from Fee Management and remove their sub-ledger account in Chart of Accounts?\n\nNote: WhatsApp broadcast contacts remain completely untouched.`
+        `Are you sure you want to delete ${student.student_name} from Fee Management and remove their sub-ledger account in Chart of Accounts?\n\nNote: WhatsApp broadcast contacts remain completely untouched.`,
       )
     ) {
       return;
@@ -256,18 +272,18 @@ export function FeeManagementPage({ showToast, initialTab = 'slabs', standaloneM
     try {
       await api.deleteFeeStudent(student.id);
       showToast?.({
-        type: 'success',
-        title: 'Student Deleted',
-        message: `${student.student_name} removed from fee roster and ledger.`
+        type: "success",
+        title: "Student Deleted",
+        message: `${student.student_name} removed from fee roster and ledger.`,
       });
       setSelectedStudentIds((prev) => prev.filter((id) => id !== student.id));
       await loadFeeStudents();
       await loadData();
     } catch (err) {
       showToast?.({
-        type: 'error',
-        title: 'Delete Failed',
-        message: err.message || 'Failed to delete fee student.'
+        type: "error",
+        title: "Delete Failed",
+        message: err.message || "Failed to delete fee student.",
       });
     }
   };
@@ -277,7 +293,7 @@ export function FeeManagementPage({ showToast, initialTab = 'slabs', standaloneM
 
     if (
       !window.confirm(
-        `Are you sure you want to delete ${selectedStudentIds.length} selected student(s) from Fee Management and remove their sub-ledger accounts in Chart of Accounts?\n\nNote: WhatsApp broadcast contacts remain completely untouched.`
+        `Are you sure you want to delete ${selectedStudentIds.length} selected student(s) from Fee Management and remove their sub-ledger accounts in Chart of Accounts?\n\nNote: WhatsApp broadcast contacts remain completely untouched.`,
       )
     ) {
       return;
@@ -287,18 +303,19 @@ export function FeeManagementPage({ showToast, initialTab = 'slabs', standaloneM
     try {
       const res = await api.bulkDeleteFeeStudents(selectedStudentIds);
       showToast?.({
-        type: 'success',
-        title: 'Bulk Delete Complete',
-        message: res.message || `Deleted ${selectedStudentIds.length} fee student(s).`
+        type: "success",
+        title: "Bulk Delete Complete",
+        message:
+          res.message || `Deleted ${selectedStudentIds.length} fee student(s).`,
       });
       setSelectedStudentIds([]);
       await loadFeeStudents();
       await loadData();
     } catch (err) {
       showToast?.({
-        type: 'error',
-        title: 'Bulk Delete Failed',
-        message: err.message || 'Failed to delete selected students.'
+        type: "error",
+        title: "Bulk Delete Failed",
+        message: err.message || "Failed to delete selected students.",
       });
     } finally {
       setDeletingStudents(false);
@@ -307,18 +324,18 @@ export function FeeManagementPage({ showToast, initialTab = 'slabs', standaloneM
 
   const handleDownloadSampleTemplate = () => {
     const csvContent =
-      'student_name,parent_name,class,section,phone,quarter 1 fee,quarter 2 fee,quarter 3 fee,quarter 4 fee,Total fee\n' +
-      'AARNA GARG,MR. YASH GARG,1,A,9102742082830,1500,1500,1500,1500,6000\n' +
-      'AARAV SHARMA,MR. ROHIT SHARMA,1,B,919876543210,1500,1500,1500,1500,6000\n' +
-      'ANANYA VERMA,MRS. PRIYA VERMA,2,A,919812345678,1800,1800,1800,1800,7200\n' +
-      'VIHAAN MEHTA,MR. RAJESH MEHTA,2,B,919823456789,1800,1800,1800,1800,7200\n' +
-      'ISHAN GUPTA,MR. AMIT GUPTA,3,A,919834567890,2000,2000,2000,2000,8000\n';
+      "student_name,parent_name,class,section,phone,quarter 1 fee,quarter 2 fee,quarter 3 fee,quarter 4 fee,Total fee\n" +
+      "AARNA GARG,MR. YASH GARG,1,A,9102742082830,1500,1500,1500,1500,6000\n" +
+      "AARAV SHARMA,MR. ROHIT SHARMA,1,B,919876543210,1500,1500,1500,1500,6000\n" +
+      "ANANYA VERMA,MRS. PRIYA VERMA,2,A,919812345678,1800,1800,1800,1800,7200\n" +
+      "VIHAAN MEHTA,MR. RAJESH MEHTA,2,B,919823456789,1800,1800,1800,1800,7200\n" +
+      "ISHAN GUPTA,MR. AMIT GUPTA,3,A,919834567890,2000,2000,2000,2000,8000\n";
 
-    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
     const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
+    const link = document.createElement("a");
     link.href = url;
-    link.setAttribute('download', 'sample_fee_students.csv');
+    link.setAttribute("download", "sample_fee_students.csv");
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -333,21 +350,25 @@ export function FeeManagementPage({ showToast, initialTab = 'slabs', standaloneM
 
   const handleOpenEditStudent = (st) => {
     setEditingFeeStudent(st);
-    setEditStudentName(st.student_name || '');
-    setEditParentName(st.parent_name || '');
-    setEditPhone(st.whatsapp_number || '');
-    setEditClassId(st.class_id ? String(st.class_id) : '');
+    setEditStudentName(st.student_name || "");
+    setEditParentName(st.parent_name || "");
+    setEditPhone(st.whatsapp_number || "");
+    setEditClassId(st.class_id ? String(st.class_id) : "");
     // Match the editable values to the remaining due shown in the roster.
-    const q1 = String(st.q1_fee ?? '0');
-    const q2 = String(st.q2_fee ?? '0');
-    const q3 = String(st.q3_fee ?? '0');
-    const q4 = String(st.q4_fee ?? '0');
+    const q1 = String(st.q1_fee ?? "0");
+    const q2 = String(st.q2_fee ?? "0");
+    const q3 = String(st.q3_fee ?? "0");
+    const q4 = String(st.q4_fee ?? "0");
     setEditQ1Fee(q1);
     setEditQ2Fee(q2);
     setEditQ3Fee(q3);
     setEditQ4Fee(q4);
     setEditQuarterFeeTouched({});
-    const computedTotal = (parseFloat(q1) || 0) + (parseFloat(q2) || 0) + (parseFloat(q3) || 0) + (parseFloat(q4) || 0);
+    const computedTotal =
+      (parseFloat(q1) || 0) +
+      (parseFloat(q2) || 0) +
+      (parseFloat(q3) || 0) +
+      (parseFloat(q4) || 0);
     setEditTotalFee(String(computedTotal));
   };
 
@@ -356,14 +377,14 @@ export function FeeManagementPage({ showToast, initialTab = 'slabs', standaloneM
     const touched = { ...editQuarterFeeTouched, [qKey]: true };
     setEditQuarterFeeTouched(touched);
     const vals = {
-      q1: qKey === 'q1' ? nextVal : editQ1Fee,
-      q2: qKey === 'q2' ? nextVal : editQ2Fee,
-      q3: qKey === 'q3' ? nextVal : editQ3Fee,
-      q4: qKey === 'q4' ? nextVal : editQ4Fee,
+      q1: qKey === "q1" ? nextVal : editQ1Fee,
+      q2: qKey === "q2" ? nextVal : editQ2Fee,
+      q3: qKey === "q3" ? nextVal : editQ3Fee,
+      q4: qKey === "q4" ? nextVal : editQ4Fee,
     };
-    const sum = ['q1', 'q2', 'q3', 'q4'].reduce(
+    const sum = ["q1", "q2", "q3", "q4"].reduce(
       (total, key) => total + (parseFloat(vals[key]) || 0),
-      0
+      0,
     );
     setEditTotalFee(String(sum));
   };
@@ -378,29 +399,45 @@ export function FeeManagementPage({ showToast, initialTab = 'slabs', standaloneM
         parent_name: editParentName.trim(),
         whatsapp_number: editPhone.trim(),
         class_id: editClassId ? Number(editClassId) : null,
-        total_fee: editTotalFee === '' ? null : editTotalFee,
+        total_fee: editTotalFee === "" ? null : editTotalFee,
         academic_year: academicYear,
       };
-      const quarterInputs = { q1: editQ1Fee, q2: editQ2Fee, q3: editQ3Fee, q4: editQ4Fee };
+      const quarterInputs = {
+        q1: editQ1Fee,
+        q2: editQ2Fee,
+        q3: editQ3Fee,
+        q4: editQ4Fee,
+      };
       Object.entries(quarterInputs).forEach(([quarter, value]) => {
         if (editQuarterFeeTouched[quarter]) {
           const originalDue = Number(editingFeeStudent[`${quarter}_fee`] || 0);
-          if (value === '' || Number(value) !== originalDue) {
-            updateData[`${quarter}_fee_due`] = value === '' ? null : value;
+          if (value === "" || Number(value) !== originalDue) {
+            updateData[`${quarter}_fee_due`] = value === "" ? null : value;
           }
         }
       });
       await api.updateFeeStudent(editingFeeStudent.id, updateData);
       const editedId = editingFeeStudent.id;
-      showToast?.({ type: 'success', title: 'Student Updated', message: `Fee details updated for ${editStudentName}.` });
+      showToast?.({
+        type: "success",
+        title: "Student Updated",
+        message: `Fee details updated for ${editStudentName}.`,
+      });
       setEditingFeeStudent(null);
       await loadFeeStudents();
       await loadData();
       if (selectedStudentPassbook?.id === editedId) {
-        await handleViewStudentPassbook({ ...selectedStudentPassbook, id: editedId });
+        await handleViewStudentPassbook({
+          ...selectedStudentPassbook,
+          id: editedId,
+        });
       }
     } catch (err) {
-      showToast?.({ type: 'error', title: 'Update Failed', message: err.message || 'Could not update student fee details.' });
+      showToast?.({
+        type: "error",
+        title: "Update Failed",
+        message: err.message || "Could not update student fee details.",
+      });
     } finally {
       setUpdatingStudent(false);
     }
@@ -410,9 +447,9 @@ export function FeeManagementPage({ showToast, initialTab = 'slabs', standaloneM
     e.preventDefault();
     if (!importFile) {
       showToast?.({
-        type: 'error',
-        title: 'File Required',
-        message: 'Please choose an Excel (.xlsx, .xls) or CSV file to import.'
+        type: "error",
+        title: "File Required",
+        message: "Please choose an Excel (.xlsx, .xls) or CSV file to import.",
       });
       return;
     }
@@ -421,23 +458,23 @@ export function FeeManagementPage({ showToast, initialTab = 'slabs', standaloneM
     setImportResult(null);
     try {
       const formData = new FormData();
-      formData.append('file', importFile);
-      formData.append('academic_year', academicYear);
+      formData.append("file", importFile);
+      formData.append("academic_year", academicYear);
       const res = await api.importFeeStudents(formData);
       setImportResult(res);
       showToast?.({
-        type: 'success',
-        title: 'Import Successful',
-        message: res.message || 'Successfully processed student roster.'
+        type: "success",
+        title: "Import Successful",
+        message: res.message || "Successfully processed student roster.",
       });
       await loadFeeStudents();
       await loadData();
       if (api.clearFeeClassesCache) api.clearFeeClassesCache();
     } catch (err) {
       showToast?.({
-        type: 'error',
-        title: 'Import Failed',
-        message: err.message || 'Could not import student file.'
+        type: "error",
+        title: "Import Failed",
+        message: err.message || "Could not import student file.",
       });
     } finally {
       setImporting(false);
@@ -452,41 +489,54 @@ export function FeeManagementPage({ showToast, initialTab = 'slabs', standaloneM
         api.getFeeClasses ? api.getFeeClasses() : api.getClasses(),
       ]);
       const rawSlabs = Array.isArray(slabsData) ? slabsData : [];
-      setSlabs(rawSlabs.map(s => ({ ...s, classes: sortClassesAscending(s.classes || []) })));
+      setSlabs(
+        rawSlabs.map((s) => ({
+          ...s,
+          classes: sortClassesAscending(s.classes || []),
+        })),
+      );
       setClasses(sortClassesAscending(clsData || []));
     } catch (err) {
       console.error(err);
-      showToast?.({ type: 'error', title: 'Error', message: 'Failed to load fee slabs.' });
+      showToast?.({
+        type: "error",
+        title: "Error",
+        message: "Failed to load fee slabs.",
+      });
     } finally {
       setLoading(false);
     }
   };
 
   const handleOpenCreateModal = () => {
-    setModalMode('CREATE');
+    setModalMode("CREATE");
     setEditingSlabId(null);
-    setFormName('');
-    setFormQuarterlyFee('');
+    setFormName("");
+    setFormQuarterlyFee("");
     setFormClassIds([]);
-    setFormDesc('');
+    setFormDesc("");
     setAutoPostBilling(true);
     setShowModal(true);
   };
 
   const handleOpenEditModal = (slab) => {
-    setModalMode('EDIT');
+    setModalMode("EDIT");
     setEditingSlabId(slab.id);
     setFormName(slab.name);
     setFormQuarterlyFee(slab.quarterly_fee);
     setFormClassIds((slab.classes || []).map((c) => c.id));
-    setFormDesc(slab.description || '');
+    setFormDesc(slab.description || "");
     setShowModal(true);
   };
 
   const handleSaveSlab = async (e) => {
     e.preventDefault();
     if (!formName.trim() || !formQuarterlyFee) {
-      showToast?.({ type: 'error', title: 'Required', message: 'Please provide slab name and fee.' });
+      showToast?.({
+        type: "error",
+        title: "Required",
+        message: "Please provide slab name and fee.",
+      });
       return;
     }
 
@@ -500,60 +550,94 @@ export function FeeManagementPage({ showToast, initialTab = 'slabs', standaloneM
         academic_year: academicYear,
       };
 
-      if (modalMode === 'CREATE') {
+      if (modalMode === "CREATE") {
         const created = await api.createFeeSlab(payload);
         if (autoPostBilling && created?.id) {
           try {
             await api.postQuarterlyFees({
-              quarter: 'ALL',
+              quarter: "ALL",
               academic_year: academicYear,
               slab_id: created.id,
             });
             showToast?.({
-              type: 'success',
-              title: 'Slab Created & Fees Posted',
-              message: 'Fee slab created and automatically posted to all quarters for assigned classes.',
+              type: "success",
+              title: "Slab Created & Fees Posted",
+              message:
+                "Fee slab created and automatically posted to all quarters for assigned classes.",
             });
           } catch (pErr) {
-            showToast?.({ type: 'success', title: 'Slab Created', message: 'Fee slab created successfully.' });
+            showToast?.({
+              type: "success",
+              title: "Slab Created",
+              message: "Fee slab created successfully.",
+            });
           }
         } else {
-          showToast?.({ type: 'success', title: 'Slab Created', message: 'Fee slab created successfully.' });
+          showToast?.({
+            type: "success",
+            title: "Slab Created",
+            message: "Fee slab created successfully.",
+          });
         }
       } else {
         await api.updateFeeSlab(editingSlabId, payload);
-        showToast?.({ type: 'success', title: 'Slab Updated', message: 'Fee slab configuration updated.' });
+        showToast?.({
+          type: "success",
+          title: "Slab Updated",
+          message: "Fee slab configuration updated.",
+        });
       }
 
       setShowModal(false);
       loadData();
     } catch (err) {
-      showToast?.({ type: 'error', title: 'Error', message: err.message || 'Failed to save fee slab.' });
+      showToast?.({
+        type: "error",
+        title: "Error",
+        message: err.message || "Failed to save fee slab.",
+      });
     } finally {
       setSaving(false);
     }
   };
 
   const handleDeleteSlab = async (id, name) => {
-    if (!window.confirm(`Are you sure you want to delete fee slab "${name}"?`)) {
+    if (
+      !window.confirm(`Are you sure you want to delete fee slab "${name}"?`)
+    ) {
       return;
     }
     try {
       await api.deleteFeeSlab(id);
-      showToast?.({ type: 'success', title: 'Slab Deleted', message: `Fee slab "${name}" removed.` });
+      showToast?.({
+        type: "success",
+        title: "Slab Deleted",
+        message: `Fee slab "${name}" removed.`,
+      });
       loadData();
     } catch (err) {
-      showToast?.({ type: 'error', title: 'Delete Failed', message: err.message || 'Could not delete slab.' });
+      showToast?.({
+        type: "error",
+        title: "Delete Failed",
+        message: err.message || "Could not delete slab.",
+      });
     }
   };
 
   const handlePostQuarterlyFees = async () => {
-    const isTransitionYear = academicYear === '2026-2027' || academicYear.startsWith('2026');
+    const isTransitionYear =
+      academicYear === "2026-2027" || academicYear.startsWith("2026");
     const qLabel =
-      selectedQuarterToBill === 'ALL'
-        ? (isTransitionYear ? 'Remaining Active Quarters (Q3 & Q4)' : 'All 4 Quarters (Q1 to Q4)')
+      selectedQuarterToBill === "ALL"
+        ? isTransitionYear
+          ? "Remaining Active Quarters (Q3 & Q4)"
+          : "All 4 Quarters (Q1 to Q4)"
         : selectedQuarterToBill;
-    if (!window.confirm(`Post double-entry tuition fee billing for ${qLabel} (${academicYear})?`)) {
+    if (
+      !window.confirm(
+        `Post double-entry tuition fee billing for ${qLabel} (${academicYear})?`,
+      )
+    ) {
       return;
     }
     setPostingQuarter(true);
@@ -563,13 +647,19 @@ export function FeeManagementPage({ showToast, initialTab = 'slabs', standaloneM
         academic_year: academicYear,
       });
       showToast?.({
-        type: 'success',
-        title: 'Fees Posted Successfully',
-        message: res.message || `Posted ${res.total_entries_billed || 0} journal entries across ${res.total_students_impacted || 0} students.`,
+        type: "success",
+        title: "Fees Posted Successfully",
+        message:
+          res.message ||
+          `Posted ${res.total_entries_billed || 0} journal entries across ${res.total_students_impacted || 0} students.`,
       });
       loadData();
     } catch (err) {
-      showToast?.({ type: 'error', title: 'Posting Failed', message: err.message || 'Could not post quarterly fees.' });
+      showToast?.({
+        type: "error",
+        title: "Posting Failed",
+        message: err.message || "Could not post quarterly fees.",
+      });
     } finally {
       setPostingQuarter(false);
     }
@@ -581,16 +671,28 @@ export function FeeManagementPage({ showToast, initialTab = 'slabs', standaloneM
       students: `Clear ALL Fee Students & their sub-ledgers?\n\nThis will ONLY delete Fee Management Students (and their fee ledger sub-accounts).\nFee Classes, Slabs, Activities, and WhatsApp Broadcast Students/Chats will NOT be touched.`,
       billing: `Clear ALL Posted Quarterly Tuition Fees (${academicYear})?\n\nThis will ONLY delete tuition fee billing & penalty journal entries.\nFee Slabs, Students, Classes, Activity Fees, Counter Receipts, and WhatsApp Broadcast data will NOT be touched.`,
     };
-    if (!window.confirm(prompts[sectionKey] || 'Clear data for this section?')) return;
+    if (!window.confirm(prompts[sectionKey] || "Clear data for this section?"))
+      return;
 
     setClearingSection(true);
     try {
-      const res = await api.clearFeesSectionData({ section: sectionKey, academic_year: academicYear });
-      showToast?.({ type: 'success', title: 'Section Data Cleared', message: res.message });
+      const res = await api.clearFeesSectionData({
+        section: sectionKey,
+        academic_year: academicYear,
+      });
+      showToast?.({
+        type: "success",
+        title: "Section Data Cleared",
+        message: res.message,
+      });
       setSelectedStudentIds([]);
       await Promise.all([loadData(), loadFeeStudents()]);
     } catch (err) {
-      showToast?.({ type: 'error', title: 'Clear Failed', message: err.message || 'Could not clear section data.' });
+      showToast?.({
+        type: "error",
+        title: "Clear Failed",
+        message: err.message || "Could not clear section data.",
+      });
     } finally {
       setClearingSection(false);
     }
@@ -598,7 +700,9 @@ export function FeeManagementPage({ showToast, initialTab = 'slabs', standaloneM
 
   const toggleClassSelect = (classId) => {
     setFormClassIds((prev) =>
-      prev.includes(classId) ? prev.filter((id) => id !== classId) : [...prev, classId]
+      prev.includes(classId)
+        ? prev.filter((id) => id !== classId)
+        : [...prev, classId],
     );
   };
 
@@ -609,42 +713,48 @@ export function FeeManagementPage({ showToast, initialTab = 'slabs', standaloneM
         <div>
           <div className="flex items-center gap-2">
             <span className="px-2.5 py-0.5 rounded-md text-[10px] font-bold bg-teal-50 text-teal-700 border border-teal-200">
-              {activeTab === 'slabs'
-                ? 'FEE SLABS CONFIGURATION'
-                : activeTab === 'billing'
-                ? 'QUARTERLY FEE BILLING ENGINE'
-                : 'FEE STUDENTS ROSTER'}
+              {activeTab === "slabs"
+                ? "FEE SLABS CONFIGURATION"
+                : activeTab === "billing"
+                  ? "QUARTERLY FEE BILLING ENGINE"
+                  : "FEE STUDENTS ROSTER"}
             </span>
-            <span className="text-xs font-semibold text-slate-500">Academic Year: {academicYear}</span>
+            <span className="text-xs font-semibold text-slate-500">
+              Academic Year: {academicYear}
+            </span>
           </div>
           <h1 className="text-xl font-black text-slate-900 tracking-tight mt-1">
-            {activeTab === 'slabs'
-              ? 'Fee Slabs & Tuition Schedulers'
-              : activeTab === 'billing'
-              ? 'Post All Active Fees'
-              : 'Fee Students Accounts Roster'}
+            {activeTab === "slabs"
+              ? "Fee Slabs & Tuition Schedulers"
+              : activeTab === "billing"
+                ? "Post All Active Fees"
+                : "Fee Students Accounts Roster"}
           </h1>
           <p className="text-xs text-slate-500 mt-0.5">
-            {activeTab === 'slabs'
-              ? 'Configure class tuition fee slabs, set annual fee amounts, and post quarterly fees to student ledgers.'
-              : activeTab === 'billing'
-              ? 'Automated double-entry tuition fee posting to student ledgers with duplicate-safe idempotency.'
-              : 'Isolated double-entry student accounts, Excel/CSV bulk importer, and sub-ledger directory.'}
+            {activeTab === "slabs"
+              ? "Configure class tuition fee slabs, set annual fee amounts, and post quarterly fees to student ledgers."
+              : activeTab === "billing"
+                ? "Automated double-entry tuition fee posting to student ledgers with duplicate-safe idempotency."
+                : "Isolated double-entry student accounts, Excel/CSV bulk importer, and sub-ledger directory."}
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
-          {activeTab === 'slabs' && (
+          {activeTab === "slabs" && (
             <>
               {slabs.length > 0 && (
                 <button
                   type="button"
-                  onClick={() => handleClearSection('slabs')}
+                  onClick={() => handleClearSection("slabs")}
                   disabled={clearingSection}
                   className="px-3 py-2.5 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer disabled:opacity-50"
                   title="Delete all Fee Slabs for this year only"
                 >
-                  {clearingSection ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Trash2 className="w-3.5 h-3.5" />}
+                  {clearingSection ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Trash2 className="w-3.5 h-3.5" />
+                  )}
                   <span>Clear Slabs</span>
                 </button>
               )}
@@ -658,17 +768,21 @@ export function FeeManagementPage({ showToast, initialTab = 'slabs', standaloneM
             </>
           )}
 
-          {activeTab === 'students' && (
+          {activeTab === "students" && (
             <div className="flex flex-wrap items-center gap-2">
               {feeStudents.length > 0 && (
                 <button
                   type="button"
-                  onClick={() => handleClearSection('students')}
+                  onClick={() => handleClearSection("students")}
                   disabled={clearingSection}
                   className="px-3 py-2.5 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer disabled:opacity-50"
                   title="Delete all Fee Students only (WhatsApp students remain intact)"
                 >
-                  {clearingSection ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Trash2 className="w-3.5 h-3.5" />}
+                  {clearingSection ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Trash2 className="w-3.5 h-3.5" />
+                  )}
                   <span>Clear All Students</span>
                 </button>
               )}
@@ -691,15 +805,19 @@ export function FeeManagementPage({ showToast, initialTab = 'slabs', standaloneM
             </div>
           )}
 
-          {activeTab === 'billing' && (
+          {activeTab === "billing" && (
             <button
               type="button"
-              onClick={() => handleClearSection('billing')}
+              onClick={() => handleClearSection("billing")}
               disabled={clearingSection}
               className="px-3 py-2.5 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer disabled:opacity-50"
               title="Delete posted quarterly tuition fees only"
             >
-              {clearingSection ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Trash2 className="w-3.5 h-3.5" />}
+              {clearingSection ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Trash2 className="w-3.5 h-3.5" />
+              )}
               <span>Clear Posted Fees</span>
             </button>
           )}
@@ -723,274 +841,338 @@ export function FeeManagementPage({ showToast, initialTab = 'slabs', standaloneM
 
       {/* MODULE NAVIGATION SUB-TABS (hidden in standaloneMode since left sidebar has dedicated items) */}
       {!standaloneMode && (
-      <div className="flex items-center gap-2 border-b border-slate-200 pb-2">
-        <button
-          type="button"
-          onClick={() => setActiveTab('slabs')}
-          className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
-            activeTab === 'slabs'
-              ? 'bg-teal-600 text-white shadow-xs'
-              : 'bg-white text-slate-600 hover:bg-slate-100 border border-slate-200'
-          }`}
-        >
-          <Layers className="w-4 h-4" />
-          <span>Fee Slabs Structure</span>
-          <span
-            className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold ${
-              activeTab === 'slabs' ? 'bg-teal-700 text-teal-100' : 'bg-slate-100 text-slate-600'
+        <div className="flex items-center gap-2 border-b border-slate-200 pb-2">
+          <button
+            type="button"
+            onClick={() => setActiveTab("slabs")}
+            className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+              activeTab === "slabs"
+                ? "bg-teal-600 text-white shadow-xs"
+                : "bg-white text-slate-600 hover:bg-slate-100 border border-slate-200"
             }`}
           >
-            {slabs.length}
-          </span>
-        </button>
+            <Layers className="w-4 h-4" />
+            <span>Fee Slabs Structure</span>
+            <span
+              className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold ${
+                activeTab === "slabs"
+                  ? "bg-teal-700 text-teal-100"
+                  : "bg-slate-100 text-slate-600"
+              }`}
+            >
+              {slabs.length}
+            </span>
+          </button>
 
-        <button
-          type="button"
-          onClick={() => setActiveTab('students')}
-          className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
-            activeTab === 'students'
-              ? 'bg-teal-600 text-white shadow-xs'
-              : 'bg-white text-slate-600 hover:bg-slate-100 border border-slate-200'
-          }`}
-        >
-          <Users className="w-4 h-4" />
-          <span>Fee Students (Accounts Roster)</span>
-          <span
-            className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold ${
-              activeTab === 'students' ? 'bg-teal-700 text-teal-100' : 'bg-slate-100 text-slate-600'
+          <button
+            type="button"
+            onClick={() => setActiveTab("students")}
+            className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+              activeTab === "students"
+                ? "bg-teal-600 text-white shadow-xs"
+                : "bg-white text-slate-600 hover:bg-slate-100 border border-slate-200"
             }`}
           >
-            {feeStudents.length}
-          </span>
-        </button>
-      </div>
+            <Users className="w-4 h-4" />
+            <span>Fee Students (Accounts Roster)</span>
+            <span
+              className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold ${
+                activeTab === "students"
+                  ? "bg-teal-700 text-teal-100"
+                  : "bg-slate-100 text-slate-600"
+              }`}
+            >
+              {feeStudents.length}
+            </span>
+          </button>
+        </div>
       )}
 
       {/* ═════════════════════════════════════════════════════════════════════ */}
       {/* TAB 1: FEE SLABS STRUCTURE & BILLING ENGINE                           */}
       {/* ═════════════════════════════════════════════════════════════════════ */}
-      {activeTab === 'slabs' && (
-      <div className="space-y-6">
-        {/* Post Quarterly Fees Banner */}
-        <div className="bg-gradient-to-r from-teal-50 via-emerald-50 to-slate-50 border border-teal-200/80 p-4 rounded-2xl flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-          <div className="space-y-1">
-            <span className="text-xs font-bold text-teal-900 flex items-center gap-1.5">
-              <Send className="w-4 h-4 text-teal-600" />
-              <span>Quarterly Fee Billing Engine</span>
-            </span>
-            <p className="text-[11px] text-teal-800">
-              Post tuition fees to student ledgers. Duplicates for the same quarter are automatically updated with double-entry integrity.
-            </p>
-          </div>
-
-          <div className="flex items-center gap-2 shrink-0 w-full sm:w-auto">
-            <select
-              value={selectedQuarterToBill}
-              onChange={(e) => setSelectedQuarterToBill(e.target.value)}
-              className="px-3 py-2 bg-white border border-teal-300 rounded-xl text-xs font-bold text-slate-800 outline-hidden cursor-pointer"
-            >
-              {academicYear === '2026-2027' || academicYear.startsWith('2026') ? (
-                <>
-                  <option value="ALL">Remaining Active Quarters (Oct - Mar: Q3 &amp; Q4) &bull; Recommended</option>
-                  <option value="Q3">Q3 (Oct - Dec) &bull; Portal Launch Quarter (Cutoff 10-Nov)</option>
-                  <option value="Q4">Q4 (Jan - Mar) &bull; Cutoff 10-Feb</option>
-                  <option value="ALL_YEAR">All 4 Quarters (Full Year: Q1 to Q4)</option>
-                  <option value="Q1">Q1 (Apr - Jun) &bull; Pre-Portal Legacy</option>
-                  <option value="Q2">Q2 (Jul - Sep) &bull; Pre-Portal Legacy</option>
-                </>
-              ) : (
-                <>
-                  <option value="ALL">All 4 Quarters (Full Year: Q1 to Q4) &bull; Recommended</option>
-                  <option value="Q1">Q1 (Apr - Jun) &bull; Cutoff 10-May</option>
-                  <option value="Q2">Q2 (Jul - Sep) &bull; Cutoff 10-Aug</option>
-                  <option value="Q3">Q3 (Oct - Dec) &bull; Cutoff 10-Nov</option>
-                  <option value="Q4">Q4 (Jan - Mar) &bull; Cutoff 10-Feb</option>
-                </>
-              )}
-            </select>
-
-            <button
-              onClick={handlePostQuarterlyFees}
-              disabled={postingQuarter}
-              className="px-4 py-2 bg-teal-700 hover:bg-teal-800 disabled:opacity-50 text-white rounded-xl text-xs font-bold shadow-xs flex items-center gap-1.5 transition-all cursor-pointer whitespace-nowrap"
-            >
-              {postingQuarter ? (
-                <>
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  <span>Posting...</span>
-                </>
-              ) : (
-                <>
-                  <Send className="w-3.5 h-3.5" />
-                  <span>Post {selectedQuarterToBill === 'ALL' ? 'All Active' : selectedQuarterToBill} Fees</span>
-                </>
-              )}
-            </button>
-          </div>
-        </div>
-
-        {/* Slabs Table View */}
-        {loading ? (
-          <div className="p-16 text-center text-slate-400 flex flex-col items-center justify-center gap-2 bg-white rounded-2xl border border-slate-200/90">
-            <Loader2 className="w-8 h-8 animate-spin text-teal-600" />
-            <p className="text-xs font-semibold">Loading class fee slabs...</p>
-          </div>
-        ) : slabs.length === 0 ? (
-          <div className="p-12 text-center border border-dashed border-slate-200 rounded-2xl bg-white space-y-3">
-            <Layers className="w-10 h-10 text-slate-300 mx-auto" />
-            <h3 className="text-sm font-bold text-slate-800">No Fee Slabs Configured</h3>
-            <p className="text-xs text-slate-500 max-w-sm mx-auto">
-              Create class slabs to define quarterly fees for brackets (e.g. Play to 5th, 6th to 8th).
-            </p>
-            <button
-              onClick={handleOpenCreateModal}
-              className="px-4 py-2 bg-teal-600 text-white rounded-xl text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
-            >
-              <Plus className="w-4 h-4" />
-              <span>Create First Fee Slab</span>
-            </button>
-          </div>
-        ) : (
-          <div className="bg-white rounded-2xl border border-slate-200/90 shadow-xs overflow-hidden">
-            <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
-              <div>
-                <h3 className="text-sm font-bold text-slate-900">Fee Slabs Directory</h3>
-                <p className="text-xs text-slate-500 mt-0.5">
-                  Class bracket slabs defining quarterly fees and automated ledger postings
-                </p>
-              </div>
-              <div className="text-xs text-slate-500">
-                Total <span className="font-bold text-slate-800">{slabs.length}</span> slabs configured
-              </div>
+      {activeTab === "slabs" && (
+        <div className="space-y-6">
+          {/* Post Quarterly Fees Banner */}
+          <div className="bg-gradient-to-r from-teal-50 via-emerald-50 to-slate-50 border border-teal-200/80 p-4 rounded-2xl flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+            <div className="space-y-1">
+              <span className="text-xs font-bold text-teal-900 flex items-center gap-1.5">
+                <Send className="w-4 h-4 text-teal-600" />
+                <span>Quarterly Fee Billing Engine</span>
+              </span>
+              <p className="text-[11px] text-teal-800">
+                Post tuition fees to student ledgers. Duplicates for the same
+                quarter are automatically updated with double-entry integrity.
+              </p>
             </div>
 
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs border-collapse">
-                <thead>
-                  <tr className="bg-slate-900 text-white font-semibold text-[11px] tracking-wide uppercase">
-                    <th className="py-3 px-4">Slab Name &amp; Description</th>
-                    <th className="py-3 px-4">Assigned Classes</th>
-                    <th className="py-3 px-4 text-right">Quarterly Fee</th>
-                    <th className="py-3 px-4 text-right">Annual Total</th>
-                    <th className="py-3 px-4 text-center">Enrolled Students</th>
-                    <th className="py-3 px-4 text-center">Status</th>
-                    <th className="py-3 px-4 text-center w-52">Actions</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {slabs.map((slab) => (
-                    <tr
-                      key={slab.id}
-                      className="hover:bg-slate-50/80 transition-colors group cursor-pointer"
-                      onClick={() => setSelectedViewSlab(slab)}
-                    >
-                      <td className="py-3.5 px-4">
-                        <div className="flex items-center gap-2">
-                          <span className="font-bold text-slate-900 text-xs">{slab.name}</span>
-                          <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-teal-50 text-teal-800 border border-teal-200">
-                            {slab.academic_year}
-                          </span>
-                        </div>
-                        {slab.description && (
-                          <p className="text-[11px] text-slate-500 line-clamp-1 mt-0.5">{slab.description}</p>
-                        )}
-                      </td>
+            <div className="flex items-center gap-2 shrink-0 w-full sm:w-auto">
+              <select
+                value={selectedQuarterToBill}
+                onChange={(e) => setSelectedQuarterToBill(e.target.value)}
+                className="px-3 py-2 bg-white border border-teal-300 rounded-xl text-xs font-bold text-slate-800 outline-hidden cursor-pointer"
+              >
+                {academicYear === "2026-2027" ||
+                academicYear.startsWith("2026") ? (
+                  <>
+                    <option value="ALL">
+                      Remaining Active Quarters (Oct - Mar: Q3 &amp; Q4) &bull;
+                      Recommended
+                    </option>
+                    <option value="Q3">
+                      Q3 (Oct - Dec) &bull; Portal Launch Quarter (Cutoff
+                      10-Nov)
+                    </option>
+                    <option value="Q4">
+                      Q4 (Jan - Mar) &bull; Cutoff 10-Feb
+                    </option>
+                    <option value="ALL_YEAR">
+                      All 4 Quarters (Full Year: Q1 to Q4)
+                    </option>
+                    <option value="Q1">
+                      Q1 (Apr - Jun) &bull; Pre-Portal Legacy
+                    </option>
+                    <option value="Q2">
+                      Q2 (Jul - Sep) &bull; Pre-Portal Legacy
+                    </option>
+                  </>
+                ) : (
+                  <>
+                    <option value="ALL">
+                      All 4 Quarters (Full Year: Q1 to Q4) &bull; Recommended
+                    </option>
+                    <option value="Q1">
+                      Q1 (Apr - Jun) &bull; Cutoff 10-May
+                    </option>
+                    <option value="Q2">
+                      Q2 (Jul - Sep) &bull; Cutoff 10-Aug
+                    </option>
+                    <option value="Q3">
+                      Q3 (Oct - Dec) &bull; Cutoff 10-Nov
+                    </option>
+                    <option value="Q4">
+                      Q4 (Jan - Mar) &bull; Cutoff 10-Feb
+                    </option>
+                  </>
+                )}
+              </select>
 
-                      <td className="py-3.5 px-4 max-w-xs">
-                        {slab.classes && slab.classes.length > 0 ? (
-                          <div className="flex flex-wrap gap-1">
-                            {slab.classes.slice(0, 4).map((cls) => (
-                              <span
-                                key={cls.id}
-                                className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-slate-100 text-slate-700 border border-slate-200"
-                              >
-                                {cls.name}{cls.section ? ` (${cls.section})` : ''}
-                              </span>
-                            ))}
-                            {slab.classes.length > 4 && (
-                              <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-slate-200/80 text-slate-600">
-                                +{slab.classes.length - 4} more
-                              </span>
-                            )}
-                          </div>
-                        ) : (
-                          <span className="text-[11px] text-slate-400 italic">No classes assigned</span>
-                        )}
-                      </td>
+              <button
+                onClick={handlePostQuarterlyFees}
+                disabled={postingQuarter}
+                className="px-4 py-2 bg-teal-700 hover:bg-teal-800 disabled:opacity-50 text-white rounded-xl text-xs font-bold shadow-xs flex items-center gap-1.5 transition-all cursor-pointer whitespace-nowrap"
+              >
+                {postingQuarter ? (
+                  <>
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    <span>Posting...</span>
+                  </>
+                ) : (
+                  <>
+                    <Send className="w-3.5 h-3.5" />
+                    <span>
+                      Post{" "}
+                      {selectedQuarterToBill === "ALL"
+                        ? "All Active"
+                        : selectedQuarterToBill}{" "}
+                      Fees
+                    </span>
+                  </>
+                )}
+              </button>
+            </div>
+          </div>
 
-                      <td className="py-3.5 px-4 text-right font-mono font-bold text-slate-900 text-xs">
-                        ₹{Number(slab.quarterly_fee).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
-                      </td>
+          {/* Slabs Table View */}
+          {loading ? (
+            <div className="p-16 text-center text-slate-400 flex flex-col items-center justify-center gap-2 bg-white rounded-2xl border border-slate-200/90">
+              <Loader2 className="w-8 h-8 animate-spin text-teal-600" />
+              <p className="text-xs font-semibold">
+                Loading class fee slabs...
+              </p>
+            </div>
+          ) : slabs.length === 0 ? (
+            <div className="p-12 text-center border border-dashed border-slate-200 rounded-2xl bg-white space-y-3">
+              <Layers className="w-10 h-10 text-slate-300 mx-auto" />
+              <h3 className="text-sm font-bold text-slate-800">
+                No Fee Slabs Configured
+              </h3>
+              <p className="text-xs text-slate-500 max-w-sm mx-auto">
+                Create class slabs to define quarterly fees for brackets (e.g.
+                Play to 5th, 6th to 8th).
+              </p>
+              <button
+                onClick={handleOpenCreateModal}
+                className="px-4 py-2 bg-teal-600 text-white rounded-xl text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <Plus className="w-4 h-4" />
+                <span>Create First Fee Slab</span>
+              </button>
+            </div>
+          ) : (
+            <div className="bg-white rounded-2xl border border-slate-200/90 shadow-xs overflow-hidden">
+              <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
+                <div>
+                  <h3 className="text-sm font-bold text-slate-900">
+                    Fee Slabs Directory
+                  </h3>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    Class bracket slabs defining quarterly fees and automated
+                    ledger postings
+                  </p>
+                </div>
+                <div className="text-xs text-slate-500">
+                  Total{" "}
+                  <span className="font-bold text-slate-800">
+                    {slabs.length}
+                  </span>{" "}
+                  slabs configured
+                </div>
+              </div>
 
-                      <td className="py-3.5 px-4 text-right font-mono font-bold text-teal-700 text-xs">
-                        ₹{(Number(slab.quarterly_fee) * 4).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
-                      </td>
-
-                      <td className="py-3.5 px-4 text-center font-bold text-slate-700">
-                        {slab.student_count || 0} students
-                      </td>
-
-                      <td className="py-3.5 px-4 text-center">
-                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                          Active
-                        </span>
-                      </td>
-
-                      <td className="py-3.5 px-4 text-center">
-                        <div className="flex items-center justify-center gap-1.5">
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setSelectedViewSlab(slab);
-                            }}
-                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold text-teal-700 bg-teal-50 hover:bg-teal-100 border border-teal-200 transition-colors cursor-pointer"
-                            title="View Slab Details"
-                          >
-                            <Eye className="w-3.5 h-3.5" />
-                            <span>View Details</span>
-                          </button>
-
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              handleOpenEditModal(slab);
-                            }}
-                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 border border-slate-200 transition-colors cursor-pointer"
-                            title="Edit Fee Slab"
-                          >
-                            <Edit2 className="w-3.5 h-3.5" />
-                            <span>Edit</span>
-                          </button>
-
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              handleDeleteSlab(slab.id, slab.name);
-                            }}
-                            className="p-1 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
-                            title="Delete Slab"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
-                      </td>
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs border-collapse">
+                  <thead>
+                    <tr className="bg-slate-900 text-white font-semibold text-[11px] tracking-wide uppercase">
+                      <th className="py-3 px-4">Slab Name &amp; Description</th>
+                      <th className="py-3 px-4">Assigned Classes</th>
+                      <th className="py-3 px-4 text-right">Quarterly Fee</th>
+                      <th className="py-3 px-4 text-right">Annual Total</th>
+                      <th className="py-3 px-4 text-center">
+                        Enrolled Students
+                      </th>
+                      <th className="py-3 px-4 text-center">Status</th>
+                      <th className="py-3 px-4 text-center w-52">Actions</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {slabs.map((slab) => (
+                      <tr
+                        key={slab.id}
+                        className="hover:bg-slate-50/80 transition-colors group cursor-pointer"
+                        onClick={() => setSelectedViewSlab(slab)}
+                      >
+                        <td className="py-3.5 px-4">
+                          <div className="flex items-center gap-2">
+                            <span className="font-bold text-slate-900 text-xs">
+                              {slab.name}
+                            </span>
+                            <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-teal-50 text-teal-800 border border-teal-200">
+                              {slab.academic_year}
+                            </span>
+                          </div>
+                          {slab.description && (
+                            <p className="text-[11px] text-slate-500 line-clamp-1 mt-0.5">
+                              {slab.description}
+                            </p>
+                          )}
+                        </td>
+
+                        <td className="py-3.5 px-4 max-w-xs">
+                          {slab.classes && slab.classes.length > 0 ? (
+                            <div className="flex flex-wrap gap-1">
+                              {slab.classes.slice(0, 4).map((cls) => (
+                                <span
+                                  key={cls.id}
+                                  className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-slate-100 text-slate-700 border border-slate-200"
+                                >
+                                  {cls.name}
+                                  {cls.section ? ` (${cls.section})` : ""}
+                                </span>
+                              ))}
+                              {slab.classes.length > 4 && (
+                                <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-slate-200/80 text-slate-600">
+                                  +{slab.classes.length - 4} more
+                                </span>
+                              )}
+                            </div>
+                          ) : (
+                            <span className="text-[11px] text-slate-400 italic">
+                              No classes assigned
+                            </span>
+                          )}
+                        </td>
+
+                        <td className="py-3.5 px-4 text-right font-mono font-bold text-slate-900 text-xs">
+                          ₹
+                          {Number(slab.quarterly_fee).toLocaleString("en-IN", {
+                            minimumFractionDigits: 2,
+                          })}
+                        </td>
+
+                        <td className="py-3.5 px-4 text-right font-mono font-bold text-teal-700 text-xs">
+                          ₹
+                          {(Number(slab.quarterly_fee) * 4).toLocaleString(
+                            "en-IN",
+                            { minimumFractionDigits: 2 },
+                          )}
+                        </td>
+
+                        <td className="py-3.5 px-4 text-center font-bold text-slate-700">
+                          {slab.student_count || 0} students
+                        </td>
+
+                        <td className="py-3.5 px-4 text-center">
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                            Active
+                          </span>
+                        </td>
+
+                        <td className="py-3.5 px-4 text-center">
+                          <div className="flex items-center justify-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setSelectedViewSlab(slab);
+                              }}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold text-teal-700 bg-teal-50 hover:bg-teal-100 border border-teal-200 transition-colors cursor-pointer"
+                              title="View Slab Details"
+                            >
+                              <Eye className="w-3.5 h-3.5" />
+                              <span>View Details</span>
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleOpenEditModal(slab);
+                              }}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 border border-slate-200 transition-colors cursor-pointer"
+                              title="Edit Fee Slab"
+                            >
+                              <Edit2 className="w-3.5 h-3.5" />
+                              <span>Edit</span>
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleDeleteSlab(slab.id, slab.name);
+                              }}
+                              className="p-1 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
+                              title="Delete Slab"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             </div>
-          </div>
-        )}
-      </div>
+          )}
+        </div>
       )}
 
       {/* ═════════════════════════════════════════════════════════════════════ */}
       {/* TAB 2: FEE STUDENTS (ACCOUNTS ROSTER)                                 */}
       {/* ═════════════════════════════════════════════════════════════════════ */}
-      {activeTab === 'students' && (
+      {activeTab === "students" && (
         <div className="space-y-4">
           {/* Controls Bar */}
           <div className="bg-white p-4 rounded-2xl border border-slate-200/90 shadow-xs flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3">
@@ -1010,7 +1192,7 @@ export function FeeManagementPage({ showToast, initialTab = 'slabs', standaloneM
                 {studentSearch && (
                   <button
                     onClick={() => {
-                      setStudentSearch('');
+                      setStudentSearch("");
                       setStudentPage(1);
                     }}
                     className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
@@ -1029,10 +1211,14 @@ export function FeeManagementPage({ showToast, initialTab = 'slabs', standaloneM
                   }}
                   className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-700 outline-hidden focus:border-teal-500 cursor-pointer"
                 >
-                  <option value="">{classes.length > 0 ? `All Classes (${classes.length})` : 'All Classes'}</option>
+                  <option value="">
+                    {classes.length > 0
+                      ? `All Classes (${classes.length})`
+                      : "All Classes"}
+                  </option>
                   {sortClassesAscending(classes).map((cls) => (
                     <option key={cls.id} value={cls.id}>
-                      {cls.name} {cls.section ? `(${cls.section})` : ''}
+                      {cls.name} {cls.section ? `(${cls.section})` : ""}
                     </option>
                   ))}
                 </select>
@@ -1041,8 +1227,8 @@ export function FeeManagementPage({ showToast, initialTab = 'slabs', standaloneM
               {(studentSearch || studentClassId) && (
                 <button
                   onClick={() => {
-                    setStudentSearch('');
-                    setStudentClassId('');
+                    setStudentSearch("");
+                    setStudentClassId("");
                     setStudentPage(1);
                   }}
                   className="px-3 py-2 text-xs font-bold text-slate-600 hover:text-slate-900 bg-slate-100 hover:bg-slate-200 rounded-xl transition-colors cursor-pointer flex items-center justify-center gap-1"
@@ -1071,7 +1257,11 @@ export function FeeManagementPage({ showToast, initialTab = 'slabs', standaloneM
               )}
 
               <span className="text-xs text-slate-500 font-semibold mr-1">
-                Found <span className="font-bold text-slate-900">{filteredFeeStudents.length}</span> students
+                Found{" "}
+                <span className="font-bold text-slate-900">
+                  {filteredFeeStudents.length}
+                </span>{" "}
+                students
               </span>
 
               <button
@@ -1098,15 +1288,19 @@ export function FeeManagementPage({ showToast, initialTab = 'slabs', standaloneM
           {loadingStudents ? (
             <div className="p-16 text-center text-slate-400 flex flex-col items-center justify-center gap-2 bg-white rounded-2xl border border-slate-200/90">
               <Loader2 className="w-8 h-8 animate-spin text-teal-600" />
-              <p className="text-xs font-semibold">Loading student accounts roster...</p>
+              <p className="text-xs font-semibold">
+                Loading student accounts roster...
+              </p>
             </div>
           ) : filteredFeeStudents.length === 0 ? (
             <div className="p-12 text-center border border-dashed border-slate-200 rounded-2xl bg-white space-y-3">
               <Users className="w-10 h-10 text-slate-300 mx-auto" />
-              <h3 className="text-sm font-bold text-slate-800">No Fee Students Found</h3>
+              <h3 className="text-sm font-bold text-slate-800">
+                No Fee Students Found
+              </h3>
               <p className="text-xs text-slate-500 max-w-sm mx-auto">
                 {studentSearch || studentClassId
-                  ? 'No students matched the active search or class filter.'
+                  ? "No students matched the active search or class filter."
                   : 'No fee students exist in the ledger roster. Click "Import Students" to upload an Excel/CSV file or "Add Fee Student" to create manually.'}
               </p>
               <div className="flex items-center justify-center gap-2">
@@ -1148,12 +1342,12 @@ export function FeeManagementPage({ showToast, initialTab = 'slabs', standaloneM
                       <th className="py-3 px-4">Class &amp; Section</th>
                       <th className="py-3 px-4">Parent Name</th>
                       <th className="py-3 px-4">WhatsApp Contact</th>
-                      <th className="py-3 px-4 text-right">Q1 Due</th>
-                      <th className="py-3 px-4 text-right">Q2 Due</th>
-                      <th className="py-3 px-4 text-right">Q3 Due</th>
-                      <th className="py-3 px-4 text-right">Q4 Due</th>
-                      <th className="py-3 px-4 text-right">Late Penalty</th>
-                      <th className="py-3 px-4 text-right">Ledger Outstanding</th>
+                      <th className="py-3 px-4">Q1 Due</th>
+                      <th className="py-3 px-4">Q2 Due</th>
+                      <th className="py-3 px-4">Q3 Due</th>
+                      <th className="py-3 px-4">Q4 Due</th>
+                      <th className="py-3 px-4">Late Penalty</th>
+                      <th className="py-3 px-4">Ledger Outstanding</th>
                       <th className="py-3 px-4 text-center w-56">Action</th>
                     </tr>
                   </thead>
@@ -1162,10 +1356,15 @@ export function FeeManagementPage({ showToast, initialTab = 'slabs', standaloneM
                       <tr
                         key={st.id}
                         className={`hover:bg-slate-50/80 transition-colors ${
-                          selectedStudentIds.includes(st.id) ? 'bg-teal-50/40' : ''
+                          selectedStudentIds.includes(st.id)
+                            ? "bg-teal-50/40"
+                            : ""
                         }`}
                       >
-                        <td className="py-3 px-3 text-center" onClick={(e) => e.stopPropagation()}>
+                        <td
+                          className="py-3 px-3 text-center"
+                          onClick={(e) => e.stopPropagation()}
+                        >
                           <input
                             type="checkbox"
                             checked={selectedStudentIds.includes(st.id)}
@@ -1179,59 +1378,76 @@ export function FeeManagementPage({ showToast, initialTab = 'slabs', standaloneM
                         <td className="py-3 px-4">
                           <div className="flex items-center gap-2">
                             <div className="w-7 h-7 rounded-full bg-slate-100 border border-slate-200 flex items-center justify-center text-slate-600 font-bold text-[10px]">
-                              {st.student_name ? st.student_name[0]?.toUpperCase() : 'S'}
+                              {st.student_name
+                                ? st.student_name[0]?.toUpperCase()
+                                : "S"}
                             </div>
                             <div>
-                              <span className="font-bold text-slate-900 text-xs block">{st.student_name}</span>
+                              <span className="font-bold text-slate-900 text-xs block">
+                                {st.student_name}
+                              </span>
                               {st.admission_number && (
-                                <span className="text-[10px] text-slate-400 font-mono">Adm: {st.admission_number}</span>
+                                <span className="text-[10px] text-slate-400 font-mono">
+                                  Adm: {st.admission_number}
+                                </span>
                               )}
                             </div>
                           </div>
                         </td>
                         <td className="py-3 px-4">
                           <span className="px-2 py-0.5 rounded-md text-[11px] font-bold bg-slate-100 text-slate-700 border border-slate-200">
-                            {st.class_name || 'General Class'}
+                            {st.class_name || "General Class"}
                           </span>
                         </td>
                         <td className="py-3 px-4 text-slate-600 font-medium">
-                          {st.parent_name || '—'}
+                          {st.parent_name || "—"}
                         </td>
                         <td className="py-3 px-4 font-mono text-slate-700">
-                          {st.whatsapp_number ? `+${st.whatsapp_number}` : '—'}
+                          {st.whatsapp_number ? `+${st.whatsapp_number}` : "—"}
                         </td>
                         <td className="py-3 px-3 text-right font-mono text-xs text-slate-700 whitespace-nowrap">
-                          ₹{Number(st.q1_fee || 0).toLocaleString('en-IN')}
+                          ₹{Number(st.q1_fee || 0).toLocaleString("en-IN")}
                         </td>
                         <td className="py-3 px-3 text-right font-mono text-xs text-slate-700 whitespace-nowrap">
-                          ₹{Number(st.q2_fee || 0).toLocaleString('en-IN')}
+                          ₹{Number(st.q2_fee || 0).toLocaleString("en-IN")}
                         </td>
                         <td className="py-3 px-3 text-right font-mono text-xs text-slate-700 whitespace-nowrap">
-                          ₹{Number(st.q3_fee || 0).toLocaleString('en-IN')}
+                          ₹{Number(st.q3_fee || 0).toLocaleString("en-IN")}
                         </td>
                         <td className="py-3 px-3 text-right font-mono text-xs text-slate-700 whitespace-nowrap">
-                          ₹{Number(st.q4_fee || 0).toLocaleString('en-IN')}
+                          ₹{Number(st.q4_fee || 0).toLocaleString("en-IN")}
                         </td>
                         <td className="py-3 px-3 text-right font-mono font-bold text-xs whitespace-nowrap">
                           {Number(st.late_penalty || 0) > 0 ? (
                             <span className="px-2 py-0.5 rounded bg-amber-100 text-amber-800 border border-amber-200">
-                              ₹{Number(st.late_penalty).toLocaleString('en-IN')}
+                              ₹{Number(st.late_penalty).toLocaleString("en-IN")}
                             </span>
                           ) : (
-                            <span className="text-slate-400 font-normal">₹0</span>
+                            <span className="text-slate-400 font-normal">
+                              ₹0
+                            </span>
                           )}
                         </td>
                         <td className="py-3 px-4 text-right font-mono font-bold text-xs">
                           {Number(st.fees_due || 0) > 0 ? (
                             <span className="text-rose-600 block">
-                              ₹{Number(st.fees_due).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                              ₹
+                              {Number(st.fees_due).toLocaleString("en-IN", {
+                                minimumFractionDigits: 2,
+                              })}
                             </span>
                           ) : (
-                            <span className="text-emerald-600 block">₹0.00</span>
+                            <span className="text-emerald-600 block">
+                              ₹0.00
+                            </span>
                           )}
                           {Number(st.activity_due || 0) > 0 && (
                             <span className="mt-0.5 inline-block px-1.5 py-0.5 rounded bg-purple-50 text-purple-700 border border-purple-200 text-[10px] font-bold">
-                              + ₹{Number(st.activity_due).toLocaleString('en-IN', { minimumFractionDigits: 2 })} Activity
+                              + ₹
+                              {Number(st.activity_due).toLocaleString("en-IN", {
+                                minimumFractionDigits: 2,
+                              })}{" "}
+                              Activity
                             </span>
                           )}
                         </td>
@@ -1252,7 +1468,6 @@ export function FeeManagementPage({ showToast, initialTab = 'slabs', standaloneM
                               title="View Student Fee Passbook"
                             >
                               <BookOpen className="w-3.5 h-3.5" />
-                              <span>Passbook</span>
                             </button>
                             <button
                               type="button"
@@ -1261,7 +1476,6 @@ export function FeeManagementPage({ showToast, initialTab = 'slabs', standaloneM
                               title="Delete Fee Student"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
-                              <span>Delete</span>
                             </button>
                           </div>
                         </td>
@@ -1274,15 +1488,24 @@ export function FeeManagementPage({ showToast, initialTab = 'slabs', standaloneM
               {/* Pagination Bar */}
               <div className="px-5 py-3 border-t border-slate-100 flex flex-col sm:flex-row items-center justify-between gap-3 bg-slate-50/50">
                 <div className="text-xs text-slate-500 font-medium">
-                  Showing{' '}
+                  Showing{" "}
                   <span className="font-bold text-slate-800">
-                    {filteredFeeStudents.length === 0 ? 0 : (studentPage - 1) * studentPageSize + 1}
-                  </span>{' '}
-                  to{' '}
+                    {filteredFeeStudents.length === 0
+                      ? 0
+                      : (studentPage - 1) * studentPageSize + 1}
+                  </span>{" "}
+                  to{" "}
                   <span className="font-bold text-slate-800">
-                    {Math.min(studentPage * studentPageSize, filteredFeeStudents.length)}
-                  </span>{' '}
-                  of <span className="font-bold text-slate-800">{filteredFeeStudents.length}</span> students
+                    {Math.min(
+                      studentPage * studentPageSize,
+                      filteredFeeStudents.length,
+                    )}
+                  </span>{" "}
+                  of{" "}
+                  <span className="font-bold text-slate-800">
+                    {filteredFeeStudents.length}
+                  </span>{" "}
+                  students
                 </div>
 
                 <div className="flex items-center gap-2">
@@ -1302,7 +1525,9 @@ export function FeeManagementPage({ showToast, initialTab = 'slabs', standaloneM
 
                   <button
                     type="button"
-                    onClick={() => setStudentPage((p) => Math.min(studentTotalPages, p + 1))}
+                    onClick={() =>
+                      setStudentPage((p) => Math.min(studentTotalPages, p + 1))
+                    }
                     disabled={studentPage >= studentTotalPages}
                     className="p-1.5 rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-100 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
                     title="Next Page"
@@ -1319,7 +1544,7 @@ export function FeeManagementPage({ showToast, initialTab = 'slabs', standaloneM
       {/* ═════════════════════════════════════════════════════════════════════ */}
       {/* TAB 3: DEDICATED POST ALL ACTIVE FEES (QUARTERLY BILLING ENGINE)      */}
       {/* ═════════════════════════════════════════════════════════════════════ */}
-      {activeTab === 'billing' && (
+      {activeTab === "billing" && (
         <div className="space-y-6">
           {/* Post Quarterly Fees Banner */}
           <div className="bg-gradient-to-r from-teal-50 via-emerald-50 to-slate-50 border border-teal-200/80 p-5 rounded-2xl flex flex-col md:flex-row items-start md:items-center justify-between gap-4 shadow-xs">
@@ -1329,7 +1554,8 @@ export function FeeManagementPage({ showToast, initialTab = 'slabs', standaloneM
                 <span>Quarterly Fee Billing Engine</span>
               </span>
               <p className="text-xs text-teal-800">
-                Post tuition fees to student ledgers. Duplicates for the same quarter are automatically updated with double-entry integrity.
+                Post tuition fees to student ledgers. Duplicates for the same
+                quarter are automatically updated with double-entry integrity.
               </p>
             </div>
 
@@ -1339,22 +1565,47 @@ export function FeeManagementPage({ showToast, initialTab = 'slabs', standaloneM
                 onChange={(e) => setSelectedQuarterToBill(e.target.value)}
                 className="px-3 py-2.5 bg-white border border-teal-300 rounded-xl text-xs font-bold text-slate-800 outline-hidden cursor-pointer"
               >
-                {academicYear === '2026-2027' || academicYear.startsWith('2026') ? (
+                {academicYear === "2026-2027" ||
+                academicYear.startsWith("2026") ? (
                   <>
-                    <option value="ALL">Remaining Active Quarters (Oct - Mar: Q3 &amp; Q4) &bull; Recommended</option>
-                    <option value="Q3">Q3 (Oct - Dec) &bull; Portal Launch Quarter (Cutoff 10-Nov)</option>
-                    <option value="Q4">Q4 (Jan - Mar) &bull; Cutoff 10-Feb</option>
-                    <option value="ALL_YEAR">All 4 Quarters (Full Year: Q1 to Q4)</option>
-                    <option value="Q1">Q1 (Apr - Jun) &bull; Pre-Portal Legacy</option>
-                    <option value="Q2">Q2 (Jul - Sep) &bull; Pre-Portal Legacy</option>
+                    <option value="ALL">
+                      Remaining Active Quarters (Oct - Mar: Q3 &amp; Q4) &bull;
+                      Recommended
+                    </option>
+                    <option value="Q3">
+                      Q3 (Oct - Dec) &bull; Portal Launch Quarter (Cutoff
+                      10-Nov)
+                    </option>
+                    <option value="Q4">
+                      Q4 (Jan - Mar) &bull; Cutoff 10-Feb
+                    </option>
+                    <option value="ALL_YEAR">
+                      All 4 Quarters (Full Year: Q1 to Q4)
+                    </option>
+                    <option value="Q1">
+                      Q1 (Apr - Jun) &bull; Pre-Portal Legacy
+                    </option>
+                    <option value="Q2">
+                      Q2 (Jul - Sep) &bull; Pre-Portal Legacy
+                    </option>
                   </>
                 ) : (
                   <>
-                    <option value="ALL">All 4 Quarters (Full Year: Q1 to Q4) &bull; Recommended</option>
-                    <option value="Q1">Q1 (Apr - Jun) &bull; Cutoff 10-May</option>
-                    <option value="Q2">Q2 (Jul - Sep) &bull; Cutoff 10-Aug</option>
-                    <option value="Q3">Q3 (Oct - Dec) &bull; Cutoff 10-Nov</option>
-                    <option value="Q4">Q4 (Jan - Mar) &bull; Cutoff 10-Feb</option>
+                    <option value="ALL">
+                      All 4 Quarters (Full Year: Q1 to Q4) &bull; Recommended
+                    </option>
+                    <option value="Q1">
+                      Q1 (Apr - Jun) &bull; Cutoff 10-May
+                    </option>
+                    <option value="Q2">
+                      Q2 (Jul - Sep) &bull; Cutoff 10-Aug
+                    </option>
+                    <option value="Q3">
+                      Q3 (Oct - Dec) &bull; Cutoff 10-Nov
+                    </option>
+                    <option value="Q4">
+                      Q4 (Jan - Mar) &bull; Cutoff 10-Feb
+                    </option>
                   </>
                 )}
               </select>
@@ -1372,7 +1623,13 @@ export function FeeManagementPage({ showToast, initialTab = 'slabs', standaloneM
                 ) : (
                   <>
                     <Send className="w-3.5 h-3.5" />
-                    <span>Post {selectedQuarterToBill === 'ALL' ? 'All Active' : selectedQuarterToBill} Fees</span>
+                    <span>
+                      Post{" "}
+                      {selectedQuarterToBill === "ALL"
+                        ? "All Active"
+                        : selectedQuarterToBill}{" "}
+                      Fees
+                    </span>
                   </>
                 )}
               </button>
@@ -1389,9 +1646,13 @@ export function FeeManagementPage({ showToast, initialTab = 'slabs', standaloneM
               {loading ? (
                 <div className="h-7 w-16 bg-slate-200 animate-pulse rounded mt-1" />
               ) : (
-                <p className="text-xl font-bold text-slate-900 mt-1">{slabs.length}</p>
+                <p className="text-xl font-bold text-slate-900 mt-1">
+                  {slabs.length}
+                </p>
               )}
-              <p className="text-[11px] text-slate-400 mt-0.5">Slabs active for {academicYear}</p>
+              <p className="text-[11px] text-slate-400 mt-0.5">
+                Slabs active for {academicYear}
+              </p>
             </div>
 
             <div className="bg-white p-4 rounded-2xl border border-slate-200/90 shadow-2xs">
@@ -1402,9 +1663,13 @@ export function FeeManagementPage({ showToast, initialTab = 'slabs', standaloneM
               {loading ? (
                 <div className="h-7 w-16 bg-emerald-100 animate-pulse rounded mt-1" />
               ) : (
-                <p className="text-xl font-bold text-slate-900 mt-1">{classes.length}</p>
+                <p className="text-xl font-bold text-slate-900 mt-1">
+                  {classes.length}
+                </p>
               )}
-              <p className="text-[11px] text-slate-400 mt-0.5">Academic class sections</p>
+              <p className="text-[11px] text-slate-400 mt-0.5">
+                Academic class sections
+              </p>
             </div>
 
             <div className="bg-white p-4 rounded-2xl border border-slate-200/90 shadow-2xs">
@@ -1415,9 +1680,13 @@ export function FeeManagementPage({ showToast, initialTab = 'slabs', standaloneM
               {loadingStudents ? (
                 <div className="h-7 w-16 bg-indigo-100 animate-pulse rounded mt-1" />
               ) : (
-                <p className="text-xl font-bold text-slate-900 mt-1">{feeStudents.length}</p>
+                <p className="text-xl font-bold text-slate-900 mt-1">
+                  {feeStudents.length}
+                </p>
               )}
-              <p className="text-[11px] text-slate-400 mt-0.5">Eligible student sub-ledgers</p>
+              <p className="text-[11px] text-slate-400 mt-0.5">
+                Eligible student sub-ledgers
+              </p>
             </div>
           </div>
         </div>
@@ -1438,7 +1707,9 @@ export function FeeManagementPage({ showToast, initialTab = 'slabs', standaloneM
                     <span className="font-mono text-xs px-2 py-0.5 rounded bg-teal-500/20 text-teal-300 font-bold border border-teal-400/30">
                       {selectedViewSlab.academic_year}
                     </span>
-                    <h3 className="font-bold text-base text-white">{selectedViewSlab.name}</h3>
+                    <h3 className="font-bold text-base text-white">
+                      {selectedViewSlab.name}
+                    </h3>
                   </div>
                   <p className="text-xs text-slate-300 mt-1">
                     Quarterly Fee Slab Configuration &amp; Class Allocations
@@ -1462,9 +1733,15 @@ export function FeeManagementPage({ showToast, initialTab = 'slabs', standaloneM
                     Quarterly Fee
                   </span>
                   <span className="text-lg font-black font-mono text-slate-900 mt-1 block">
-                    ₹{Number(selectedViewSlab.quarterly_fee).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                    ₹
+                    {Number(selectedViewSlab.quarterly_fee).toLocaleString(
+                      "en-IN",
+                      { minimumFractionDigits: 2 },
+                    )}
                   </span>
-                  <span className="text-[10px] text-slate-500">Per student / quarter</span>
+                  <span className="text-[10px] text-slate-500">
+                    Per student / quarter
+                  </span>
                 </div>
 
                 <div className="bg-teal-50/70 p-3.5 rounded-xl border border-teal-200">
@@ -1472,9 +1749,14 @@ export function FeeManagementPage({ showToast, initialTab = 'slabs', standaloneM
                     Annual Total
                   </span>
                   <span className="text-lg font-black font-mono text-teal-900 mt-1 block">
-                    ₹{(Number(selectedViewSlab.quarterly_fee) * 4).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                    ₹
+                    {(
+                      Number(selectedViewSlab.quarterly_fee) * 4
+                    ).toLocaleString("en-IN", { minimumFractionDigits: 2 })}
                   </span>
-                  <span className="text-[10px] text-teal-700">4 Quarters total</span>
+                  <span className="text-[10px] text-teal-700">
+                    4 Quarters total
+                  </span>
                 </div>
 
                 <div className="bg-slate-50 p-3.5 rounded-xl border border-slate-200">
@@ -1484,14 +1766,18 @@ export function FeeManagementPage({ showToast, initialTab = 'slabs', standaloneM
                   <span className="text-lg font-black font-mono text-slate-900 mt-1 block">
                     {selectedViewSlab.student_count || 0}
                   </span>
-                  <span className="text-[10px] text-slate-500">Across assigned classes</span>
+                  <span className="text-[10px] text-slate-500">
+                    Across assigned classes
+                  </span>
                 </div>
               </div>
 
               {/* Description */}
               {selectedViewSlab.description && (
                 <div>
-                  <h4 className="text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">Description / Notes</h4>
+                  <h4 className="text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">
+                    Description / Notes
+                  </h4>
                   <p className="text-xs text-slate-600 bg-slate-50 p-3 rounded-xl border border-slate-200 leading-relaxed">
                     {selectedViewSlab.description}
                   </p>
@@ -1503,14 +1789,21 @@ export function FeeManagementPage({ showToast, initialTab = 'slabs', standaloneM
                 <div className="flex items-center justify-between mb-2">
                   <h4 className="text-xs font-bold text-slate-700 uppercase tracking-wider flex items-center gap-1.5">
                     <GraduationCap className="w-4 h-4 text-teal-600" />
-                    <span>Assigned Classes ({selectedViewSlab.classes?.length || 0})</span>
+                    <span>
+                      Assigned Classes ({selectedViewSlab.classes?.length || 0})
+                    </span>
                   </h4>
                   <span className="text-xs text-slate-500">
-                    Auto-billed at ₹{Number(selectedViewSlab.quarterly_fee).toLocaleString('en-IN')}/qtr
+                    Auto-billed at ₹
+                    {Number(selectedViewSlab.quarterly_fee).toLocaleString(
+                      "en-IN",
+                    )}
+                    /qtr
                   </span>
                 </div>
 
-                {selectedViewSlab.classes && selectedViewSlab.classes.length > 0 ? (
+                {selectedViewSlab.classes &&
+                selectedViewSlab.classes.length > 0 ? (
                   <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
                     {selectedViewSlab.classes.map((cls) => (
                       <div
@@ -1518,7 +1811,7 @@ export function FeeManagementPage({ showToast, initialTab = 'slabs', standaloneM
                         className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between"
                       >
                         <span className="font-bold text-slate-800 text-xs">
-                          {cls.name} {cls.section ? `(${cls.section})` : ''}
+                          {cls.name} {cls.section ? `(${cls.section})` : ""}
                         </span>
                         <span className="text-[10px] font-semibold text-teal-700 bg-teal-100/70 px-1.5 py-0.5 rounded">
                           Class #{cls.id}
@@ -1561,7 +1854,6 @@ export function FeeManagementPage({ showToast, initialTab = 'slabs', standaloneM
         </div>
       )}
 
-
       {/* ─── MODAL: Create / Edit Fee Slab ──────────────────────────────────── */}
       {showModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4">
@@ -1569,7 +1861,11 @@ export function FeeManagementPage({ showToast, initialTab = 'slabs', standaloneM
             <div className="p-4 border-b border-slate-100 flex items-center justify-between bg-teal-600 text-white">
               <h3 className="text-sm font-bold flex items-center gap-1.5">
                 <Layers className="w-4 h-4" />
-                <span>{modalMode === 'CREATE' ? 'Create New Fee Slab' : 'Edit Fee Slab'}</span>
+                <span>
+                  {modalMode === "CREATE"
+                    ? "Create New Fee Slab"
+                    : "Edit Fee Slab"}
+                </span>
               </h3>
               <button
                 onClick={() => setShowModal(false)}
@@ -1581,7 +1877,9 @@ export function FeeManagementPage({ showToast, initialTab = 'slabs', standaloneM
 
             <form onSubmit={handleSaveSlab} className="p-5 space-y-4">
               <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">Fee Slab Name *</label>
+                <label className="block text-xs font-bold text-slate-700 mb-1">
+                  Fee Slab Name *
+                </label>
                 <input
                   type="text"
                   placeholder="e.g. Primary Slab (Playway to 5th)"
@@ -1610,7 +1908,9 @@ export function FeeManagementPage({ showToast, initialTab = 'slabs', standaloneM
                 </div>
                 {formQuarterlyFee && (
                   <p className="text-[11px] text-teal-700 mt-1 font-semibold">
-                    Yearly Total: ₹{(Number(formQuarterlyFee) * 4).toLocaleString('en-IN')} (across 4 quarters)
+                    Yearly Total: ₹
+                    {(Number(formQuarterlyFee) * 4).toLocaleString("en-IN")}{" "}
+                    (across 4 quarters)
                   </p>
                 )}
               </div>
@@ -1629,12 +1929,16 @@ export function FeeManagementPage({ showToast, initialTab = 'slabs', standaloneM
                         onClick={() => toggleClassSelect(c.id)}
                         className={`px-2.5 py-1.5 rounded-lg border text-xs font-semibold cursor-pointer transition-all flex items-center justify-between ${
                           isSelected
-                            ? 'bg-teal-50 border-teal-500 text-teal-950 font-bold'
-                            : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-100'
+                            ? "bg-teal-50 border-teal-500 text-teal-950 font-bold"
+                            : "bg-white border-slate-200 text-slate-700 hover:bg-slate-100"
                         }`}
                       >
-                        <span>{c.name} {c.section ? `(${c.section})` : ''}</span>
-                        {isSelected && <CheckCircle className="w-3.5 h-3.5 text-teal-600" />}
+                        <span>
+                          {c.name} {c.section ? `(${c.section})` : ""}
+                        </span>
+                        {isSelected && (
+                          <CheckCircle className="w-3.5 h-3.5 text-teal-600" />
+                        )}
                       </div>
                     );
                   })}
@@ -1642,7 +1946,9 @@ export function FeeManagementPage({ showToast, initialTab = 'slabs', standaloneM
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">Description / Notes</label>
+                <label className="block text-xs font-bold text-slate-700 mb-1">
+                  Description / Notes
+                </label>
                 <textarea
                   rows={2}
                   placeholder="Optional details or reason for rate change..."
@@ -1652,7 +1958,7 @@ export function FeeManagementPage({ showToast, initialTab = 'slabs', standaloneM
                 />
               </div>
 
-              {modalMode === 'CREATE' && (
+              {modalMode === "CREATE" && (
                 <label className="flex items-center gap-2 p-2.5 bg-teal-50/70 border border-teal-200 rounded-xl cursor-pointer">
                   <input
                     type="checkbox"
@@ -1661,7 +1967,8 @@ export function FeeManagementPage({ showToast, initialTab = 'slabs', standaloneM
                     className="accent-teal-600 rounded"
                   />
                   <span className="text-xs font-bold text-teal-900">
-                    Automatically post fees to all quarters for assigned classes immediately
+                    Automatically post fees to all quarters for assigned classes
+                    immediately
                   </span>
                 </label>
               )}
@@ -1685,7 +1992,11 @@ export function FeeManagementPage({ showToast, initialTab = 'slabs', standaloneM
                       <span>Saving...</span>
                     </>
                   ) : (
-                    <span>{modalMode === 'CREATE' ? 'Create Fee Slab' : 'Update Fee Slab'}</span>
+                    <span>
+                      {modalMode === "CREATE"
+                        ? "Create Fee Slab"
+                        : "Update Fee Slab"}
+                    </span>
                   )}
                 </button>
               </div>
@@ -1693,7 +2004,6 @@ export function FeeManagementPage({ showToast, initialTab = 'slabs', standaloneM
           </div>
         </div>
       )}
-
 
       {/* ─── MODAL: Student Fee Passbook ──────────────────────────────────── */}
       {selectedStudentPassbook && (
@@ -1707,13 +2017,18 @@ export function FeeManagementPage({ showToast, initialTab = 'slabs', standaloneM
                 </div>
                 <div>
                   <div className="flex items-center gap-2">
-                    <h3 className="font-bold text-base text-white">{selectedStudentPassbook.student_name}</h3>
+                    <h3 className="font-bold text-base text-white">
+                      {selectedStudentPassbook.student_name}
+                    </h3>
                     <span className="font-mono text-[10px] px-2 py-0.5 rounded bg-teal-500/20 text-teal-300 font-bold border border-teal-400/30">
                       Sub-Ledger: 1100-{selectedStudentPassbook.id}
                     </span>
                   </div>
                   <p className="text-xs text-slate-300 mt-0.5">
-                    Class: {selectedStudentPassbook.class_name || 'General Class'} • Parent: {selectedStudentPassbook.parent_name || 'N/A'} • WhatsApp: +{selectedStudentPassbook.whatsapp_number}
+                    Class:{" "}
+                    {selectedStudentPassbook.class_name || "General Class"} •
+                    Parent: {selectedStudentPassbook.parent_name || "N/A"} •
+                    WhatsApp: +{selectedStudentPassbook.whatsapp_number}
                   </p>
                 </div>
               </div>
@@ -1730,10 +2045,14 @@ export function FeeManagementPage({ showToast, initialTab = 'slabs', standaloneM
               {loadingStudentPassbook ? (
                 <div className="py-16 text-center text-slate-400 flex flex-col items-center justify-center gap-2">
                   <Loader2 className="w-8 h-8 animate-spin text-teal-600" />
-                  <p className="text-xs font-semibold">Loading student passbook entries...</p>
+                  <p className="text-xs font-semibold">
+                    Loading student passbook entries...
+                  </p>
                 </div>
               ) : !studentPassbookData ? (
-                <div className="p-8 text-center text-slate-400 text-xs">Failed to load passbook details.</div>
+                <div className="p-8 text-center text-slate-400 text-xs">
+                  Failed to load passbook details.
+                </div>
               ) : (
                 <>
                   {/* Summary Metric Cards */}
@@ -1743,9 +2062,14 @@ export function FeeManagementPage({ showToast, initialTab = 'slabs', standaloneM
                         Total Billed (Fees Recognized)
                       </span>
                       <span className="text-lg font-black font-mono text-slate-900 mt-1 block">
-                        ₹{Number(studentPassbookData.summary?.total_billed || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                        ₹
+                        {Number(
+                          studentPassbookData.summary?.total_billed || 0,
+                        ).toLocaleString("en-IN", { minimumFractionDigits: 2 })}
                       </span>
-                      <span className="text-[10px] text-slate-500">Debited to student account</span>
+                      <span className="text-[10px] text-slate-500">
+                        Debited to student account
+                      </span>
                     </div>
 
                     <div className="bg-emerald-50/70 p-3.5 rounded-xl border border-emerald-200">
@@ -1753,9 +2077,14 @@ export function FeeManagementPage({ showToast, initialTab = 'slabs', standaloneM
                         Total Paid (Cash / Counter)
                       </span>
                       <span className="text-lg font-black font-mono text-emerald-900 mt-1 block">
-                        ₹{Number(studentPassbookData.summary?.total_paid || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                        ₹
+                        {Number(
+                          studentPassbookData.summary?.total_paid || 0,
+                        ).toLocaleString("en-IN", { minimumFractionDigits: 2 })}
                       </span>
-                      <span className="text-[10px] text-emerald-700">Credited to student account</span>
+                      <span className="text-[10px] text-emerald-700">
+                        Credited to student account
+                      </span>
                     </div>
 
                     <div className="bg-rose-50/70 p-3.5 rounded-xl border border-rose-200">
@@ -1763,9 +2092,14 @@ export function FeeManagementPage({ showToast, initialTab = 'slabs', standaloneM
                         Net Outstanding Due
                       </span>
                       <span className="text-lg font-black font-mono text-rose-900 mt-1 block">
-                        ₹{Number(studentPassbookData.summary?.net_outstanding_due || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                        ₹
+                        {Number(
+                          studentPassbookData.summary?.net_outstanding_due || 0,
+                        ).toLocaleString("en-IN", { minimumFractionDigits: 2 })}
                       </span>
-                      <span className="text-[10px] text-rose-700">Current active ledger balance</span>
+                      <span className="text-[10px] text-rose-700">
+                        Current active ledger balance
+                      </span>
                     </div>
                   </div>
 
@@ -1777,7 +2111,12 @@ export function FeeManagementPage({ showToast, initialTab = 'slabs', standaloneM
                         <span>Official Ledger Passbook Entries</span>
                       </span>
                       <span className="text-[10px] font-normal text-slate-300">
-                        {studentPassbookData.passbook_entries?.length || 0} Transaction{(studentPassbookData.passbook_entries?.length || 0) !== 1 ? 's' : ''}
+                        {studentPassbookData.passbook_entries?.length || 0}{" "}
+                        Transaction
+                        {(studentPassbookData.passbook_entries?.length || 0) !==
+                        1
+                          ? "s"
+                          : ""}
                       </span>
                     </div>
 
@@ -1790,80 +2129,124 @@ export function FeeManagementPage({ showToast, initialTab = 'slabs', standaloneM
                             <th className="py-2.5 px-3">Type</th>
                             <th className="py-2.5 px-3">Voucher #</th>
                             <th className="py-2.5 px-3">Description</th>
-                            <th className="py-2.5 px-3 text-right">Debit (₹)</th>
-                            <th className="py-2.5 px-3 text-right">Credit (₹)</th>
-                            <th className="py-2.5 px-3 text-right">Balance (₹)</th>
+                            <th className="py-2.5 px-3 text-right">
+                              Debit (₹)
+                            </th>
+                            <th className="py-2.5 px-3 text-right">
+                              Credit (₹)
+                            </th>
+                            <th className="py-2.5 px-3 text-right">
+                              Balance (₹)
+                            </th>
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-slate-100 text-[11px]">
-                          {(!studentPassbookData.passbook_entries || studentPassbookData.passbook_entries.length === 0) ? (
+                          {!studentPassbookData.passbook_entries ||
+                          studentPassbookData.passbook_entries.length === 0 ? (
                             <tr>
-                              <td colSpan={8} className="py-8 text-center text-slate-400">
-                                No fee transactions recorded yet for this student.
+                              <td
+                                colSpan={8}
+                                className="py-8 text-center text-slate-400"
+                              >
+                                No fee transactions recorded yet for this
+                                student.
                               </td>
                             </tr>
                           ) : (
-                            studentPassbookData.passbook_entries.map((entry, idx) => (
-                              <tr
-                                key={idx}
-                                className={
-                                  entry.type === 'PAYMENT' || Number(entry.credit) > 0
-                                    ? 'bg-emerald-50/30 hover:bg-emerald-50/60'
-                                    : entry.type === 'PENALTY' || entry.type === 'LATE_FEE'
-                                    ? 'bg-rose-50/30 hover:bg-rose-50/60'
-                                    : 'hover:bg-slate-50'
-                                }
-                              >
-                                <td className="py-2 px-3 font-mono text-[10px] text-slate-600 whitespace-nowrap">
-                                  {entry.date ? String(entry.date).substring(0, 10) : '—'}
-                                </td>
-                                <td className="py-2 px-3">
-                                  <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-slate-100 text-slate-700">
-                                    {entry.quarter || '—'}
-                                  </span>
-                                </td>
-                                <td className="py-2 px-3">
-                                  {entry.type === 'BILLING' ? (
-                                    <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-amber-50 text-amber-700 border border-amber-200">
-                                      Billing
+                            studentPassbookData.passbook_entries.map(
+                              (entry, idx) => (
+                                <tr
+                                  key={idx}
+                                  className={
+                                    entry.type === "PAYMENT" ||
+                                    Number(entry.credit) > 0
+                                      ? "bg-emerald-50/30 hover:bg-emerald-50/60"
+                                      : entry.type === "PENALTY" ||
+                                          entry.type === "LATE_FEE"
+                                        ? "bg-rose-50/30 hover:bg-rose-50/60"
+                                        : "hover:bg-slate-50"
+                                  }
+                                >
+                                  <td className="py-2 px-3 font-mono text-[10px] text-slate-600 whitespace-nowrap">
+                                    {entry.date
+                                      ? String(entry.date).substring(0, 10)
+                                      : "—"}
+                                  </td>
+                                  <td className="py-2 px-3">
+                                    <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-slate-100 text-slate-700">
+                                      {entry.quarter || "—"}
                                     </span>
-                                  ) : entry.type === 'PENALTY' || entry.type === 'LATE_FEE' ? (
-                                    <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-rose-50 text-rose-700 border border-rose-200">
-                                      Late Penalty
-                                    </span>
-                                  ) : (
-                                    <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                                      Receipt
-                                    </span>
-                                  )}
-                                </td>
-                                <td className="py-2 px-3 font-mono text-[10px] text-slate-600">
-                                  {entry.voucher_number || entry.reference_no || '—'}
-                                </td>
-                                <td className="py-2 px-3 text-slate-700 max-w-xs" title={entry.description || entry.particulars}>
-                                  <div className="truncate">{entry.description || entry.particulars || (entry.type === 'PENALTY' ? 'Overdue Late Fee Penalty' : '—')}</div>
-                                  {entry.type === 'PAYMENT' && (entry.is_online || String(entry.payment_mode || '').toLowerCase().includes('online')) && (
-                                    <button
-                                      type="button"
-                                      onClick={() => setSelectedOnlineNoteEntry(entry)}
-                                      className="mt-1 inline-flex items-center gap-1 px-2 py-0.5 rounded bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 text-[10px] font-bold cursor-pointer transition-colors"
-                                    >
-                                      <FileText className="w-2.5 h-2.5" />
-                                      <span>Note</span>
-                                    </button>
-                                  )}
-                                </td>
-                                <td className="py-2 px-3 text-right font-mono font-semibold text-slate-900">
-                                  {Number(entry.debit) > 0 ? `₹${Number(entry.debit).toLocaleString('en-IN')}` : '—'}
-                                </td>
-                                <td className="py-2 px-3 text-right font-mono font-semibold text-emerald-700">
-                                  {Number(entry.credit) > 0 ? `₹${Number(entry.credit).toLocaleString('en-IN')}` : '—'}
-                                </td>
-                                <td className="py-2 px-3 text-right font-mono font-bold text-slate-900">
-                                  ₹{Number(entry.running_balance).toLocaleString('en-IN')}
-                                </td>
-                              </tr>
-                            ))
+                                  </td>
+                                  <td className="py-2 px-3">
+                                    {entry.type === "BILLING" ? (
+                                      <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-amber-50 text-amber-700 border border-amber-200">
+                                        Billing
+                                      </span>
+                                    ) : entry.type === "PENALTY" ||
+                                      entry.type === "LATE_FEE" ? (
+                                      <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-rose-50 text-rose-700 border border-rose-200">
+                                        Late Penalty
+                                      </span>
+                                    ) : (
+                                      <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                                        Receipt
+                                      </span>
+                                    )}
+                                  </td>
+                                  <td className="py-2 px-3 font-mono text-[10px] text-slate-600">
+                                    {entry.voucher_number ||
+                                      entry.reference_no ||
+                                      "—"}
+                                  </td>
+                                  <td
+                                    className="py-2 px-3 text-slate-700 max-w-xs"
+                                    title={
+                                      entry.description || entry.particulars
+                                    }
+                                  >
+                                    <div className="truncate">
+                                      {entry.description ||
+                                        entry.particulars ||
+                                        (entry.type === "PENALTY"
+                                          ? "Overdue Late Fee Penalty"
+                                          : "—")}
+                                    </div>
+                                    {entry.type === "PAYMENT" &&
+                                      (entry.is_online ||
+                                        String(entry.payment_mode || "")
+                                          .toLowerCase()
+                                          .includes("online")) && (
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            setSelectedOnlineNoteEntry(entry)
+                                          }
+                                          className="mt-1 inline-flex items-center gap-1 px-2 py-0.5 rounded bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 text-[10px] font-bold cursor-pointer transition-colors"
+                                        >
+                                          <FileText className="w-2.5 h-2.5" />
+                                          <span>Note</span>
+                                        </button>
+                                      )}
+                                  </td>
+                                  <td className="py-2 px-3 text-right font-mono font-semibold text-slate-900">
+                                    {Number(entry.debit) > 0
+                                      ? `₹${Number(entry.debit).toLocaleString("en-IN")}`
+                                      : "—"}
+                                  </td>
+                                  <td className="py-2 px-3 text-right font-mono font-semibold text-emerald-700">
+                                    {Number(entry.credit) > 0
+                                      ? `₹${Number(entry.credit).toLocaleString("en-IN")}`
+                                      : "—"}
+                                  </td>
+                                  <td className="py-2 px-3 text-right font-mono font-bold text-slate-900">
+                                    ₹
+                                    {Number(
+                                      entry.running_balance,
+                                    ).toLocaleString("en-IN")}
+                                  </td>
+                                </tr>
+                              ),
+                            )
                           )}
                         </tbody>
                       </table>
@@ -1886,7 +2269,6 @@ export function FeeManagementPage({ showToast, initialTab = 'slabs', standaloneM
           </div>
         </div>
       )}
-
 
       {/* ─── MODAL: Add New Fee Student ──────────────────────────────────── */}
       {showAddStudentModal && (
@@ -1964,7 +2346,8 @@ export function FeeManagementPage({ showToast, initialTab = 'slabs', standaloneM
                   className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono font-bold text-slate-900 outline-hidden focus:border-teal-500"
                 />
                 <p className="text-[10px] text-slate-400 mt-1">
-                  Include country code (e.g. 91) or enter 10 digits. Used for cash OTPs and fee receipts.
+                  Include country code (e.g. 91) or enter 10 digits. Used for
+                  cash OTPs and fee receipts.
                 </p>
               </div>
 
@@ -1981,17 +2364,23 @@ export function FeeManagementPage({ showToast, initialTab = 'slabs', standaloneM
                   <option value="">Select Class...</option>
                   {sortClassesAscending(classes).map((cls) => (
                     <option key={cls.id} value={cls.id}>
-                      {cls.name} {cls.section ? `(${cls.section})` : ''}
+                      {cls.name} {cls.section ? `(${cls.section})` : ""}
                     </option>
                   ))}
                 </select>
                 <p className="text-[10px] text-teal-700 mt-1">
-                  The student will be linked to this class's tuition fee slab automatically.
+                  The student will be linked to this class's tuition fee slab
+                  automatically.
                 </p>
               </div>
 
               <div className="p-3 bg-teal-50/70 rounded-xl border border-teal-200 text-[11px] text-teal-900 leading-relaxed">
-                <span className="font-bold">Isolated Double-Entry Roster:</span> A dedicated Sub-Ledger account (<code className="font-mono bg-teal-100 px-1 rounded">1100-&#123;id&#125;</code>) will be created for this student immediately.
+                <span className="font-bold">Isolated Double-Entry Roster:</span>{" "}
+                A dedicated Sub-Ledger account (
+                <code className="font-mono bg-teal-100 px-1 rounded">
+                  1100-&#123;id&#125;
+                </code>
+                ) will be created for this student immediately.
               </div>
 
               <div className="pt-2 flex items-center justify-end gap-2 border-t border-slate-100">
@@ -2024,7 +2413,6 @@ export function FeeManagementPage({ showToast, initialTab = 'slabs', standaloneM
           </div>
         </div>
       )}
-
 
       {/* ─── MODAL: Import Fee Students (Excel / CSV) ───────────────────── */}
       {showImportModal && (
@@ -2059,7 +2447,47 @@ export function FeeManagementPage({ showToast, initialTab = 'slabs', standaloneM
                     <span>Download Sample Template</span>
                   </span>
                   <p className="text-[11px] text-emerald-800">
-                    Get pre-formatted spreadsheet with <code className="font-mono font-bold text-[10px]">student_name</code>, <code className="font-mono font-bold text-[10px]">parent_name</code>, <code className="font-mono font-bold text-[10px]">class</code>, <code className="font-mono font-bold text-[10px]">section</code>, <code className="font-mono font-bold text-[10px]">phone</code>, <code className="font-mono font-bold text-[10px]">quarter 1 fee</code>, <code className="font-mono font-bold text-[10px]">quarter 2 fee</code>, <code className="font-mono font-bold text-[10px]">quarter 3 fee</code>, <code className="font-mono font-bold text-[10px]">quarter 4 fee</code>, <code className="font-mono font-bold text-[10px]">Total fee</code>.
+                    Get pre-formatted spreadsheet with{" "}
+                    <code className="font-mono font-bold text-[10px]">
+                      student_name
+                    </code>
+                    ,{" "}
+                    <code className="font-mono font-bold text-[10px]">
+                      parent_name
+                    </code>
+                    ,{" "}
+                    <code className="font-mono font-bold text-[10px]">
+                      class
+                    </code>
+                    ,{" "}
+                    <code className="font-mono font-bold text-[10px]">
+                      section
+                    </code>
+                    ,{" "}
+                    <code className="font-mono font-bold text-[10px]">
+                      phone
+                    </code>
+                    ,{" "}
+                    <code className="font-mono font-bold text-[10px]">
+                      quarter 1 fee
+                    </code>
+                    ,{" "}
+                    <code className="font-mono font-bold text-[10px]">
+                      quarter 2 fee
+                    </code>
+                    ,{" "}
+                    <code className="font-mono font-bold text-[10px]">
+                      quarter 3 fee
+                    </code>
+                    ,{" "}
+                    <code className="font-mono font-bold text-[10px]">
+                      quarter 4 fee
+                    </code>
+                    ,{" "}
+                    <code className="font-mono font-bold text-[10px]">
+                      Total fee
+                    </code>
+                    .
                   </p>
                 </div>
                 <button
@@ -2095,9 +2523,12 @@ export function FeeManagementPage({ showToast, initialTab = 'slabs', standaloneM
                     </div>
                     {importFile ? (
                       <div>
-                        <p className="text-xs font-bold text-slate-800">{importFile.name}</p>
+                        <p className="text-xs font-bold text-slate-800">
+                          {importFile.name}
+                        </p>
                         <p className="text-[10px] text-slate-500 font-mono mt-0.5">
-                          {(importFile.size / 1024).toFixed(1)} KB • Ready to upload
+                          {(importFile.size / 1024).toFixed(1)} KB • Ready to
+                          upload
                         </p>
                       </div>
                     ) : (
@@ -2106,7 +2537,8 @@ export function FeeManagementPage({ showToast, initialTab = 'slabs', standaloneM
                           Click to browse or drag and drop your student roster
                         </p>
                         <p className="text-[11px] text-slate-500 mt-0.5">
-                          Supports Microsoft Excel (.xlsx, .xls) and standard CSV
+                          Supports Microsoft Excel (.xlsx, .xls) and standard
+                          CSV
                         </p>
                       </div>
                     )}
@@ -2121,10 +2553,28 @@ export function FeeManagementPage({ showToast, initialTab = 'slabs', standaloneM
                   <span>Import Rules &amp; Sync Guarantee:</span>
                 </div>
                 <ul className="list-disc list-inside space-y-0.5 text-slate-600 pl-1">
-                  <li><strong>Multiple Imports:</strong> Re-importing safely updates existing student records and appends new students.</li>
-                  <li><strong>COA Sub-Ledgers:</strong> Every imported student automatically gets a sub-ledger (<code className="font-mono bg-slate-200 px-1 rounded text-[10px]">1100-&#123;id&#125;</code>) in Chart of Accounts.</li>
-                  <li><strong>Classes Auto-Mapped:</strong> Missing fee classes and sections (e.g. 1-A, 2-B) are auto-created and linked to fee slabs.</li>
-                  <li><strong>WhatsApp Broadcasts Safe:</strong> Isolated strictly to the accounting engine. Marketing campaign contacts are never touched.</li>
+                  <li>
+                    <strong>Multiple Imports:</strong> Re-importing safely
+                    updates existing student records and appends new students.
+                  </li>
+                  <li>
+                    <strong>COA Sub-Ledgers:</strong> Every imported student
+                    automatically gets a sub-ledger (
+                    <code className="font-mono bg-slate-200 px-1 rounded text-[10px]">
+                      1100-&#123;id&#125;
+                    </code>
+                    ) in Chart of Accounts.
+                  </li>
+                  <li>
+                    <strong>Classes Auto-Mapped:</strong> Missing fee classes
+                    and sections (e.g. 1-A, 2-B) are auto-created and linked to
+                    fee slabs.
+                  </li>
+                  <li>
+                    <strong>WhatsApp Broadcasts Safe:</strong> Isolated strictly
+                    to the accounting engine. Marketing campaign contacts are
+                    never touched.
+                  </li>
                 </ul>
               </div>
 
@@ -2136,7 +2586,19 @@ export function FeeManagementPage({ showToast, initialTab = 'slabs', standaloneM
                     <span>Import Completed Successfully</span>
                   </p>
                   <p className="text-[11px] text-emerald-800">
-                    Added <span className="font-bold">{importResult.created_count || 0}</span> new students, updated <span className="font-bold">{importResult.updated_count || 0}</span> existing students, and registered <span className="font-bold">{importResult.classes_created || 0}</span> class sections.
+                    Added{" "}
+                    <span className="font-bold">
+                      {importResult.created_count || 0}
+                    </span>{" "}
+                    new students, updated{" "}
+                    <span className="font-bold">
+                      {importResult.updated_count || 0}
+                    </span>{" "}
+                    existing students, and registered{" "}
+                    <span className="font-bold">
+                      {importResult.classes_created || 0}
+                    </span>{" "}
+                    class sections.
                   </p>
                 </div>
               )}
@@ -2204,7 +2666,9 @@ export function FeeManagementPage({ showToast, initialTab = 'slabs', standaloneM
             <form onSubmit={handleSaveEditStudent} className="p-5 space-y-4">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-[11px] font-bold text-slate-700 mb-1">Student Name *</label>
+                  <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                    Student Name *
+                  </label>
                   <input
                     type="text"
                     value={editStudentName}
@@ -2214,7 +2678,9 @@ export function FeeManagementPage({ showToast, initialTab = 'slabs', standaloneM
                   />
                 </div>
                 <div>
-                  <label className="block text-[11px] font-bold text-slate-700 mb-1">Parent Name</label>
+                  <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                    Parent Name
+                  </label>
                   <input
                     type="text"
                     value={editParentName}
@@ -2223,7 +2689,9 @@ export function FeeManagementPage({ showToast, initialTab = 'slabs', standaloneM
                   />
                 </div>
                 <div>
-                  <label className="block text-[11px] font-bold text-slate-700 mb-1">WhatsApp Phone *</label>
+                  <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                    WhatsApp Phone *
+                  </label>
                   <input
                     type="text"
                     value={editPhone}
@@ -2233,7 +2701,9 @@ export function FeeManagementPage({ showToast, initialTab = 'slabs', standaloneM
                   />
                 </div>
                 <div>
-                  <label className="block text-[11px] font-bold text-slate-700 mb-1">Class &amp; Section</label>
+                  <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                    Class &amp; Section
+                  </label>
                   <select
                     value={editClassId}
                     onChange={(e) => setEditClassId(e.target.value)}
@@ -2242,7 +2712,7 @@ export function FeeManagementPage({ showToast, initialTab = 'slabs', standaloneM
                     <option value="">General Class</option>
                     {classes.map((c) => (
                       <option key={c.id} value={c.id}>
-                        {c.name} {c.section ? `(${c.section})` : ''}
+                        {c.name} {c.section ? `(${c.section})` : ""}
                       </option>
                     ))}
                   </select>
@@ -2254,56 +2724,91 @@ export function FeeManagementPage({ showToast, initialTab = 'slabs', standaloneM
                   Quarterly Remaining Due (₹)
                 </span>
                 <p className="text-[10px] text-slate-500">
-                  Values match the remaining due shown in the student roster. Future quarters show ₹0 until their start date.
+                  Values match the remaining due shown in the student roster.
+                  Future quarters show ₹0 until their start date.
                 </p>
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
                   <div>
-                    <label className="block text-[10px] font-bold text-slate-600 mb-1">Quarter 1 Due</label>
+                    <label className="block text-[10px] font-bold text-slate-600 mb-1">
+                      Quarter 1 Due
+                    </label>
                     <input
                       type="number"
                       step="0.01"
                       min="0"
                       value={editQ1Fee}
-                      onChange={(e) => handleQuarterFeeChange(setEditQ1Fee, 'q1', e.target.value)}
+                      onChange={(e) =>
+                        handleQuarterFeeChange(
+                          setEditQ1Fee,
+                          "q1",
+                          e.target.value,
+                        )
+                      }
                       className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-xs font-mono font-bold text-slate-900 focus:border-emerald-500 outline-hidden"
                     />
                   </div>
                   <div>
-                    <label className="block text-[10px] font-bold text-slate-600 mb-1">Quarter 2 Due</label>
+                    <label className="block text-[10px] font-bold text-slate-600 mb-1">
+                      Quarter 2 Due
+                    </label>
                     <input
                       type="number"
                       step="0.01"
                       min="0"
                       value={editQ2Fee}
-                      onChange={(e) => handleQuarterFeeChange(setEditQ2Fee, 'q2', e.target.value)}
+                      onChange={(e) =>
+                        handleQuarterFeeChange(
+                          setEditQ2Fee,
+                          "q2",
+                          e.target.value,
+                        )
+                      }
                       className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-xs font-mono font-bold text-slate-900 focus:border-emerald-500 outline-hidden"
                     />
                   </div>
                   <div>
-                    <label className="block text-[10px] font-bold text-slate-600 mb-1">Quarter 3 Due</label>
+                    <label className="block text-[10px] font-bold text-slate-600 mb-1">
+                      Quarter 3 Due
+                    </label>
                     <input
                       type="number"
                       step="0.01"
                       min="0"
                       value={editQ3Fee}
-                      onChange={(e) => handleQuarterFeeChange(setEditQ3Fee, 'q3', e.target.value)}
+                      onChange={(e) =>
+                        handleQuarterFeeChange(
+                          setEditQ3Fee,
+                          "q3",
+                          e.target.value,
+                        )
+                      }
                       className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-xs font-mono font-bold text-slate-900 focus:border-emerald-500 outline-hidden"
                     />
                   </div>
                   <div>
-                    <label className="block text-[10px] font-bold text-slate-600 mb-1">Quarter 4 Due</label>
+                    <label className="block text-[10px] font-bold text-slate-600 mb-1">
+                      Quarter 4 Due
+                    </label>
                     <input
                       type="number"
                       step="0.01"
                       min="0"
                       value={editQ4Fee}
-                      onChange={(e) => handleQuarterFeeChange(setEditQ4Fee, 'q4', e.target.value)}
+                      onChange={(e) =>
+                        handleQuarterFeeChange(
+                          setEditQ4Fee,
+                          "q4",
+                          e.target.value,
+                        )
+                      }
                       className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-xs font-mono font-bold text-slate-900 focus:border-emerald-500 outline-hidden"
                     />
                   </div>
                 </div>
                 <div>
-                  <label className="block text-[10px] font-bold text-slate-600 mb-1">Total Fee (₹)</label>
+                  <label className="block text-[10px] font-bold text-slate-600 mb-1">
+                    Total Fee (₹)
+                  </label>
                   <input
                     type="number"
                     step="0.01"
@@ -2328,7 +2833,11 @@ export function FeeManagementPage({ showToast, initialTab = 'slabs', standaloneM
                   disabled={updatingStudent}
                   className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
                 >
-                  {updatingStudent ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <CheckCircle className="w-3.5 h-3.5" />}
+                  {updatingStudent ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <CheckCircle className="w-3.5 h-3.5" />
+                  )}
                   <span>Save Changes</span>
                 </button>
               </div>

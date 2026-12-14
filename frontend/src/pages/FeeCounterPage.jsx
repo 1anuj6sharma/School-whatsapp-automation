@@ -35,6 +35,12 @@ import { sortClassesAscending } from '../utils/classSort';
 import { ACADEMIC_YEARS, DEFAULT_ACADEMIC_YEAR } from '../utils/academicYears';
 import { getPrintPortalContainer, triggerPortalPrint } from '../utils/printHelper';
 import { OnlineNoteModal } from '../components/OnlineNoteModal';
+import {
+  CashDenominationGrid,
+  createEmptyDenomCounts,
+  computeDenominationTotal,
+} from '../components/CashDenominationGrid';
+import { CashDetailsTables, CashDetailsSummary } from '../components/CashDetailsTables';
 
 // Module-level in-memory cache for Quarter Due & Defaulters List (SWR)
 const defaultersMemoryCache = {
@@ -67,6 +73,29 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
   const [waiveLatePenalty, setWaiveLatePenalty] = useState(false);
   const [selectedActivityFeeId, setSelectedActivityFeeId] = useState('');
   const [initiatingSession, setInitiatingSession] = useState(false);
+
+  // Cash Denomination Counters (CASH mode only)
+  const [receivedDenoms, setReceivedDenoms] = useState(createEmptyDenomCounts);
+  const [returnedDenoms, setReturnedDenoms] = useState(createEmptyDenomCounts);
+
+  useEffect(() => {
+    setReceivedDenoms(createEmptyDenomCounts());
+    setReturnedDenoms(createEmptyDenomCounts());
+  }, [selectedStudent?.id, cashAmount, paymentMode]);
+
+  const payableAmountNum = Math.round((Number(cashAmount) || 0) * 100) / 100;
+  const cashTotalReceived = computeDenominationTotal(receivedDenoms);
+  const cashTotalReturned = computeDenominationTotal(returnedDenoms);
+  const changeToReturn = Math.max(0, Math.round((cashTotalReceived - payableAmountNum) * 100) / 100);
+  const changeRemaining = Math.round((changeToReturn - cashTotalReturned) * 100) / 100;
+  const isCashMode = paymentMode === 'CASH';
+  const showCashDenoms = isCashMode && Boolean(selectedStudent);
+  const showChangeDenoms = showCashDenoms && payableAmountNum > 0 && cashTotalReceived > payableAmountNum;
+  const isCashDenomValid = !isCashMode || (
+    payableAmountNum > 0 &&
+    cashTotalReceived >= payableAmountNum &&
+    (cashTotalReceived === payableAmountNum || changeRemaining === 0)
+  );
 
   // Phase 2: 10% Upfront Annual Advance Payment Discount
   const [applyAnnualDiscount, setApplyAnnualDiscount] = useState(false);
@@ -509,6 +538,18 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
       showToast?.({ type: 'error', title: 'Invalid Amount', message: 'Please enter valid fee amount.' });
       return;
     }
+    if (paymentMode === 'CASH' && !isCashDenomValid) {
+      showToast?.({ type: 'error', title: 'Cash Count Mismatch', message: 'Please verify cash received and change returned denominations.' });
+      return;
+    }
+
+    const cashDenomPayload = paymentMode === 'CASH' ? {
+      received: receivedDenoms,
+      total_received: cashTotalReceived,
+      returned: cashTotalReceived > payableAmountNum ? returnedDenoms : createEmptyDenomCounts(),
+      total_returned: cashTotalReceived > payableAmountNum ? cashTotalReturned : 0,
+      amount_paid: payableAmountNum,
+    } : null;
 
     const isActivityMode = selectedQuarter === 'ACTIVITY';
     setInitiatingSession(true);
@@ -521,6 +562,7 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
         operator_name: 'Fee Counter Operator',
         payment_mode: paymentMode,
         note: paymentMode === 'ONLINE' ? paymentNote.trim() : '',
+        cash_denominations: cashDenomPayload,
         waive_penalty: waiveLatePenalty,
         activity_fee_id: isActivityMode && selectedActivityFeeId ? Number(selectedActivityFeeId) : null,
         is_annual_advance: !isActivityMode && applyAnnualDiscount,
@@ -600,19 +642,31 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
 
     setVerifyingOtp(true);
     try {
+      const effectiveMode = otpSession.payment_mode || paymentMode;
+      const cashDenomPayload = effectiveMode === 'CASH' ? {
+        received: receivedDenoms,
+        total_received: cashTotalReceived,
+        returned: cashTotalReceived > payableAmountNum ? returnedDenoms : createEmptyDenomCounts(),
+        total_returned: cashTotalReceived > payableAmountNum ? cashTotalReturned : 0,
+        amount_paid: payableAmountNum,
+      } : null;
+
       const res = await api.verifyPaymentOTP({
         session_id: otpSession.session_id,
         otp_code: inputOtp.trim(),
         receipt_number: inputReceiptNumber.trim(),
         operator_name: 'Fee Counter Operator',
-        payment_mode: otpSession.payment_mode || paymentMode,
-        note: (otpSession.payment_mode || paymentMode) === 'ONLINE' ? paymentNote.trim() : '',
+        payment_mode: effectiveMode,
+        note: effectiveMode === 'ONLINE' ? paymentNote.trim() : '',
+        cash_denominations: cashDenomPayload,
       });
 
       setShowOtpModal(false);
       setOtpVerifiedStep(false);
       setInputReceiptNumber('');
       setPaymentNote('');
+      setReceivedDenoms(createEmptyDenomCounts());
+      setReturnedDenoms(createEmptyDenomCounts());
       setVerifiedReceipt(res);
       showToast?.({
         type: 'success',
@@ -866,8 +920,9 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
       {/* ── Tab 1: Main 2-Column Interface (Search & Counter Desk) ── */}
       {activeTab === 'counter' && (
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        {/* Left Column: Student Search & Selection (5 cols) */}
-        <div className="lg:col-span-5 bg-white rounded-2xl border border-slate-200/90 p-5 space-y-4 shadow-xs">
+        {/* Left Column: Student Search & Cash Denomination Counters (5 cols) */}
+        <div className="lg:col-span-5 space-y-4">
+        <div className="bg-white rounded-2xl border border-slate-200/90 p-5 space-y-4 shadow-xs">
           <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
             <Search className="w-4 h-4 text-emerald-600" />
             <span>1. Search Student at Counter</span>
@@ -964,6 +1019,81 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
               })
             )}
           </div>
+        </div>
+
+        {/* FEATURE 1: Cash Received Denomination Counter (Cash mode + student selected only) */}
+        {showCashDenoms && (
+          <CashDenominationGrid
+            title="Cash Received"
+            badgeLabel="Total Received"
+            badgeTone="emerald"
+            counts={receivedDenoms}
+            onChange={(next) => {
+              setReceivedDenoms(next);
+              const nextTotal = computeDenominationTotal(next);
+              if (nextTotal <= payableAmountNum) {
+                setReturnedDenoms(createEmptyDenomCounts());
+              }
+            }}
+            onClear={() => {
+              setReceivedDenoms(createEmptyDenomCounts());
+              setReturnedDenoms(createEmptyDenomCounts());
+            }}
+            footer={
+              payableAmountNum > 0 ? (
+                cashTotalReceived < payableAmountNum ? (
+                  <div className="px-2.5 py-1.5 rounded-xl bg-red-50 border border-red-200 text-[11px] font-semibold text-red-700 flex items-center gap-1.5">
+                    <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                    <span>
+                      Short by ₹{(payableAmountNum - cashTotalReceived).toLocaleString('en-IN')} (Payable: ₹{payableAmountNum.toLocaleString('en-IN')})
+                    </span>
+                  </div>
+                ) : cashTotalReceived === payableAmountNum ? (
+                  <div className="px-2.5 py-1.5 rounded-xl bg-emerald-50 border border-emerald-200 text-[11px] font-bold text-emerald-700 flex items-center gap-1.5">
+                    <CheckCircle className="w-3.5 h-3.5 shrink-0" />
+                    <span>Cash verified</span>
+                  </div>
+                ) : null
+              ) : null
+            }
+          />
+        )}
+
+        {/* FEATURE 2: Cash Returned Denomination Counter (only when Total Received > Payable) */}
+        {showChangeDenoms && (
+          <CashDenominationGrid
+            title="Cash Returned"
+            badgeLabel="Returned"
+            badgeTone={changeRemaining === 0 ? 'emerald' : 'amber'}
+            counts={returnedDenoms}
+            onChange={setReturnedDenoms}
+            onClear={() => setReturnedDenoms(createEmptyDenomCounts())}
+            banner={
+              <div className="px-2.5 py-1.5 rounded-xl bg-amber-50 border border-amber-200 text-[11px] font-bold text-amber-800 flex items-center justify-between gap-2">
+                <span>Cash to return: ₹{changeToReturn.toLocaleString('en-IN')}</span>
+                <span className="font-mono">Remaining: ₹{changeRemaining.toLocaleString('en-IN')}</span>
+              </div>
+            }
+            footer={
+              changeRemaining === 0 ? (
+                <div className="px-2.5 py-1.5 rounded-xl bg-emerald-50 border border-emerald-200 text-[11px] font-bold text-emerald-700 flex items-center gap-1.5">
+                  <CheckCircle className="w-3.5 h-3.5 shrink-0" />
+                  <span>Cash verified</span>
+                </div>
+              ) : changeRemaining > 0 ? (
+                <div className="px-2.5 py-1.5 rounded-xl bg-amber-50 border border-amber-200 text-[11px] font-semibold text-amber-800 flex items-center gap-1.5">
+                  <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                  <span>Remaining to enter: ₹{changeRemaining.toLocaleString('en-IN')}</span>
+                </div>
+              ) : (
+                <div className="px-2.5 py-1.5 rounded-xl bg-red-50 border border-red-200 text-[11px] font-semibold text-red-700 flex items-center gap-1.5">
+                  <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                  <span>Returned exceeds change by ₹{Math.abs(changeRemaining).toLocaleString('en-IN')}</span>
+                </div>
+              )
+            }
+          />
+        )}
         </div>
 
         {/* Right Column: Fee Details & Cash Collection with OTP (7 cols) */}
@@ -1165,10 +1295,10 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
                                 q.status === 'OVERDUE' ? 'bg-red-100 text-red-800' :
                                 q.status === 'PARTIAL' ? 'bg-blue-100 text-blue-800' :
                                 q.status === 'PRE_PORTAL' ? 'bg-slate-100 text-slate-500' :
-                                q.status === 'NOT_BILLED' ? 'bg-slate-100 text-slate-600' :
+                                (q.status === 'NOT_BILLED' || q.status === 'NOT_STARTED' || q.status === 'UPCOMING') ? 'bg-slate-100 text-slate-600' :
                                 'bg-amber-100 text-amber-800'
                               }`}>
-                                {q.status}
+                                {q.status === 'NOT_STARTED' ? 'Not Started' : q.status}
                               </span>
                             </td>
                           </tr>
@@ -1480,7 +1610,7 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
 
                 <button
                   type="submit"
-                  disabled={initiatingSession || !cashAmount || Number(cashAmount) <= 0}
+                  disabled={initiatingSession || !cashAmount || Number(cashAmount) <= 0 || !isCashDenomValid}
                   className={`w-full py-2.5 disabled:opacity-50 text-white rounded-xl text-xs font-bold shadow-xs flex items-center justify-center gap-2 transition-all cursor-pointer mt-1 ${
                     paymentMode === 'ONLINE' ? 'bg-indigo-600 hover:bg-indigo-700' : 'bg-emerald-600 hover:bg-emerald-700'
                   }`}
@@ -2290,10 +2420,20 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
       )}
 
       {/* ─── Modal 2: Official Printable Receipt on Success ─────────────────── */}
-      {verifiedReceipt && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4">
-          <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-md overflow-hidden animate-in fade-in zoom-in-95 duration-150">
-            <div className="p-4 border-b border-slate-100 flex items-center justify-between bg-emerald-600 text-white">
+      {verifiedReceipt && (() => {
+        const hasCashDetails = verifiedReceipt.payment_mode !== 'ONLINE' && Boolean(verifiedReceipt.cash_denominations);
+        const hasCashReturned = hasCashDetails && Number(verifiedReceipt.cash_denominations?.total_returned || 0) > 0;
+        const tuitionBal = Number(
+          verifiedReceipt.tuition_balance !== undefined
+            ? verifiedReceipt.tuition_balance
+            : (verifiedReceipt.total_due_with_late_fees || verifiedReceipt.new_due_balance || 0)
+        );
+        return (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-3 sm:p-4">
+          <div className={`bg-white rounded-2xl border border-slate-200 shadow-2xl w-full ${
+            hasCashDetails ? 'max-w-3xl' : 'max-w-md'
+          } max-h-[92vh] flex flex-col overflow-hidden animate-in fade-in zoom-in-95 duration-150`}>
+            <div className="px-4 py-3 border-b border-slate-100 flex items-center justify-between bg-emerald-600 text-white shrink-0">
               <div className="flex items-center gap-2">
                 <CheckCircle className="w-5 h-5" />
                 <h3 className="text-sm font-bold">Payment Verified &amp; Recorded</h3>
@@ -2306,111 +2446,135 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
               </button>
             </div>
 
-            <div className="p-6 space-y-4 text-center">
-              <div className="w-12 h-12 rounded-full bg-emerald-100 text-emerald-600 mx-auto flex items-center justify-center shadow-xs">
-                <IndianRupee className="w-6 h-6" />
+            <div className="px-4 sm:px-5 py-4 space-y-3.5 text-center overflow-y-auto flex-1">
+              <div className="flex items-center justify-center gap-3">
+                <div className="w-10 h-10 rounded-full bg-emerald-100 text-emerald-600 flex items-center justify-center shadow-xs shrink-0">
+                  <IndianRupee className="w-5 h-5" />
+                </div>
+                <div className="text-left">
+                  <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block leading-tight">Official Receipt Number</span>
+                  <h2 className="text-base font-black text-slate-900 font-mono leading-tight">{verifiedReceipt.receipt_number}</h2>
+                </div>
               </div>
 
-              <div>
-                <span className="text-xs font-bold text-slate-500 uppercase tracking-wider">Official Receipt Number</span>
-                <h2 className="text-lg font-black text-slate-900 font-mono mt-0.5">{verifiedReceipt.receipt_number}</h2>
+              <div className={hasCashDetails && !hasCashReturned ? 'grid grid-cols-1 md:grid-cols-12 gap-4 text-left items-start' : 'space-y-3.5 text-left'}>
+                {/* Student & Payment Card */}
+                <div className={`${hasCashDetails && !hasCashReturned ? 'md:col-span-6' : ''} p-3.5 bg-slate-50 rounded-xl border border-slate-200 text-xs space-y-2`}>
+                  {hasCashDetails && (
+                    <div className="text-[10px] font-bold uppercase tracking-wider text-slate-700 pb-1 border-b border-slate-200">
+                      Student &amp; Payment
+                    </div>
+                  )}
+                  <div className="flex justify-between gap-2">
+                    <span className="text-slate-500 shrink-0">Student:</span>
+                    <span className="font-bold text-slate-900 text-right">{verifiedReceipt.student_name} {verifiedReceipt.class_name ? `(${verifiedReceipt.class_name})` : ''}</span>
+                  </div>
+                  <div className="flex justify-between gap-2">
+                    <span className="text-slate-500 shrink-0">Fee Category:</span>
+                    <span className="font-bold text-slate-800 text-right">{verifiedReceipt.fee_category || verifiedReceipt.quarter}</span>
+                  </div>
+                  <div className="flex justify-between items-center gap-2">
+                    <span className="text-slate-500 shrink-0">Payment Mode:</span>
+                    <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                      verifiedReceipt.payment_mode === 'ONLINE'
+                        ? 'bg-indigo-100 text-indigo-800'
+                        : 'bg-emerald-100 text-emerald-800'
+                    }`}>
+                      {verifiedReceipt.payment_mode === 'ONLINE' ? 'ONLINE / UPI / BANK' : 'CASH AT COUNTER'}
+                    </span>
+                  </div>
+                  <div className="flex justify-between gap-2">
+                    <span className="text-slate-500 shrink-0">Date:</span>
+                    <span className="text-slate-700 font-medium">{verifiedReceipt.date}</span>
+                  </div>
+
+                  {/* Highlighted Fee Paid Box */}
+                  <div className="p-2.5 rounded-lg bg-emerald-50 border border-emerald-200 flex items-center justify-between">
+                    <span className="text-[11px] font-bold uppercase tracking-wide text-emerald-900">Fee Paid</span>
+                    <span className="text-base font-black font-mono text-emerald-700">
+                      ₹{Number(verifiedReceipt.amount_paid).toLocaleString('en-IN')}
+                    </span>
+                  </div>
+
+                  {Number(verifiedReceipt.late_penalty || 0) > 0 && (
+                    <div className="flex justify-between text-[11px] text-slate-600">
+                      <span>Incl. Late Penalty:</span>
+                      <span className="font-mono font-semibold">₹{Number(verifiedReceipt.late_penalty).toLocaleString('en-IN')}</span>
+                    </div>
+                  )}
+                  {verifiedReceipt.discount_amount && Number(verifiedReceipt.discount_amount) > 0 && (
+                    <div className="flex justify-between text-[11px] text-amber-700 bg-amber-50 p-1.5 rounded-lg border border-amber-200">
+                      <span className="font-semibold">10% Advance Discount:</span>
+                      <span className="font-bold font-mono">-₹{Number(verifiedReceipt.discount_amount).toLocaleString('en-IN')}</span>
+                    </div>
+                  )}
+                  <div className="flex justify-between text-[11px] pt-1 border-t border-slate-200/80">
+                    <span className="text-slate-500">Tuition Balance Due:</span>
+                    <span className="font-bold font-mono text-slate-900">₹{tuitionBal.toLocaleString('en-IN')}</span>
+                  </div>
+                  {Number(verifiedReceipt.activity_due || 0) > 0 && (
+                    <div className="flex justify-between text-[11px] text-purple-800">
+                      <span className="font-semibold">Activity Fee Due (Separate):</span>
+                      <span className="font-bold font-mono">₹{Number(verifiedReceipt.activity_due).toLocaleString('en-IN')}</span>
+                    </div>
+                  )}
+                  {verifiedReceipt.note && (
+                    <div className="flex justify-between gap-3 pt-1 border-t border-slate-200/70 text-[11px]">
+                      <span className="text-slate-500 shrink-0">Note:</span>
+                      <span className="font-semibold text-slate-800 text-right break-words">{verifiedReceipt.note}</span>
+                    </div>
+                  )}
+                </div>
+
+                {/* Cash Details: Right side when no cash returned; Below (Received left, Returned right) when cash returned */}
+                {hasCashDetails && (
+                  <div className={hasCashDetails && !hasCashReturned ? 'md:col-span-6' : ''}>
+                    <CashDetailsTables receipt={verifiedReceipt} variant="modal" showSummary={false} />
+                  </div>
+                )}
               </div>
 
-              <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 text-left text-xs space-y-1.5">
-                <div className="flex justify-between">
-                  <span className="text-slate-500">Student:</span>
-                  <span className="font-bold text-slate-900">{verifiedReceipt.student_name} {verifiedReceipt.class_name ? `(${verifiedReceipt.class_name})` : ''}</span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-slate-500">Fee Category:</span>
-                  <span className="font-bold text-slate-800">{verifiedReceipt.fee_category || verifiedReceipt.quarter}</span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-slate-500">Payment Mode:</span>
-                  <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                    verifiedReceipt.payment_mode === 'ONLINE'
-                      ? 'bg-indigo-100 text-indigo-800'
-                      : 'bg-emerald-100 text-emerald-800'
-                  }`}>
-                    {verifiedReceipt.payment_mode === 'ONLINE' ? 'ONLINE / UPI / BANK' : 'CASH AT COUNTER'}
-                  </span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-slate-500">Amount Received:</span>
-                  <span className="font-bold text-emerald-700">₹{Number(verifiedReceipt.amount_paid).toLocaleString('en-IN')}</span>
-                </div>
-                {verifiedReceipt.discount_amount && Number(verifiedReceipt.discount_amount) > 0 && (
-                  <div className="flex justify-between text-amber-700 bg-amber-50 p-1.5 rounded-lg border border-amber-200">
-                    <span className="font-semibold">10% Advance Discount:</span>
-                    <span className="font-bold">-₹{Number(verifiedReceipt.discount_amount).toLocaleString('en-IN')}</span>
-                  </div>
-                )}
-                <div className="flex justify-between">
-                  <span className="text-slate-500">Tuition Balance Due:</span>
-                  <span className="font-bold text-slate-900">
-                    ₹{Number(
-                      verifiedReceipt.tuition_balance !== undefined
-                        ? verifiedReceipt.tuition_balance
-                        : (verifiedReceipt.total_due_with_late_fees || verifiedReceipt.new_due_balance)
-                    ).toLocaleString('en-IN')}
-                  </span>
-                </div>
-                {Number(verifiedReceipt.activity_due || 0) > 0 && (
-                  <div className="flex justify-between text-purple-800">
-                    <span className="font-semibold">Activity Fee Due (Separate):</span>
-                    <span className="font-bold">₹{Number(verifiedReceipt.activity_due).toLocaleString('en-IN')}</span>
-                  </div>
-                )}
-                <div className="flex justify-between">
-                  <span className="text-slate-500">Date:</span>
-                  <span className="text-slate-700">{verifiedReceipt.date}</span>
-                </div>
-                {verifiedReceipt.note && (
-                  <div className="flex justify-between gap-3 pt-1 border-t border-slate-200/70">
-                    <span className="text-slate-500 shrink-0">Note:</span>
-                    <span className="font-semibold text-slate-800 text-right break-words">{verifiedReceipt.note}</span>
-                  </div>
-                )}
-              </div>
+              {hasCashDetails && <CashDetailsSummary receipt={verifiedReceipt} variant="modal" />}
 
               <p className="text-[11px] text-emerald-700 font-medium">
                 Receipt confirmation has been pushed to the parent's WhatsApp!
               </p>
+            </div>
 
-              <div className="pt-2 flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => triggerPortalPrint()}
-                  className="flex-1 py-2 bg-slate-800 hover:bg-slate-900 text-white rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
-                >
-                  <Printer className="w-4 h-4" />
-                  <span>Print Receipt (1-Page A4)</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    const st = selectedStudent;
-                    setVerifiedReceipt(null);
-                    setActiveTab('passbook');
-                    handleLoadPassbook(st);
-                  }}
-                  className="px-3 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold flex items-center justify-center gap-1 cursor-pointer"
-                >
-                  <BookOpen className="w-3.5 h-3.5" />
-                  <span>Passbook</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setVerifiedReceipt(null)}
-                  className="px-4 py-2 border border-slate-200 text-slate-700 hover:bg-slate-100 rounded-xl text-xs font-bold cursor-pointer"
-                >
-                  Close
-                </button>
-              </div>
+            <div className="px-5 py-3 border-t border-slate-100 bg-slate-50/70 flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => triggerPortalPrint()}
+                className="flex-1 py-2 bg-slate-800 hover:bg-slate-900 text-white rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
+              >
+                <Printer className="w-4 h-4" />
+                <span>Print Receipt (1-Page A4)</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const st = selectedStudent;
+                  setVerifiedReceipt(null);
+                  setActiveTab('passbook');
+                  handleLoadPassbook(st);
+                }}
+                className="px-3 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold flex items-center justify-center gap-1 cursor-pointer"
+              >
+                <BookOpen className="w-3.5 h-3.5" />
+                <span>Passbook</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setVerifiedReceipt(null)}
+                className="px-4 py-2 border border-slate-200 bg-white text-slate-700 hover:bg-slate-100 rounded-xl text-xs font-bold cursor-pointer"
+              >
+                Close
+              </button>
             </div>
           </div>
         </div>
-      )}
+        );
+      })()}
 
       {/* ─── Modal 3: Record Past Offline Payment (No OTP) ────────────────────── */}
       {offlineModalStudent && (
@@ -2593,106 +2757,142 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
         onClose={() => setSelectedOnlineNoteEntry(null)}
       />
 
-      {/* ─── Isolated 1-Page Print Portal (Quarter-A4 4-Part Receipt OR Compact Passbook) ─── */}
-      {getPrintPortalContainer() && verifiedReceipt && createPortal(
+      {/* ─── Isolated 1-Page Print Portal (A4 Portrait Receipt OR Compact Passbook) ─── */}
+      {getPrintPortalContainer() && verifiedReceipt && (() => {
+        const hasCashDetails = verifiedReceipt.payment_mode !== 'ONLINE' && Boolean(verifiedReceipt.cash_denominations);
+        const hasCashReturned = hasCashDetails && Number(verifiedReceipt.cash_denominations?.total_returned || 0) > 0;
+        const tuitionBal = Number(
+          verifiedReceipt.tuition_balance !== undefined
+            ? verifiedReceipt.tuition_balance
+            : (verifiedReceipt.total_due_with_late_fees || verifiedReceipt.new_due_balance || 0)
+        );
+        return createPortal(
         <div
           id="printable-receipt"
-          className="text-slate-900 font-sans border border-dashed border-slate-500 p-2.5 bg-white"
-          style={{ width: '96mm', maxHeight: '136mm', pageBreakInside: 'avoid', breakInside: 'avoid' }}
+          className="mx-auto text-slate-900 font-sans border border-slate-400 rounded-md p-4 bg-white"
+          style={{
+            width: hasCashDetails ? '180mm' : '115mm',
+            maxWidth: '100%',
+            pageBreakInside: 'avoid',
+            breakInside: 'avoid',
+          }}
         >
-          {/* Part 1: School & Receipt Header */}
-          <div className="text-center pb-1.5 border-b border-slate-300">
-            <div className="text-[11px] font-black uppercase tracking-wide leading-tight">
-              World Wonder English School
+          {/* Header (full width, centred) */}
+          <div className="text-center pb-2" style={{ pageBreakInside: 'avoid', breakInside: 'avoid' }}>
+            <div className="text-base font-black uppercase tracking-wide text-black pb-1 border-b border-slate-400">
+              WORLD WONDER ENGLISH SCHOOL
             </div>
-            <div className="text-[8px] font-bold uppercase tracking-wider text-slate-500">
-              Official Fee Receipt (OTP Verified)
+            <div className="text-[9px] font-bold uppercase tracking-wider text-slate-600 mt-1">
+              OFFICIAL FEE RECEIPT (OTP VERIFIED)
             </div>
-            <div className="flex justify-between items-center mt-1 text-[9px] font-mono font-bold text-slate-800 bg-slate-100 px-1.5 py-0.5 rounded">
-              <span>{verifiedReceipt.receipt_number}</span>
-              <span>{verifiedReceipt.date}</span>
-            </div>
-          </div>
-
-          {/* Part 2: Student & Category Particulars */}
-          <div className="py-1.5 border-b border-slate-200 text-[9px] space-y-0.5">
-            <div className="flex justify-between gap-2">
-              <span className="text-slate-500">Student:</span>
-              <span className="font-bold text-right truncate">{verifiedReceipt.student_name}</span>
-            </div>
-            <div className="flex justify-between gap-2">
-              <span className="text-slate-500">Class / Parent:</span>
-              <span className="font-semibold text-right truncate">
-                {verifiedReceipt.class_name || '—'}{verifiedReceipt.parent_name ? ` • ${verifiedReceipt.parent_name}` : ''}
-              </span>
-            </div>
-            <div className="flex justify-between gap-2">
-              <span className="text-slate-500">Category:</span>
-              <span className="font-bold text-right">{verifiedReceipt.fee_category || verifiedReceipt.quarter}</span>
+            <div className="flex justify-between items-center mt-2 text-[10px] font-mono font-bold text-black bg-slate-100 border border-slate-300 px-2.5 py-1 rounded">
+              <span>Receipt No: {verifiedReceipt.receipt_number}</span>
+              <span>Date: {verifiedReceipt.date}</span>
             </div>
           </div>
 
-          {/* Part 3: Payment Breakdown & Remaining Dues */}
-          <div className="py-1.5 border-b border-slate-200 text-[9px] space-y-0.5">
-            <div className="flex justify-between font-black text-[11px] text-emerald-800">
-              <span>Amount Paid:</span>
-              <span className="font-mono">₹{Number(verifiedReceipt.amount_paid || 0).toLocaleString('en-IN')}</span>
-            </div>
-            {Number(verifiedReceipt.late_penalty || 0) > 0 && (
-              <div className="flex justify-between text-slate-600">
-                <span>Incl. Late Penalty:</span>
-                <span className="font-mono">₹{Number(verifiedReceipt.late_penalty).toLocaleString('en-IN')}</span>
+          {/* Body: Side-by-side when no cash returned; Student & Payment on top + Cash Details below when cash returned */}
+          <div
+            className={hasCashDetails && !hasCashReturned ? 'flex items-start border-y border-slate-300 py-2.5 my-2' : 'border-y border-slate-300 py-2.5 my-2 space-y-3'}
+            style={{ pageBreakInside: 'avoid', breakInside: 'avoid' }}
+          >
+            {/* Student & Payment */}
+            <div className={hasCashDetails && !hasCashReturned ? 'w-[46%] pr-3.5 border-r border-slate-300 text-[10px] space-y-1.5' : 'w-full text-[10px] space-y-1.5'}>
+              <div className="text-[10px] font-bold uppercase tracking-wider text-slate-800 border-b border-slate-300 pb-0.5">
+                STUDENT &amp; PAYMENT
               </div>
-            )}
-            {Number(verifiedReceipt.discount_amount || 0) > 0 && (
-              <div className="flex justify-between text-amber-800">
-                <span>10% Advance Discount:</span>
-                <span className="font-mono">-₹{Number(verifiedReceipt.discount_amount).toLocaleString('en-IN')}</span>
+              <div className="flex justify-between gap-2">
+                <span className="text-slate-600">Student</span>
+                <span className="font-bold text-black text-right">{verifiedReceipt.student_name}</span>
               </div>
-            )}
-            <div className="flex justify-between text-slate-700 pt-0.5 border-t border-dotted border-slate-300">
-              <span>Tuition Balance Due:</span>
-              <span className="font-mono font-bold">
-                ₹{Number(
-                  verifiedReceipt.tuition_balance !== undefined
-                    ? verifiedReceipt.tuition_balance
-                    : (verifiedReceipt.total_due_with_late_fees || verifiedReceipt.new_due_balance || 0)
-                ).toLocaleString('en-IN')}
-              </span>
+              <div className="flex justify-between gap-2">
+                <span className="text-slate-600">Class / Parent</span>
+                <span className="font-bold text-black text-right">
+                  {verifiedReceipt.class_name || '—'}{verifiedReceipt.parent_name ? ` • ${verifiedReceipt.parent_name}` : ''}
+                </span>
+              </div>
+              <div className="flex justify-between gap-2">
+                <span className="text-slate-600">Category</span>
+                <span className="font-bold text-black text-right">{verifiedReceipt.fee_category || verifiedReceipt.quarter}</span>
+              </div>
+              <div className="flex justify-between gap-2">
+                <span className="text-slate-600">Payment Mode</span>
+                <span className="font-bold text-black text-right">
+                  {verifiedReceipt.payment_mode === 'ONLINE' ? 'Online / UPI' : 'Cash'}
+                </span>
+              </div>
+
+              {/* Highlighted AMOUNT PAID box */}
+              <div className="mt-2 p-2 bg-slate-100 border-2 border-slate-700 rounded flex items-center justify-between">
+                <span className="text-[10px] font-bold uppercase tracking-wide text-black">AMOUNT PAID</span>
+                <span className="text-sm font-black font-mono text-black">
+                  ₹{Number(verifiedReceipt.amount_paid || 0).toLocaleString('en-IN')}
+                </span>
+              </div>
+
+              {Number(verifiedReceipt.late_penalty || 0) > 0 && (
+                <div className="flex justify-between text-[10px] text-slate-700 pt-0.5">
+                  <span>Incl. Late Penalty</span>
+                  <span className="font-mono font-semibold text-black">₹{Number(verifiedReceipt.late_penalty).toLocaleString('en-IN')}</span>
+                </div>
+              )}
+              {Number(verifiedReceipt.discount_amount || 0) > 0 && (
+                <div className="flex justify-between text-[10px] text-slate-700">
+                  <span>10% Advance Discount</span>
+                  <span className="font-mono font-semibold text-black">-₹{Number(verifiedReceipt.discount_amount).toLocaleString('en-IN')}</span>
+                </div>
+              )}
+              <div className="flex justify-between text-[10px] text-slate-700 pt-1 border-t border-dotted border-slate-300">
+                <span>Tuition Balance Due</span>
+                <span className="font-mono font-bold text-black">₹{tuitionBal.toLocaleString('en-IN')}</span>
+              </div>
+              {Number(verifiedReceipt.activity_due || 0) > 0 && (
+                <div className="flex justify-between text-[10px] text-slate-700">
+                  <span>Activity Fee Due</span>
+                  <span className="font-mono font-bold text-black">₹{Number(verifiedReceipt.activity_due).toLocaleString('en-IN')}</span>
+                </div>
+              )}
             </div>
-            {Number(verifiedReceipt.activity_due || 0) > 0 && (
-              <div className="flex justify-between text-purple-800">
-                <span>Activity Fee Due:</span>
-                <span className="font-mono font-bold">₹{Number(verifiedReceipt.activity_due).toLocaleString('en-IN')}</span>
+
+            {/* Cash Details: Right column when no cash returned; Below (Received left, Returned right) when cash returned */}
+            {hasCashDetails && (
+              <div className={hasCashDetails && !hasCashReturned ? 'w-[54%] pl-3.5' : 'w-full pt-2 border-t border-slate-200'}>
+                <CashDetailsTables receipt={verifiedReceipt} variant="print" showSummary={false} />
               </div>
             )}
           </div>
 
-          {/* Part 4: Payment Mode, Collector & Signatures */}
-          <div className="pt-1.5 text-[8px] space-y-2">
-            <div className="flex justify-between items-center">
-              <span className="font-bold uppercase">
-                Mode: {verifiedReceipt.payment_mode === 'ONLINE' ? 'ONLINE / UPI (1020)' : 'CASH (1010)'}
+          {/* Footer (full width) */}
+          <div className="space-y-2 text-[9px]" style={{ pageBreakInside: 'avoid', breakInside: 'avoid' }}>
+            {hasCashDetails && <CashDetailsSummary receipt={verifiedReceipt} variant="print" />}
+
+            <div className="flex justify-between items-center text-slate-700">
+              <span className="font-bold uppercase text-black">
+                MODE: {verifiedReceipt.payment_mode === 'ONLINE' ? 'ONLINE / UPI (1020)' : 'CASH (1010)'}
               </span>
-              <span className="text-slate-600">By: {verifiedReceipt.collected_by || 'Counter'}</span>
+              <span>By: {verifiedReceipt.collected_by || 'Counter'}</span>
             </div>
             {verifiedReceipt.note && (
-              <div className="text-[8px] text-slate-700 bg-slate-50 border border-slate-200 rounded px-1.5 py-0.5 break-words">
+              <div className="text-[9px] text-black bg-slate-50 border border-slate-300 rounded px-2 py-1 break-words">
                 <span className="font-bold">Note:</span> {verifiedReceipt.note}
               </div>
             )}
-            <div className="pt-4 flex justify-between items-end text-[8px]">
-              <div className="border-t border-slate-400 pt-0.5 w-24 text-center font-semibold">
+            <div className="pt-6 flex justify-between items-end text-[9px] text-black">
+              <div className="border-t border-slate-500 pt-1 w-32 text-center font-semibold">
                 Parent / Payer
               </div>
-              <div className="border-t border-slate-400 pt-0.5 w-28 text-center font-semibold">
+              <div className="border-t border-slate-500 pt-1 w-36 text-center font-semibold">
                 Authorised Cashier
               </div>
+            </div>
+            <div className="text-center text-[8px] text-slate-500 pt-1">
+              This is a computer-generated receipt.
             </div>
           </div>
         </div>,
         getPrintPortalContainer()
-      )}
+        );
+      })()}
 
       {getPrintPortalContainer() && !verifiedReceipt && activeTab === 'passbook' && passbookData && createPortal(
         <div

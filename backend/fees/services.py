@@ -777,10 +777,10 @@ def get_student_quarterly_fee_breakdown(student_id, academic_year="2026-2027", a
         ).aggregate(total_dr=Sum('debit'))
         dr = billed_aggs['total_dr']
 
-        if explicit_q_fee is not None:
-            billed_amt = explicit_q_fee
-        elif not is_commenced:
+        if not is_commenced:
             billed_amt = Decimal("0.00")
+        elif explicit_q_fee is not None:
+            billed_amt = explicit_q_fee
         else:
             billed_amt = dr if dr is not None else quarterly_slab_fee
         total_billed += billed_amt
@@ -883,7 +883,9 @@ def get_student_quarterly_fee_breakdown(student_id, academic_year="2026-2027", a
                 del item["start_date"]
             continue
         item["total_with_penalty"] = item["due"] + item["penalty"]
-        if item["billed"] <= 0:
+        if not item.get("is_commenced", True):
+            item["status"] = "NOT_STARTED"
+        elif item["billed"] <= 0:
             item["status"] = "NOT_BILLED"
         elif item["due"] <= 0:
             item["status"] = "PAID"
@@ -1480,7 +1482,7 @@ def sync_students_fees_due(academic_year="2026-2027"):
 def generate_counter_payment_otp(
     student_id, amount, operator_name="Operator", quarter="Q1", academic_year="2026-2027",
     payment_date=None, waive_penalty=False, is_annual_advance=False, discount_amount=Decimal("0.00"),
-    gross_amount=None, payment_mode="CASH", activity_fee_id=None, note=""
+    gross_amount=None, payment_mode="CASH", activity_fee_id=None, note="", cash_denominations=None
 ):
     """
     Step 1 of Anti-Fraud Counter Collection:
@@ -1525,6 +1527,7 @@ def generate_counter_payment_otp(
         otp_expires_at=expires_at,
         collected_by=collected_by_str,
         note=(note or "").strip(),
+        cash_denominations=cash_denominations if (norm_mode == "CASH" and isinstance(cash_denominations, dict)) else None,
         status="PENDING",
     )
 
@@ -1557,7 +1560,7 @@ def _resolve_target_due_and_penalty(breakdown, quarter, waive_penalty=False):
     return base, pen
 
 
-def verify_counter_payment_otp_and_commit(session_id, input_otp, operator_name="Operator", payment_date=None, waive_penalty=None, payment_mode=None, note=None, receipt_number=None):
+def verify_counter_payment_otp_and_commit(session_id, input_otp, operator_name="Operator", payment_date=None, waive_penalty=None, payment_mode=None, note=None, receipt_number=None, cash_denominations=None):
     """
     Step 2 of Anti-Fraud Counter Collection:
     Validates the OTP entered by staff and commits Double-Entry Journal Entry:
@@ -1726,6 +1729,10 @@ def verify_counter_payment_otp_and_commit(session_id, input_otp, operator_name="
         session.journal_entry = entry
         if note is not None and str(note).strip():
             session.note = str(note).strip()
+        if (session.payment_mode or "CASH") != "CASH":
+            session.cash_denominations = None
+        elif isinstance(cash_denominations, dict):
+            session.cash_denominations = cash_denominations
         session.save()
 
     return session, receipt_number

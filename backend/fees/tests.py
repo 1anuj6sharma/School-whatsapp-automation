@@ -609,3 +609,181 @@ class ComplexSchoolFeeFlowTests(TestCase):
         xlsx_resp = self.client.get(f"/api/fees/management/activities/{act_id}/export-excel/")
         self.assertEqual(xlsx_resp.status_code, 200)
         self.assertIn("spreadsheetml.sheet", xlsx_resp["Content-Type"])
+
+    def test_cash_counter_quarterly_breakdown_unstarted_slab_and_edited_fees(self):
+        from .models import FeeSlab
+        slab = FeeSlab.objects.create(
+            name="Primary Slab",
+            quarterly_fee=Decimal("2500.00"),
+            academic_year="2026-2027",
+            is_active=True,
+        )
+        slab.classes.add(self.cls_1a)
+
+        # 5. Student without edits: slab fee used automatically for started Q3; future Q4 = 0 (NOT_STARTED)
+        st_slab = FeeStudent.objects.create(
+            student_name="SLAB ONLY STUDENT",
+            whatsapp_number="919800000014",
+            fee_class=self.cls_1a,
+        )
+        resp_slab = self.client.get(
+            f"/api/fees/operator/student-summary/{st_slab.id}?academic_year=2026-2027&as_of_date=2026-12-14"
+        )
+        self.assertEqual(resp_slab.status_code, 200)
+        q_map_slab = {q["quarter"]: q for q in resp_slab.data["quarterly_breakdown"]}
+        # 2. Running quarter (Q3): Billed matches slab fee (2500)
+        self.assertEqual(Decimal(q_map_slab["Q3"]["billed"]), Decimal("2500.00"))
+        self.assertEqual(Decimal(q_map_slab["Q3"]["due"]), Decimal("2500.00"))
+        # 1. Future quarter (Q4 before Jan 1): Billed 0, Due 0, Penalty 0, NOT_STARTED, excluded from totals
+        self.assertEqual(Decimal(q_map_slab["Q4"]["billed"]), Decimal("0.00"))
+        self.assertEqual(Decimal(q_map_slab["Q4"]["due"]), Decimal("0.00"))
+        self.assertEqual(Decimal(q_map_slab["Q4"]["penalty"]), Decimal("0.00"))
+        self.assertEqual(q_map_slab["Q4"]["status"], "NOT_STARTED")
+        self.assertEqual(Decimal(resp_slab.data["total_ledger_due"]), Decimal("2500.00"))
+
+        # 4. Edit student's Q2 (past) and Q3 (running) + Q4 (future) via Fee Students PATCH
+        patch_resp = self.client.patch(
+            f"/api/fees/management/students/{st_slab.id}/",
+            {
+                "q2_fee": "1800.00",
+                "q3_fee": "2100.00",
+                "q4_fee": "3000.00",
+                "academic_year": "2026-2027",
+            },
+            format="json",
+        )
+        self.assertEqual(patch_resp.status_code, 200)
+
+        resp_edited = self.client.get(
+            f"/api/fees/operator/student-summary/{st_slab.id}?academic_year=2026-2027&as_of_date=2026-12-14"
+        )
+        self.assertEqual(resp_edited.status_code, 200)
+        q_map_ed = {q["quarter"]: q for q in resp_edited.data["quarterly_breakdown"]}
+        # Past edited Q2 and running edited Q3 show edited fees, not slab fee (2500)
+        self.assertEqual(Decimal(q_map_ed["Q2"]["billed"]), Decimal("1800.00"))
+        self.assertEqual(Decimal(q_map_ed["Q2"]["due"]), Decimal("1800.00"))
+        self.assertEqual(Decimal(q_map_ed["Q3"]["billed"]), Decimal("2100.00"))
+        self.assertEqual(Decimal(q_map_ed["Q3"]["due"]), Decimal("2100.00"))
+        # Future Q4 still Billed 0, Due 0, Penalty 0, NOT_STARTED even though q4_fee=3000 is saved
+        self.assertEqual(Decimal(q_map_ed["Q4"]["billed"]), Decimal("0.00"))
+        self.assertEqual(Decimal(q_map_ed["Q4"]["due"]), Decimal("0.00"))
+        self.assertEqual(Decimal(q_map_ed["Q4"]["penalty"]), Decimal("0.00"))
+        self.assertEqual(q_map_ed["Q4"]["status"], "NOT_STARTED")
+        self.assertEqual(Decimal(resp_edited.data["total_ledger_due"]), Decimal("3900.00"))
+
+        # 3. Past quarter in non-transition academic year (2025-2026) retains slab fee & due
+        slab_25 = FeeSlab.objects.create(
+            name="2025 Slab",
+            quarterly_fee=Decimal("2200.00"),
+            academic_year="2025-2026",
+            is_active=True,
+        )
+        slab_25.classes.add(self.cls_1a)
+        st_past = FeeStudent.objects.create(
+            student_name="PAST YEAR STUDENT",
+            whatsapp_number="919800000015",
+            fee_class=self.cls_1a,
+        )
+        resp_past = self.client.get(
+            f"/api/fees/operator/student-summary/{st_past.id}?academic_year=2025-2026&as_of_date=2026-12-14"
+        )
+        self.assertEqual(resp_past.status_code, 200)
+        q_map_past = {q["quarter"]: q for q in resp_past.data["quarterly_breakdown"]}
+        self.assertEqual(Decimal(q_map_past["Q1"]["billed"]), Decimal("2200.00"))
+        self.assertEqual(Decimal(q_map_past["Q1"]["due"]), Decimal("2200.00"))
+
+    def test_cash_denominations_saved_on_cash_receipt_ignored_on_online_and_absent_from_passbook(self):
+        st = FeeStudent.objects.create(
+            student_name="DENOM TEST STUDENT",
+            parent_name="MR. DENOM",
+            whatsapp_number="919800000016",
+            fee_class=self.cls_1a,
+            q3_fee=Decimal("900.00"),
+            total_fee=Decimal("900.00"),
+        )
+        denoms = {
+            "received": {"500": 2, "200": 0, "100": 0, "50": 0, "20": 0, "10": 0, "5": 0, "2": 0, "1": 0},
+            "total_received": 1000,
+            "returned": {"100": 1},
+            "total_returned": 100,
+            "amount_paid": 900,
+        }
+        with patch("api.services.whatsapp_service.whatsapp_service.send_template_message") as mock_wa:
+            mock_wa.return_value = {"success": True, "message_id": "wamid.denom1"}
+            send_resp = self.client.post(
+                "/api/fees/operator/send-otp/",
+                {
+                    "student_id": st.id,
+                    "amount": "900",
+                    "quarter": "Q3",
+                    "academic_year": "2026-2027",
+                    "payment_mode": "CASH",
+                    "cash_denominations": denoms,
+                },
+                format="json",
+            )
+            self.assertEqual(send_resp.status_code, 201)
+            from .models import FeePaymentSession
+            sess = FeePaymentSession.objects.get(session_id=send_resp.data["session_id"])
+
+            verify_resp = self.client.post(
+                "/api/fees/operator/verify-otp/",
+                {
+                    "session_id": str(sess.session_id),
+                    "otp_code": sess.otp_code,
+                    "receipt_number": "RCP-DENOM-01",
+                    "payment_mode": "CASH",
+                    "cash_denominations": denoms,
+                },
+                format="json",
+            )
+        self.assertEqual(verify_resp.status_code, 200)
+        self.assertEqual(Decimal(verify_resp.data["amount_paid"]), Decimal("900.00"))
+        self.assertEqual(verify_resp.data["cash_denominations"]["total_received"], 1000)
+        self.assertEqual(verify_resp.data["cash_denominations"]["total_returned"], 100)
+
+        # Ledger entry posts 900 (fee paid), NOT 1000 (cash received)
+        sess.refresh_from_db()
+        self.assertEqual(sess.journal_entry.items.filter(debit__gt=0).first().debit, Decimal("900.00"))
+
+        # Student Passbook has NO cash_denominations and shows 900 paid
+        pb_resp = self.client.get(f"/api/fees/operator/student-passbook/{st.id}/?academic_year=2026-2027")
+        self.assertEqual(pb_resp.status_code, 200)
+        self.assertNotIn("cash_denominations", str(pb_resp.data))
+
+        # Online mode must NOT store or return cash_denominations
+        st2 = FeeStudent.objects.create(
+            student_name="ONLINE NO DENOM",
+            whatsapp_number="919800000017",
+            fee_class=self.cls_1a,
+            q3_fee=Decimal("500.00"),
+            total_fee=Decimal("500.00"),
+        )
+        with patch("api.services.whatsapp_service.whatsapp_service.send_template_message") as mock_wa:
+            mock_wa.return_value = {"success": True, "message_id": "wamid.denom2"}
+            s2 = self.client.post(
+                "/api/fees/operator/send-otp/",
+                {
+                    "student_id": st2.id,
+                    "amount": "500",
+                    "quarter": "Q3",
+                    "academic_year": "2026-2027",
+                    "payment_mode": "ONLINE",
+                    "cash_denominations": denoms,
+                },
+                format="json",
+            )
+            sess2 = FeePaymentSession.objects.get(session_id=s2.data["session_id"])
+            v2 = self.client.post(
+                "/api/fees/operator/verify-otp/",
+                {
+                    "session_id": str(sess2.session_id),
+                    "otp_code": sess2.otp_code,
+                    "receipt_number": "RCP-ONL-01",
+                    "payment_mode": "ONLINE",
+                    "cash_denominations": denoms,
+                },
+                format="json",
+            )
+        self.assertEqual(v2.status_code, 200)
+        self.assertIsNone(v2.data["cash_denominations"])

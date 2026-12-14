@@ -261,6 +261,11 @@ class FeePaymentSession(models.Model):
     )
     collected_by = models.CharField(max_length=150, default="Operator")
     note = models.TextField(blank=True, default="", help_text="Optional operator note (e.g., UPI/Online transaction ref)")
+    cash_denominations = models.JSONField(
+        null=True,
+        blank=True,
+        help_text="Optional cash received & change returned denomination breakdown for CASH mode",
+    )
     journal_entry = models.ForeignKey(
         JournalEntry, on_delete=models.SET_NULL, null=True, blank=True, related_name="payment_session"
     )

@@ -855,6 +855,8 @@ class ComplexSchoolFeeFlowTests(TestCase):
             student_name="ANNUAL PAYER",
             whatsapp_number="919800000019",
             fee_class=self.cls_1a,
+            q1_fee=Decimal("0.00"),
+            q2_fee=Decimal("0.00"),
             q3_fee=Decimal("1800.00"),
             q4_fee=Decimal("1800.00"),
             total_fee=Decimal("3600.00"),
@@ -914,3 +916,142 @@ class ComplexSchoolFeeFlowTests(TestCase):
         self.assertEqual(q4_jan["paid"], Decimal("600.00"))
         self.assertEqual(q4_jan["due"], Decimal("1200.00"))
         self.assertEqual(q4_jan["status"], "PARTIAL")
+
+    def test_annual_discount_window_and_worked_examples(self):
+        from .services import is_annual_discount_open, calculate_annual_advance_discount
+        from .models import FeeSlab, FeePaymentSession
+
+        # 1-5: Window boundaries (1 Apr .. 9 May inclusive)
+        self.assertFalse(is_annual_discount_open("2026-2027", date(2026, 3, 31)))
+        self.assertTrue(is_annual_discount_open("2026-2027", date(2026, 4, 1)))
+        self.assertTrue(is_annual_discount_open("2026-2027", date(2026, 4, 20)))
+        self.assertTrue(is_annual_discount_open("2026-2027", date(2026, 5, 9)))
+        self.assertFalse(is_annual_discount_open("2026-2027", date(2026, 5, 10)))
+        self.assertTrue(is_annual_discount_open("2027-2028", date(2027, 4, 15)))
+        self.assertFalse(is_annual_discount_open("2027-2028", date(2026, 4, 15)))
+
+        # 9: Missing slab & no edited fee blocks Pay Annually
+        st_no_slab = FeeStudent.objects.create(
+            student_name="NO SLAB STUDENT",
+            whatsapp_number="919800000020",
+            fee_class=self.cls_1a,
+        )
+        with self.assertRaises(ValueError) as ctx:
+            calculate_annual_advance_discount(st_no_slab.id, academic_year="2026-2027", as_of_date=date(2026, 4, 20))
+        self.assertIn("please set the fee slab", str(ctx.exception))
+
+        # Create slab 2600/qtr for cls_1a and student with Q1..Q4 unedited (uses slab)
+        slab = FeeSlab.objects.create(
+            name="Standard 2600",
+            quarterly_fee=Decimal("2600.00"),
+            academic_year="2026-2027",
+            is_active=True,
+        )
+        slab.classes.add(self.cls_1a)
+        st = FeeStudent.objects.create(
+            student_name="FULL YEAR SLAB",
+            whatsapp_number="919800000021",
+            fee_class=self.cls_1a,
+        )
+
+        # Inside window (20 Apr 2026): Annual = 10400, Discount = 1040, Net = 9360
+        disc_open = calculate_annual_advance_discount(st.id, academic_year="2026-2027", as_of_date=date(2026, 4, 20))
+        self.assertTrue(disc_open["discount_window_open"])
+        self.assertEqual(disc_open["annual_tuition"], Decimal("10400.00"))
+        self.assertEqual(disc_open["discount_amount"], Decimal("1040.00"))
+        self.assertEqual(disc_open["net_payable"], Decimal("9360.00"))
+
+        # Outside window (10 May 2026): Discount = 0, Net = 10400
+        disc_closed = calculate_annual_advance_discount(st.id, academic_year="2026-2027", as_of_date=date(2026, 5, 10))
+        self.assertFalse(disc_closed["discount_window_open"])
+        self.assertEqual(disc_closed["discount_amount"], Decimal("0.00"))
+        self.assertEqual(disc_closed["net_payable"], Decimal("10400.00"))
+
+        # 7: Backend rejects discount outside window (10 May 2026) with HTTP 400
+        with patch("api.services.whatsapp_service.whatsapp_service.send_template_message") as mock_wa:
+            mock_wa.return_value = {"success": True, "message_id": "wamid.blk"}
+            blk_resp = self.client.post(
+                "/api/fees/operator/send-otp/",
+                {
+                    "student_id": st.id,
+                    "amount": "9360",
+                    "quarter": "ANNUAL",
+                    "academic_year": "2026-2027",
+                    "payment_mode": "CASH",
+                    "payment_date": "2026-05-10",
+                    "is_annual_advance": True,
+                    "discount_amount": "1040",
+                    "gross_amount": "10400",
+                },
+                format="json",
+            )
+        self.assertEqual(blk_resp.status_code, 400)
+
+        # 8 & 14: Pay net 9360 inside window (20 Apr 2026) -> clears all 4 quarters + posts 1040 to 4090
+        with patch("api.services.whatsapp_service.whatsapp_service.send_template_message") as mock_wa:
+            mock_wa.return_value = {"success": True, "message_id": "wamid.fullann"}
+            s_ok = self.client.post(
+                "/api/fees/operator/send-otp/",
+                {
+                    "student_id": st.id,
+                    "amount": "9360",
+                    "quarter": "ANNUAL",
+                    "academic_year": "2026-2027",
+                    "payment_mode": "CASH",
+                    "payment_date": "2026-04-20",
+                    "is_annual_advance": True,
+                    "discount_amount": "1040",
+                    "gross_amount": "10400",
+                },
+                format="json",
+            )
+            self.assertEqual(s_ok.status_code, 201)
+            sess = FeePaymentSession.objects.get(session_id=s_ok.data["session_id"])
+            v_ok = self.client.post(
+                "/api/fees/operator/verify-otp/",
+                {
+                    "session_id": str(sess.session_id),
+                    "otp_code": sess.otp_code,
+                    "receipt_number": "RCP-FULLANN-01",
+                    "payment_mode": "CASH",
+                    "payment_date": "2026-04-20",
+                },
+                format="json",
+            )
+        self.assertEqual(v_ok.status_code, 200)
+        sess.refresh_from_db()
+        je_items = sess.journal_entry.items.all()
+        total_dr = sum(i.debit for i in je_items)
+        total_cr = sum(i.credit for i in je_items)
+        self.assertEqual(total_dr, total_cr)
+        self.assertEqual(total_dr, Decimal("10400.00"))
+        self.assertEqual(je_items.get(account__code="4090").debit, Decimal("1040.00"))
+
+        # When Q4 starts on Jan 1, 2027, Q4 must already be PAID (due = 0.00)
+        bd_q4 = get_student_quarterly_fee_breakdown(
+            st.id, academic_year="2026-2027", as_of_date=date(2027, 1, 1)
+        )
+        q4_after = next(q for q in bd_q4["quarters"] if q["quarter"] == "Q4")
+        self.assertEqual(q4_after["due"], Decimal("0.00"))
+        self.assertEqual(q4_after["status"], "PAID")
+
+        # 10: Student with Q1 already paid (2600) -> Tuition payable 7800, discount 780
+        st2 = FeeStudent.objects.create(
+            student_name="Q1 PAID ANNUAL",
+            whatsapp_number="919800000022",
+            fee_class=self.cls_1a,
+        )
+        record_offline_direct_payment(
+            student_id=st2.id,
+            amount=Decimal("2600.00"),
+            quarter="Q1",
+            academic_year="2026-2027",
+            payment_date=date(2026, 4, 10),
+            payment_mode="CASH",
+            waive_penalty=False,
+        )
+        disc_q1_paid = calculate_annual_advance_discount(st2.id, academic_year="2026-2027", as_of_date=date(2026, 4, 20))
+        self.assertEqual(disc_q1_paid["annual_tuition"], Decimal("10400.00"))
+        self.assertEqual(disc_q1_paid["already_paid"], Decimal("2600.00"))
+        self.assertEqual(disc_q1_paid["remaining_tuition"], Decimal("7800.00"))
+        self.assertEqual(disc_q1_paid["discount_amount"], Decimal("780.00"))

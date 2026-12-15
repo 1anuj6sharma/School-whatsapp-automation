@@ -96,7 +96,7 @@ export function CashDenominationGrid({
             onClick={() => stepCount(denom, -1)}
             disabled={qty <= 0}
             aria-label={`Decrease ₹${denom}`}
-            className="w-5 h-6 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 disabled:opacity-40 flex items-center justify-center text-slate-600 cursor-pointer shrink-0"
+            className="hidden sm:flex w-5 h-6 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 disabled:opacity-40 items-center justify-center text-slate-600 cursor-pointer shrink-0"
           >
             <Minus className="w-2.5 h-2.5" />
           </button>
@@ -113,7 +113,7 @@ export function CashDenominationGrid({
             onFocus={(e) => e.target.select()}
             onKeyDown={(e) => handleKeyDown(e, denom)}
             onChange={(e) => updateCount(denom, e.target.value)}
-            className="w-10 h-6 text-center bg-white border border-slate-200 rounded-lg text-[11px] font-bold text-slate-900 focus:border-emerald-500 outline-hidden font-mono"
+            className="w-full sm:w-10 h-9 sm:h-6 text-center bg-white border border-slate-200 rounded-lg text-base sm:text-[11px] font-bold text-slate-900 focus:border-emerald-500 outline-hidden font-mono min-w-0"
           />
 
           <button
@@ -121,7 +121,7 @@ export function CashDenominationGrid({
             tabIndex={-1}
             onClick={() => stepCount(denom, 1)}
             aria-label={`Increase ₹${denom}`}
-            className="w-5 h-6 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 flex items-center justify-center text-slate-600 cursor-pointer shrink-0"
+            className="hidden sm:flex w-5 h-6 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 items-center justify-center text-slate-600 cursor-pointer shrink-0"
           >
             <Plus className="w-2.5 h-2.5" />
           </button>
@@ -135,9 +135,9 @@ export function CashDenominationGrid({
   };
 
   return (
-    <div className="bg-white rounded-2xl border border-slate-200/90 p-3.5 space-y-2.5 shadow-xs">
-      <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2 min-w-0">
+    <div className="bg-white rounded-2xl border border-slate-200/90 p-3 sm:p-3.5 space-y-2.5 shadow-xs">
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+        <div className="flex items-center justify-between sm:justify-start gap-2 min-w-0">
           <h4 className="text-xs font-bold text-slate-900 truncate">{title}</h4>
           <button
             type="button"
@@ -148,18 +148,24 @@ export function CashDenominationGrid({
             <span>Clear</span>
           </button>
         </div>
-        <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold font-mono shrink-0 ${badgeClass}`}>
+        <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold font-mono shrink-0 w-fit ${badgeClass}`}>
           {badgeLabel}: ₹{total.toLocaleString('en-IN')}
         </span>
       </div>
 
       {banner}
 
-      <div className="space-y-1.5">
-        <div className="grid grid-cols-3 sm:grid-cols-5 gap-1.5">
+      {/* Phone (< 640px): clean 3x3 grid with no orphan cell */}
+      <div className="grid grid-cols-3 gap-2 sm:hidden">
+        {DENOMINATIONS.map(renderCell)}
+      </div>
+
+      {/* Tablet & Desktop (>= 640px): 5 + 4 two-row grid */}
+      <div className="hidden sm:block space-y-1.5">
+        <div className="grid grid-cols-5 gap-1.5">
           {DENOM_ROW_1.map(renderCell)}
         </div>
-        <div className="grid grid-cols-3 sm:grid-cols-4 gap-1.5">
+        <div className="grid grid-cols-4 gap-1.5">
           {DENOM_ROW_2.map(renderCell)}
         </div>
       </div>

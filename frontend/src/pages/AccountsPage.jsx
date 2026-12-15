@@ -431,15 +431,15 @@ export const AccountsPage = ({ showToast, initialSubTab = 'COA', standaloneMode 
   return (
     <div className="space-y-6 pb-12">
       {/* Top Header Card */}
-      <div className="bg-white rounded-2xl p-6 border border-slate-200/80 shadow-xs flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
-        <div className="flex items-center gap-3.5">
-          <div className="w-12 h-12 rounded-xl bg-gradient-to-tr from-slate-900 to-slate-700 flex items-center justify-center text-white shadow-xs">
-            <Scale className="w-6 h-6 text-emerald-400" />
+      <div className="bg-white rounded-2xl p-3.5 sm:p-6 border border-slate-200/80 shadow-xs flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
+        <div className="flex items-start sm:items-center gap-3.5 w-full md:w-auto min-w-0">
+          <div className="w-11 h-11 sm:w-12 sm:h-12 rounded-xl bg-gradient-to-tr from-slate-900 to-slate-700 flex items-center justify-center text-white shadow-xs shrink-0">
+            <Scale className="w-5 h-5 sm:w-6 sm:h-6 text-emerald-400" />
           </div>
-          <div>
-            <div className="flex items-center gap-2">
-              <h1 className="text-xl font-bold text-slate-900 tracking-tight">Chart of Accounts (COA) Structure</h1>
-              <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-col sm:flex-row sm:items-center gap-1.5 sm:gap-2">
+              <h1 className="text-lg sm:text-xl font-bold text-slate-900 tracking-tight leading-snug">Chart of Accounts (COA) Structure</h1>
+              <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200 w-fit shrink-0">
                 Double-Entry Active
               </span>
             </div>
@@ -449,14 +449,14 @@ export const AccountsPage = ({ showToast, initialSubTab = 'COA', standaloneMode 
           </div>
         </div>
 
-        <div className="flex items-center gap-3 w-full md:w-auto justify-end">
-          <div className="flex items-center gap-2 bg-slate-50 border border-slate-200 rounded-xl px-3 py-1.5 text-xs text-slate-600">
-            <Calendar className="w-3.5 h-3.5 text-slate-400" />
-            <span className="font-semibold text-slate-700">FY:</span>
+        <div className="flex items-center gap-2.5 w-full md:w-auto justify-center md:justify-end">
+          <div className="flex-1 md:flex-initial min-h-[44px] md:min-h-0 flex items-center gap-2 bg-slate-50 border border-slate-200 rounded-xl px-3 py-1.5 text-xs text-slate-600">
+            <Calendar className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+            <span className="font-semibold text-slate-700 shrink-0">FY:</span>
             <select
               value={academicYear}
               onChange={(e) => setAcademicYear(e.target.value)}
-              className="bg-transparent font-bold text-slate-800 border-none outline-hidden cursor-pointer"
+              className="w-full md:w-auto bg-transparent font-bold text-slate-800 border-none outline-hidden cursor-pointer"
             >
               {ACADEMIC_YEARS.map((yr) => (
                 <option key={yr} value={yr}>
@@ -477,7 +477,7 @@ export const AccountsPage = ({ showToast, initialSubTab = 'COA', standaloneMode 
               loadFeeClasses(true);
             }}
             disabled={loading && accounts.length === 0}
-            className="p-2 text-slate-500 hover:text-slate-800 bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded-xl transition-colors cursor-pointer"
+            className="w-[44px] h-[44px] md:w-auto md:h-auto md:p-2 flex items-center justify-center shrink-0 text-slate-500 hover:text-slate-800 bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded-xl transition-colors cursor-pointer"
             title="Refresh All Ledgers"
           >
             <RefreshCw className={`w-4 h-4 ${(loading && accounts.length === 0) || isRefreshing ? 'animate-spin text-emerald-600' : ''}`} />
@@ -674,7 +674,7 @@ export const AccountsPage = ({ showToast, initialSubTab = 'COA', standaloneMode 
       {/* TAB 1: CHART OF ACCOUNTS (COA) TABLE */}
       {activeSubTab === 'COA' && (
         <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs overflow-hidden">
-          <div className="px-5 py-4 border-b border-slate-100 flex flex-wrap items-center justify-between gap-3">
+          <div className="px-3.5 sm:px-5 py-3.5 sm:py-4 border-b border-slate-100 flex flex-wrap items-center justify-between gap-3">
             <div>
               <h2 className="text-sm font-bold text-slate-900">Chart of Accounts (COA) Structure</h2>
               <p className="text-xs text-slate-500 mt-0.5">
@@ -703,7 +703,7 @@ export const AccountsPage = ({ showToast, initialSubTab = 'COA', standaloneMode 
           </div>
 
           <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs border-collapse">
+            <table className="w-full min-w-[680px] text-left text-xs border-collapse">
               <thead>
                 <tr className="bg-slate-900 text-white font-semibold text-[11px] tracking-wide uppercase">
                   <th className="py-3 px-4 w-28">Account Code</th>
@@ -828,7 +828,7 @@ export const AccountsPage = ({ showToast, initialSubTab = 'COA', standaloneMode 
       {/* TAB 2: GENERAL JOURNAL ENTRIES TABLE */}
       {activeSubTab === 'JOURNAL' && (
         <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs overflow-hidden">
-          <div className="px-5 py-4 border-b border-slate-100 flex flex-wrap items-center justify-between gap-3">
+          <div className="px-3.5 sm:px-5 py-3.5 sm:py-4 border-b border-slate-100 flex flex-wrap items-center justify-between gap-3">
             <div>
               <h2 className="text-sm font-bold text-slate-900">General Journal (Double-Entry Postings)</h2>
               <p className="text-xs text-slate-500 mt-0.5">
@@ -855,7 +855,7 @@ export const AccountsPage = ({ showToast, initialSubTab = 'COA', standaloneMode 
           </div>
 
           <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs border-collapse">
+            <table className="w-full min-w-[680px] text-left text-xs border-collapse">
               <thead>
                 <tr className="bg-slate-900 text-white font-semibold text-[11px] tracking-wide uppercase">
                   <th className="py-3 px-4 w-36">Entry Number</th>
@@ -981,7 +981,7 @@ export const AccountsPage = ({ showToast, initialSubTab = 'COA', standaloneMode 
       {/* TAB 3: FEE STUDENTS LEDGER ROSTER */}
       {activeSubTab === 'STUDENTS' && (
         <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs overflow-hidden">
-          <div className="px-5 py-4 border-b border-slate-100 flex flex-wrap items-center justify-between gap-3">
+          <div className="px-3.5 sm:px-5 py-3.5 sm:py-4 border-b border-slate-100 flex flex-wrap items-center justify-between gap-3">
             <div>
               <h2 className="text-sm font-bold text-slate-900">Fee Students (Accounting Sub-Ledgers)</h2>
               <p className="text-xs text-slate-500 mt-0.5">
@@ -1008,7 +1008,7 @@ export const AccountsPage = ({ showToast, initialSubTab = 'COA', standaloneMode 
           </div>
 
           <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs border-collapse">
+            <table className="w-full min-w-[680px] text-left text-xs border-collapse">
               <thead>
                 <tr className="bg-slate-900 text-white font-semibold text-[11px] tracking-wide uppercase">
                   <th className="py-3 px-4 w-32">Sub-Ledger Code</th>
@@ -1114,7 +1114,7 @@ export const AccountsPage = ({ showToast, initialSubTab = 'COA', standaloneMode 
       {/* TAB 4: FEE CLASSES TABLE */}
       {activeSubTab === 'CLASSES' && (
         <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs overflow-hidden">
-          <div className="px-5 py-4 border-b border-slate-100 flex flex-wrap items-center justify-between gap-3">
+          <div className="px-3.5 sm:px-5 py-3.5 sm:py-4 border-b border-slate-100 flex flex-wrap items-center justify-between gap-3">
             <div>
               <h2 className="text-sm font-bold text-slate-900">Fee Classes (Accounting Directory)</h2>
               <p className="text-xs text-slate-500 mt-0.5">
@@ -1151,7 +1151,7 @@ export const AccountsPage = ({ showToast, initialSubTab = 'COA', standaloneMode 
           </div>
 
           <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs border-collapse">
+            <table className="w-full min-w-[680px] text-left text-xs border-collapse">
               <thead>
                 <tr className="bg-slate-900 text-white font-semibold text-[11px] tracking-wide uppercase">
                   <th className="py-3 px-4 w-24">Class ID</th>
@@ -1226,17 +1226,17 @@ export const AccountsPage = ({ showToast, initialSubTab = 'COA', standaloneMode 
           onClick={() => setSelectedAccount(null)}
         >
           <div
-            className="bg-white rounded-2xl max-w-6xl w-full max-h-[92vh] flex flex-col shadow-2xl border border-slate-200 overflow-hidden animate-in fade-in zoom-in-95 duration-150"
+            className="bg-white rounded-2xl max-w-[calc(100vw-24px)] sm:max-w-6xl w-full max-h-[90dvh] flex flex-col shadow-2xl border border-slate-200 overflow-hidden animate-in fade-in zoom-in-95 duration-150"
             onClick={(e) => e.stopPropagation()}
           >
             {/* Header */}
-            <div className="px-6 py-5 bg-gradient-to-r from-slate-900 to-slate-800 text-white flex items-center justify-between">
-              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-xl bg-white/10 flex items-center justify-center text-emerald-400">
+            <div className="px-4 sm:px-6 py-4 sm:py-5 bg-gradient-to-r from-slate-900 to-slate-800 text-white flex items-center justify-between gap-3 shrink-0">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-10 h-10 rounded-xl bg-white/10 flex items-center justify-center text-emerald-400 shrink-0">
                   <BookOpen className="w-5 h-5" />
                 </div>
-                <div>
-                  <div className="flex items-center gap-2">
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
                     <span className="font-mono text-xs px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 font-bold border border-emerald-400/30">
                       Code: {selectedAccount.code}
                     </span>
@@ -1429,7 +1429,7 @@ export const AccountsPage = ({ showToast, initialSubTab = 'COA', standaloneMode 
           onClick={() => setSelectedJournalEntry(null)}
         >
           <div
-            className="bg-white rounded-2xl max-w-4xl w-full max-h-[92vh] flex flex-col shadow-2xl border border-slate-200 overflow-hidden animate-in fade-in zoom-in-95 duration-150"
+            className="bg-white rounded-2xl max-w-[calc(100vw-24px)] sm:max-w-4xl w-full max-h-[90dvh] flex flex-col shadow-2xl border border-slate-200 overflow-hidden animate-in fade-in zoom-in-95 duration-150"
             onClick={(e) => e.stopPropagation()}
           >
             {/* Header */}
@@ -1553,7 +1553,7 @@ export const AccountsPage = ({ showToast, initialSubTab = 'COA', standaloneMode 
       {/* ═════════════════════════════════════════════════════════════════════════ */}
       {selectedStudentPassbook && (
         <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-4xl w-full max-h-[90vh] flex flex-col shadow-2xl border border-slate-200 overflow-hidden animate-in fade-in zoom-in-95 duration-150">
+          <div className="bg-white rounded-2xl max-w-[calc(100vw-24px)] sm:max-w-4xl w-full max-h-[90dvh] flex flex-col shadow-2xl border border-slate-200 overflow-hidden animate-in fade-in zoom-in-95 duration-150">
             {/* Header */}
             <div className="px-6 py-5 bg-gradient-to-r from-slate-900 to-slate-800 text-white flex items-center justify-between">
               <div className="flex items-center gap-3">

@@ -32,7 +32,12 @@ import {
 } from 'lucide-react';
 import { api } from '../services/api';
 import { sortClassesAscending } from '../utils/classSort';
-import { ACADEMIC_YEARS, DEFAULT_ACADEMIC_YEAR } from '../utils/academicYears';
+import {
+  ACADEMIC_YEARS,
+  DEFAULT_ACADEMIC_YEAR,
+  isAnnualDiscountOpen,
+  getAnnualDiscountWindowMessage,
+} from '../utils/academicYears';
 import { getPrintPortalContainer, triggerPortalPrint } from '../utils/printHelper';
 import { OnlineNoteModal } from '../components/OnlineNoteModal';
 import {
@@ -97,6 +102,30 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
     (cashTotalReceived === payableAmountNum || changeRemaining === 0)
   );
 
+  // Phase 2: 10% Upfront Annual Advance Payment Discount
+  const [applyAnnualDiscount, setApplyAnnualDiscount] = useState(false);
+  const [annualDiscountInfo, setAnnualDiscountInfo] = useState(null);
+  const [loadingDiscount, setLoadingDiscount] = useState(false);
+
+  const annualDiscountWindowOpen =
+    feeSummary?.annual_discount_open !== undefined
+      ? Boolean(feeSummary.annual_discount_open)
+      : isAnnualDiscountOpen(academicYear);
+  const annualDiscountWindowMsg = getAnnualDiscountWindowMessage(academicYear);
+  const annualFeeError = selectedQuarter === 'ANNUAL' ? feeSummary?.annual_fee_error : null;
+
+  useEffect(() => {
+    if (!annualDiscountWindowOpen && applyAnnualDiscount) {
+      setApplyAnnualDiscount(false);
+      setAnnualDiscountInfo(null);
+    }
+  }, [annualDiscountWindowOpen, applyAnnualDiscount]);
+
+  useEffect(() => {
+    setApplyAnnualDiscount(false);
+    setAnnualDiscountInfo(null);
+  }, [academicYear, selectedStudent?.id]);
+
   // Live quarter-by-quarter split preview for Options 1–6 (Q1..Q4, TILL_NOW, ANNUAL)
   const livePaymentSplitText = (() => {
     const qUp = String(selectedQuarter || '').toUpperCase();
@@ -104,19 +133,25 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
     if (!['Q1', 'Q2', 'Q3', 'Q4', 'TILL_NOW', 'ANNUAL', 'ALL', 'ALL_YEAR', 'FULL_YEAR'].includes(qUp)) {
       return '';
     }
+    const isAnnualTarget = ['ANNUAL', 'ALL', 'ALL_YEAR', 'FULL_YEAR'].includes(qUp);
+    const isSingleQTarget = ['Q1', 'Q2', 'Q3', 'Q4'].includes(qUp);
     const quarters = feeSummary.quarterly_breakdown;
     let targetItems = [];
-    if (['Q1', 'Q2', 'Q3', 'Q4'].includes(qUp)) {
+    if (isAnnualTarget && Array.isArray(feeSummary.annual_quarters) && feeSummary.annual_quarters.length > 0) {
+      targetItems = feeSummary.annual_quarters;
+    } else if (isSingleQTarget) {
       targetItems = quarters.filter((it) => it.quarter === qUp);
     } else if (qUp === 'TILL_NOW') {
       targetItems = quarters.filter((it) => it.status !== 'PRE_PORTAL' && it.is_commenced !== false);
     } else {
       targetItems = quarters.filter((it) => it.status !== 'PRE_PORTAL');
     }
-    const isAnnualTarget = ['ANNUAL', 'ALL', 'ALL_YEAR', 'FULL_YEAR'].includes(qUp);
-    const isSingleQTarget = ['Q1', 'Q2', 'Q3', 'Q4'].includes(qUp);
 
-    let rem = payableAmountNum;
+    const discountCredit =
+      isAnnualTarget && applyAnnualDiscount && annualDiscountWindowOpen && annualDiscountInfo
+        ? Number(annualDiscountInfo.discount_amount || 0)
+        : 0;
+    let rem = Math.round((payableAmountNum + discountCredit) * 100) / 100;
     const parts = [];
     for (const qItem of targetItems) {
       if (rem <= 0) break;
@@ -132,17 +167,14 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
       rem = Math.round((rem - takePen) * 100) / 100;
 
       const sub = [];
-      if (takeFee > 0) sub.push(`Tuition ₹${takeFee.toLocaleString('en-IN')}`);
+      if (takeFee > 0) {
+        sub.push(`Tuition ₹${takeFee.toLocaleString('en-IN')}${qItem.is_commenced === false ? ' (advance)' : ''}`);
+      }
       if (takePen > 0) sub.push(`Penalty ₹${takePen.toLocaleString('en-IN')}`);
       if (sub.length > 0) parts.push(`${qItem.quarter}: ${sub.join(' + ')}`);
     }
     return parts.join(' • ');
   })();
-
-  // Phase 2: 10% Upfront Annual Advance Payment Discount
-  const [applyAnnualDiscount, setApplyAnnualDiscount] = useState(false);
-  const [annualDiscountInfo, setAnnualDiscountInfo] = useState(null);
-  const [loadingDiscount, setLoadingDiscount] = useState(false);
 
   // OTP Verification Modal
   const [showOtpModal, setShowOtpModal] = useState(false);
@@ -544,6 +576,11 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
 
   // Phase 2: Toggle 10% Upfront Annual Advance Payment Discount
   const handleToggleAnnualDiscount = async (checked) => {
+    if (checked && !annualDiscountWindowOpen) {
+      setApplyAnnualDiscount(false);
+      setAnnualDiscountInfo(null);
+      return;
+    }
     setApplyAnnualDiscount(checked);
     if (!checked) {
       setAnnualDiscountInfo(null);
@@ -568,6 +605,7 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
       console.error('Failed to load annual discount:', err);
       showToast?.({ type: 'error', title: 'Discount Calculation Failed', message: err.message });
       setApplyAnnualDiscount(false);
+      setAnnualDiscountInfo(null);
     } finally {
       setLoadingDiscount(false);
     }
@@ -778,12 +816,12 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
   };
 
   return (
-    <div className="p-4 sm:p-6 max-w-7xl mx-auto space-y-6">
+    <div className="max-w-7xl mx-auto space-y-4 sm:space-y-6">
       {/* Top Banner */}
-      <div className="bg-white p-5 rounded-2xl border border-slate-200/90 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <div className="flex items-center gap-2">
-            <span className="px-2.5 py-0.5 rounded-md text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+      <div className="bg-white p-3.5 sm:p-5 rounded-2xl border border-slate-200/90 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3.5 sm:gap-4">
+        <div className="min-w-0">
+          <div className="flex flex-col sm:flex-row sm:items-center gap-1 sm:gap-2">
+            <span className="px-2.5 py-0.5 rounded-md text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 w-fit shrink-0">
               {activeTab === 'counter'
                 ? 'OPERATOR CASH DESK'
                 : activeTab === 'defaulters'
@@ -814,9 +852,9 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold text-slate-700">
-            <Calendar className="w-3.5 h-3.5 text-emerald-600" />
+        <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2 w-full sm:w-auto">
+          <div className="w-full sm:w-auto flex items-center gap-1.5 px-3 py-1.5 min-h-[44px] sm:min-h-0 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold text-slate-700">
+            <Calendar className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
             <select
               value={academicYear}
               onChange={(e) => {
@@ -834,7 +872,7 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
                   api.getStudentPassbook(passbookStudent.id, { academic_year: nextYr }).then(setPassbookData).catch(() => {});
                 }
               }}
-              className="bg-transparent outline-hidden cursor-pointer"
+              className="flex-1 sm:flex-initial bg-transparent outline-hidden cursor-pointer"
               title="Select Academic Year"
             >
               {ACADEMIC_YEARS.map((y) => (
@@ -961,10 +999,10 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
 
       {/* ── Tab 1: Main 2-Column Interface (Search & Counter Desk) ── */}
       {activeTab === 'counter' && (
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        {/* Left Column: Student Search & Cash Denomination Counters (5 cols) */}
-        <div className="lg:col-span-5 space-y-4">
-        <div className="bg-white rounded-2xl border border-slate-200/90 p-5 space-y-4 shadow-xs">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 lg:gap-6 items-start">
+        {/* Left Column on Desktop (5 cols); on mobile/tablet uses contents so Search -> Balance Desk -> Denoms */}
+        <div className="contents lg:block lg:col-span-5 lg:space-y-4">
+        <div className="order-1 bg-white rounded-2xl border border-slate-200/90 p-3.5 sm:p-5 space-y-4 shadow-xs min-w-0">
           <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
             <Search className="w-4 h-4 text-emerald-600" />
             <span>1. Search Student at Counter</span>
@@ -1065,6 +1103,7 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
 
         {/* FEATURE 1: Cash Received Denomination Counter (Cash mode + student selected only) */}
         {showCashDenoms && (
+          <div className="order-3 min-w-0">
           <CashDenominationGrid
             title="Cash Received"
             badgeLabel="Total Received"
@@ -1099,10 +1138,12 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
               ) : null
             }
           />
+          </div>
         )}
 
         {/* FEATURE 2: Cash Returned Denomination Counter (only when Total Received > Payable) */}
         {showChangeDenoms && (
+          <div className="order-4 min-w-0">
           <CashDenominationGrid
             title="Cash Returned"
             badgeLabel="Returned"
@@ -1135,11 +1176,12 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
               )
             }
           />
+          </div>
         )}
         </div>
 
         {/* Right Column: Fee Details & Cash Collection with OTP (7 cols) */}
-        <div className="lg:col-span-7 bg-white rounded-2xl border border-slate-200/90 p-5 space-y-5 shadow-xs">
+        <div className="order-2 lg:order-none lg:col-span-7 bg-white rounded-2xl border border-slate-200/90 p-3.5 sm:p-5 space-y-5 shadow-xs min-w-0">
           <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
             <IndianRupee className="w-4 h-4 text-emerald-600" />
             <span>2. Fee Ledger Balance &amp; Cash Collection Desk</span>
@@ -1439,14 +1481,14 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
                 {/* Payment Mode Selection: Cash vs Online */}
                 <div>
                   <label className="block text-[11px] font-semibold text-slate-700 mb-1.5">Payment Mode:</label>
-                  <div className="grid grid-cols-2 gap-2">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                     <button
                       type="button"
                       onClick={() => {
                         setPaymentMode('CASH');
                         setPaymentNote('');
                       }}
-                      className={`px-3 py-2 rounded-xl border text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                      className={`px-3 py-2.5 sm:py-2 min-h-[44px] sm:min-h-0 rounded-xl border text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
                         paymentMode === 'CASH'
                           ? 'bg-emerald-600 text-white border-emerald-600 shadow-xs'
                           : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
@@ -1458,7 +1500,7 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
                     <button
                       type="button"
                       onClick={() => setPaymentMode('ONLINE')}
-                      className={`px-3 py-2 rounded-xl border text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                      className={`px-3 py-2.5 sm:py-2 min-h-[44px] sm:min-h-0 rounded-xl border text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
                         paymentMode === 'ONLINE'
                           ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs'
                           : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
@@ -1588,28 +1630,43 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
                   </div>
                 )}
 
+                {annualFeeError && (
+                  <div className="p-2.5 rounded-xl bg-red-50 border border-red-200 text-[11px] font-semibold text-red-700 flex items-center gap-1.5">
+                    <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                    <span>{annualFeeError}</span>
+                  </div>
+                )}
+
                 {/* Phase 2: 10% Upfront Annual Advance Payment Discount Card (Tuition Only) */}
                 {selectedQuarter !== 'ACTIVITY' && (
                 <div className="p-3 bg-amber-50/70 border border-amber-200/80 rounded-xl space-y-2">
-                  <div className="flex items-center justify-between">
-                    <label className="flex items-center gap-2 cursor-pointer select-none">
+                  <div className="flex items-center justify-between gap-2">
+                    <label className={`flex items-center gap-2 select-none ${annualDiscountWindowOpen ? 'cursor-pointer' : 'cursor-not-allowed opacity-60'}`}>
                       <input
                         type="checkbox"
-                        checked={applyAnnualDiscount}
+                        checked={applyAnnualDiscount && annualDiscountWindowOpen}
+                        disabled={!annualDiscountWindowOpen}
                         onChange={(e) => handleToggleAnnualDiscount(e.target.checked)}
-                        className="w-4 h-4 text-emerald-600 rounded-sm border-slate-300 focus:ring-emerald-500 cursor-pointer"
+                        className="w-4 h-4 text-emerald-600 rounded-sm border-slate-300 focus:ring-emerald-500 cursor-pointer disabled:cursor-not-allowed"
                       />
                       <span className="text-xs font-bold text-amber-950 flex items-center gap-1.5">
                         <Sparkles className="w-3.5 h-3.5 text-amber-600" />
                         <span>Apply 10% Upfront Annual Advance Discount</span>
                       </span>
                     </label>
-                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-200/80 text-amber-800">
-                      10% OFF
+                    <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold shrink-0 ${
+                      annualDiscountWindowOpen ? 'bg-amber-200/80 text-amber-800' : 'bg-slate-200 text-slate-600'
+                    }`}>
+                      {annualDiscountWindowOpen ? '10% OFF' : 'WINDOW CLOSED'}
                     </span>
                   </div>
+                  {!annualDiscountWindowOpen && (
+                    <p className="text-[10px] text-slate-600 font-medium">
+                      10% Annual Advance Discount {annualDiscountWindowMsg}.
+                    </p>
+                  )}
 
-                  {applyAnnualDiscount && (
+                  {applyAnnualDiscount && annualDiscountWindowOpen && (
                     <div className="pt-2 border-t border-amber-200/60 text-xs">
                       {loadingDiscount ? (
                         <div className="flex items-center gap-2 text-amber-700 py-1">
@@ -1632,6 +1689,12 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
                               </span>
                             </div>
                           )}
+                          <div className="flex justify-between text-slate-600">
+                            <span>Tuition Payable:</span>
+                            <span className="font-semibold text-slate-900">
+                              ₹{Number(annualDiscountInfo.remaining_tuition || 0).toLocaleString('en-IN')}
+                            </span>
+                          </div>
                           <div className="flex justify-between text-amber-700 font-bold bg-amber-100/70 p-1.5 rounded-lg border border-amber-200">
                             <span className="flex items-center gap-1">
                               <Tag className="w-3 h-3 text-amber-600" />
@@ -1639,10 +1702,16 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
                             </span>
                             <span>-₹{Number(annualDiscountInfo.discount_amount).toLocaleString('en-IN')}</span>
                           </div>
+                          {!waiveLatePenalty && Number(annualDiscountInfo.total_penalty || 0) > 0 && (
+                            <div className="flex justify-between text-red-700 font-semibold">
+                              <span>Late Penalties:</span>
+                              <span>+₹{Number(annualDiscountInfo.total_penalty).toLocaleString('en-IN')}</span>
+                            </div>
+                          )}
                           <div className="flex justify-between text-slate-900 font-black text-xs pt-1 border-t border-amber-200">
                             <span>Net Cash Payable by Parent:</span>
                             <span className="text-emerald-700">
-                              ₹{Number(annualDiscountInfo.grand_total_with_penalty || annualDiscountInfo.net_payable).toLocaleString('en-IN')}
+                              ₹{Number(waiveLatePenalty ? annualDiscountInfo.net_payable : (annualDiscountInfo.grand_total_with_penalty || annualDiscountInfo.net_payable)).toLocaleString('en-IN')}
                             </span>
                           </div>
                           <p className="text-[10px] text-amber-800 italic">
@@ -1657,8 +1726,8 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
 
                 <button
                   type="submit"
-                  disabled={initiatingSession || !cashAmount || Number(cashAmount) <= 0 || !isCashDenomValid}
-                  className={`w-full py-2.5 disabled:opacity-50 text-white rounded-xl text-xs font-bold shadow-xs flex items-center justify-center gap-2 transition-all cursor-pointer mt-1 ${
+                  disabled={initiatingSession || Boolean(annualFeeError) || !cashAmount || Number(cashAmount) <= 0 || !isCashDenomValid}
+                  className={`w-full py-2.5 min-h-[44px] sm:min-h-0 disabled:opacity-50 text-white rounded-xl text-xs font-bold shadow-xs flex items-center justify-center gap-2 transition-all cursor-pointer mt-1 ${
                     paymentMode === 'ONLINE' ? 'bg-indigo-600 hover:bg-indigo-700' : 'bg-emerald-600 hover:bg-emerald-700'
                   }`}
                 >
@@ -2032,12 +2101,12 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
               </div>
 
               {passbookData && (
-                <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+                <div className="w-full sm:w-auto grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2">
                   <button
                     type="button"
                     onClick={() => handleClearCounterSection('passbook')}
                     disabled={clearingSection}
-                    className="px-3 py-1.5 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer disabled:opacity-50"
+                    className="px-3 py-2 sm:py-1.5 min-h-[44px] sm:min-h-0 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer disabled:opacity-50"
                     title="Clear ledger transactions for this student only"
                   >
                     {clearingSection ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Trash2 className="w-3.5 h-3.5" />}
@@ -2046,7 +2115,7 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
                   <button
                     type="button"
                     onClick={() => triggerPortalPrint()}
-                    className="px-3.5 py-1.5 bg-slate-800 hover:bg-slate-900 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all shadow-xs cursor-pointer"
+                    className="px-3.5 py-2 sm:py-1.5 min-h-[44px] sm:min-h-0 bg-slate-800 hover:bg-slate-900 text-white rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-all shadow-xs cursor-pointer"
                   >
                     <Printer className="w-3.5 h-3.5" />
                     <span>Print Passbook</span>
@@ -2477,9 +2546,9 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
         );
         return (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-3 sm:p-4">
-          <div className={`bg-white rounded-2xl border border-slate-200 shadow-2xl w-full ${
-            hasCashDetails ? 'max-w-3xl' : 'max-w-md'
-          } max-h-[92vh] flex flex-col overflow-hidden animate-in fade-in zoom-in-95 duration-150`}>
+          <div className={`bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-[calc(100vw-24px)] ${
+            hasCashDetails ? 'sm:max-w-3xl' : 'sm:max-w-md'
+          } max-h-[90dvh] flex flex-col overflow-hidden animate-in fade-in zoom-in-95 duration-150`}>
             <div className="px-4 py-3 border-b border-slate-100 flex items-center justify-between bg-emerald-600 text-white shrink-0">
               <div className="flex items-center gap-2">
                 <CheckCircle className="w-5 h-5" />

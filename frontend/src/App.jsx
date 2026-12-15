@@ -303,7 +303,7 @@ export function App() {
   const { title, subtitle } = getPageTitle();
 
   return (
-    <div className="flex min-h-screen bg-slate-50 text-slate-900 selection:bg-emerald-500 selection:text-white font-sans">
+    <div className="flex min-h-screen min-h-[100dvh] bg-slate-50 text-slate-900 selection:bg-emerald-500 selection:text-white font-sans">
       {/* Sidebar (Desktop Sticky + Mobile Drawer) */}
       <Sidebar
         activeTab={activeTab === 'campaign-detail' ? 'campaigns' : activeTab}
@@ -335,7 +335,7 @@ export function App() {
           onLogout={handleLogout}
         />
 
-        <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-7xl w-full mx-auto">
+        <main className="flex-1 p-3 sm:p-4 md:p-6 lg:p-8 max-w-7xl w-full mx-auto min-w-0">
           <ErrorBoundary key={activeTab}>
             {activeTab === 'dashboard' && <DashboardPage onNavigate={handleNavigate} />}
             {activeTab === 'inbox' && (

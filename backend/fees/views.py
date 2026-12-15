@@ -32,6 +32,8 @@ from .services import (
     post_journal_entry,
     get_or_create_student_receivable_account,
     calculate_annual_advance_discount,
+    is_annual_discount_open,
+    get_annual_quarters_summary,
     post_activity_fee_to_classes,
     get_cash_drawer_day_summary,
     record_cash_drawer_closing,
@@ -1492,18 +1494,36 @@ class OperatorStudentFeeSummaryView(APIView):
                 selected_activity_title = match_ev.get("title") or selected_activity_title
 
         # Quarter-specific calculations (NEVER mix Activity Fees into Tuition Total)
+        annual_fee_error = None
+        annual_quarters_data = []
         target_q = (quarter or "").upper()
         if target_q in ("ANNUAL", "ALL", "ALL_YEAR", "FULL_YEAR"):
-            tuition_due = sum(
-                (
-                    Decimal(str(it.get("annual_due", it.get("due", "0.00"))))
-                    for it in breakdown["quarters"]
-                    if it.get("status") != "PRE_PORTAL"
-                ),
-                Decimal("0.00"),
-            )
+            try:
+                annual_qs = get_annual_quarters_summary(
+                    student.id,
+                    academic_year=academic_year,
+                    as_of_date=as_of_date_obj,
+                    breakdown=breakdown,
+                    strict=True,
+                )
+                annual_quarters_data = [
+                    {
+                        "quarter": r["quarter"],
+                        "fee": str(r["fee"]),
+                        "paid": str(r["paid"]),
+                        "due": str(r["due"]),
+                        "penalty": str(r["penalty"]),
+                        "is_commenced": r["is_commenced"],
+                    }
+                    for r in annual_qs
+                ]
+                tuition_due = sum((r["due"] for r in annual_qs), Decimal("0.00"))
+                quarter_penalty = sum((r["penalty"] for r in annual_qs), Decimal("0.00"))
+            except ValueError as err:
+                annual_fee_error = str(err)
+                tuition_due = Decimal("0.00")
+                quarter_penalty = Decimal("0.00")
             quarter_base_due = tuition_due
-            quarter_penalty = breakdown["total_penalty"]
             quarter_payable = tuition_due + quarter_penalty
             quarter_name = "Annual Tuition (Q3 & Q4)"
             penalty_reason = breakdown["penalty_reason"]
@@ -1586,6 +1606,9 @@ class OperatorStudentFeeSummaryView(APIView):
             "grand_annual_payable": str(breakdown["grand_total_payable"]),
             "due_till_now_payable": str(breakdown["due_till_now"] + breakdown["total_penalty"]),
             "quarterly_breakdown": breakdown["quarters"],
+            "annual_quarters": annual_quarters_data,
+            "annual_fee_error": annual_fee_error,
+            "annual_discount_open": is_annual_discount_open(academic_year, as_of_date=as_of_date_obj),
             "total_billed": str(breakdown["total_billed"]),
             "total_paid": str(breakdown["total_paid"]),
             "overdue_quarters_count": breakdown["overdue_quarters_count"],
@@ -1701,6 +1724,8 @@ class OperatorSendCashPaymentOTPView(APIView):
                 "whatsapp_warning": whatsapp_err
             }, status=status.HTTP_201_CREATED)
 
+        except ValueError as val_err:
+            return Response({"error": str(val_err)}, status=status.HTTP_400_BAD_REQUEST)
         except Exception as e:
             logger.error(f"[Fee OTP Error] {e}", exc_info=True)
             return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
@@ -2277,8 +2302,16 @@ class AnnualAdvanceDiscountCalculationView(APIView):
     """
     def get(self, request, student_id):
         academic_year = request.query_params.get("academic_year", "2026-2027")
+        as_of_str = request.query_params.get("as_of_date")
+        as_of_obj = None
+        if as_of_str:
+            try:
+                from datetime import datetime
+                as_of_obj = datetime.strptime(str(as_of_str).strip()[:10], "%Y-%m-%d").date()
+            except Exception:
+                pass
         try:
-            data = calculate_annual_advance_discount(student_id, academic_year=academic_year)
+            data = calculate_annual_advance_discount(student_id, academic_year=academic_year, as_of_date=as_of_obj)
             return Response(data, status=status.HTTP_200_OK)
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)

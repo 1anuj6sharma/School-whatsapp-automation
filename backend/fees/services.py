@@ -631,7 +631,106 @@ def _extract_per_quarter_tagged_fees(student_ids, academic_year):
     return by_student
 
 
-def _allocate_payment_sequentially_detailed(breakdown, amount_dec, target_quarter="OTHER", waive_penalty=False):
+ANNUAL_DISCOUNT_WINDOW_START = (4, 1)  # 1 April
+ANNUAL_DISCOUNT_WINDOW_END = (5, 9)    # 9 May (inclusive)
+
+
+def is_annual_discount_open(academic_year="2026-2027", as_of_date=None):
+    """
+    Returns True iff `as_of_date` (IST / app date) falls within 1 April .. 9 May
+    of `academic_year`'s start year.
+    """
+    check_date = as_of_date or timezone.now().date()
+    try:
+        start_year = int(str(academic_year)[:4])
+    except (ValueError, TypeError):
+        return False
+    w_start = date(start_year, *ANNUAL_DISCOUNT_WINDOW_START)
+    w_end = date(start_year, *ANNUAL_DISCOUNT_WINDOW_END)
+    return w_start <= check_date <= w_end
+
+
+def get_annual_quarters_summary(student_id, academic_year="2026-2027", as_of_date=None, breakdown=None, strict=True):
+    """
+    Returns the 4 quarters (Q1..Q4) for Pay Annually using:
+      1) Edited student quarter fee (st.q1_fee..st.q4_fee)
+      2) Class FeeSlab fee
+      3) FEE_BILLING debit (if any)
+    Raises ValueError("Fee for Q_ not found, please set the fee slab") when strict=True
+    and a quarter has neither an edited fee nor a slab/billing fee.
+    """
+    bd = breakdown or get_student_quarterly_fee_breakdown(
+        student_id, academic_year=academic_year, as_of_date=as_of_date
+    )
+    student = Student.objects.filter(id=student_id).select_related("fee_class").first()
+    if not student:
+        raise ValueError(f"Student #{student_id} not found.")
+
+    slab_fee = None
+    if student.fee_class_id:
+        slab_fee = _get_class_to_slab_fee_map(academic_year).get(student.fee_class_id)
+
+    explicit_map = {
+        "Q1": getattr(student, "q1_fee", None),
+        "Q2": getattr(student, "q2_fee", None),
+        "Q3": getattr(student, "q3_fee", None),
+        "Q4": getattr(student, "q4_fee", None),
+    }
+
+    extra_tagged = _extract_per_quarter_tagged_fees([student_id], academic_year).get(student_id, {})
+    q_rows = []
+    for item in bd.get("quarters", []):
+        q_code = item.get("quarter")
+        exp_fee = explicit_map.get(q_code)
+        has_billing = JournalItem.objects.filter(
+            student_id=student_id,
+            account__code__startswith="1100",
+            journal_entry__academic_year=academic_year,
+            journal_entry__quarter=q_code,
+            journal_entry__reference_type="FEE_BILLING",
+        ).exists()
+
+        if exp_fee is not None:
+            q_fee = exp_fee
+        elif slab_fee is not None:
+            q_fee = slab_fee
+        elif has_billing:
+            q_fee = Decimal(str(item.get("annual_billed", item.get("billed", "0.00"))))
+        else:
+            if strict:
+                raise ValueError(f"Fee for {q_code} not found, please set the fee slab.")
+            q_fee = Decimal("0.00")
+
+        if item.get("status") == "PRE_PORTAL":
+            tagged_cr = JournalItem.objects.filter(
+                student_id=student_id,
+                account__code__startswith="1100",
+                journal_entry__academic_year=academic_year,
+                journal_entry__quarter=q_code,
+                journal_entry__reference_type__in=["CASH_RECEIPT", "BANK_RECEIPT", "ANNUAL_DISCOUNT"],
+            ).aggregate(total_cr=Sum("credit"))["total_cr"] or Decimal("0.00")
+            q_paid = min(q_fee, tagged_cr + extra_tagged.get(q_code, Decimal("0.00")))
+            q_rem = max(Decimal("0.00"), q_fee - q_paid)
+        elif not item.get("is_commenced", True):
+            q_rem = Decimal(str(item.get("annual_due", q_fee)))
+            q_paid = max(Decimal("0.00"), q_fee - q_rem)
+        else:
+            q_paid = Decimal(str(item.get("paid", "0.00")))
+            q_rem = Decimal(str(item.get("due", "0.00")))
+
+        q_pen = Decimal(str(item.get("penalty", "0.00")))
+        q_rows.append({
+            "quarter": q_code,
+            "fee": q_fee,
+            "paid": q_paid,
+            "due": q_rem,
+            "penalty": q_pen,
+            "is_commenced": item.get("is_commenced", True),
+        })
+    return q_rows
+
+
+def _allocate_payment_sequentially_detailed(breakdown, amount_dec, target_quarter="OTHER", waive_penalty=False, annual_quarters=None):
     """
     Allocates payment amount X strictly in quarter-wise Fee -> Penalty priority:
       - Specific quarter (Q1..Q4): Selected Quarter Fee -> Selected Quarter Penalty (never touches other quarters).
@@ -649,7 +748,12 @@ def _allocate_payment_sequentially_detailed(breakdown, amount_dec, target_quarte
     per_q_fee = {}
 
     quarters = breakdown.get("quarters", [])
-    if q_up in ("Q1", "Q2", "Q3", "Q4"):
+    is_annual_target = q_up in ("ANNUAL", "ALL", "ALL_YEAR", "FULL_YEAR")
+    is_single_q_target = q_up in ("Q1", "Q2", "Q3", "Q4")
+
+    if is_annual_target and annual_quarters:
+        target_items = annual_quarters
+    elif is_single_q_target:
         target_items = [it for it in quarters if it.get("quarter") == q_up]
     elif q_up in ("TILL_NOW", "CURRENT", "ACTIVE"):
         target_items = [
@@ -658,9 +762,6 @@ def _allocate_payment_sequentially_detailed(breakdown, amount_dec, target_quarte
         ]
     else:
         target_items = [it for it in quarters if it.get("status") != "PRE_PORTAL"]
-
-    is_annual_target = q_up in ("ANNUAL", "ALL", "ALL_YEAR", "FULL_YEAR")
-    is_single_q_target = q_up in ("Q1", "Q2", "Q3", "Q4")
 
     for q_item in target_items:
         if rem <= 0:
@@ -1561,6 +1662,20 @@ def generate_counter_payment_otp(
 
     act_obj = ActivityFee.objects.filter(id=activity_fee_id).first() if activity_fee_id else None
 
+    payment_date_obj = None
+    if payment_date:
+        try:
+            from datetime import datetime, date as dt_date
+            if isinstance(payment_date, dt_date):
+                payment_date_obj = payment_date
+            else:
+                payment_date_obj = datetime.strptime(str(payment_date).strip()[:10], "%Y-%m-%d").date()
+        except Exception:
+            pass
+
+    if is_annual_advance and not is_annual_discount_open(academic_year, as_of_date=payment_date_obj):
+        raise ValueError("10% Annual Advance Discount is only available from 1 April to 9 May of the academic session.")
+
     session = FeePaymentSession.objects.create(
         student=student,
         amount=amount_dec,
@@ -1688,30 +1803,34 @@ def verify_counter_payment_otp_and_commit(session_id, input_otp, operator_name="
             breakdown, session.quarter, waive_penalty=effective_waive
         )
 
-        if session.is_annual_advance and not effective_waive and late_penalty > 0:
-            expected_net_no_pen = max(Decimal("0.00"), (session.gross_amount or base_due) - (session.discount_amount or Decimal("0.00")))
-            if session.amount > expected_net_no_pen:
-                penalty_portion = min(session.amount - expected_net_no_pen, late_penalty)
-                receivable_portion = session.amount - penalty_portion
-            else:
-                penalty_portion = Decimal("0.00")
-                receivable_portion = session.amount
-            per_q_pen_map = {}
-            per_q_fee_map = {}
-        else:
+        if session.is_annual_advance:
+            if not is_annual_discount_open(session.academic_year, as_of_date=effective_date_obj):
+                raise ValueError("10% Annual Advance Discount is only available from 1 April to 9 May of the academic session.")
+            annual_qs = get_annual_quarters_summary(
+                student.id, academic_year=session.academic_year, as_of_date=effective_date_obj, breakdown=breakdown, strict=True
+            )
+            total_credit_target = session.amount + (session.discount_amount or Decimal("0.00"))
             receivable_portion, penalty_portion, per_q_pen_map, per_q_fee_map = _allocate_payment_sequentially_detailed(
-                breakdown, session.amount, target_quarter=session.quarter, waive_penalty=effective_waive
+                breakdown, total_credit_target, target_quarter="ANNUAL", waive_penalty=effective_waive, annual_quarters=annual_qs
+            )
+        else:
+            annual_qs = None
+            if str(session.quarter or "").upper() in ("ANNUAL", "ALL", "ALL_YEAR", "FULL_YEAR"):
+                annual_qs = get_annual_quarters_summary(
+                    student.id, academic_year=session.academic_year, as_of_date=effective_date_obj, breakdown=breakdown, strict=True
+                )
+            receivable_portion, penalty_portion, per_q_pen_map, per_q_fee_map = _allocate_payment_sequentially_detailed(
+                breakdown, session.amount, target_quarter=session.quarter, waive_penalty=effective_waive, annual_quarters=annual_qs
             )
 
         discount_acc = accounts.get("4090")
         has_discount = session.is_annual_advance and session.discount_amount > Decimal("0.00") and discount_acc
 
         if has_discount:
-            total_rec_credit = receivable_portion + session.discount_amount
             items = [
                 {"account": asset_acc, "student": None, "debit": session.amount, "credit": Decimal("0.00")},
                 {"account": discount_acc, "student": student, "debit": session.discount_amount, "credit": Decimal("0.00")},
-                {"account": student_rec_acc, "student": student, "debit": Decimal("0.00"), "credit": total_rec_credit},
+                {"account": student_rec_acc, "student": student, "debit": Decimal("0.00"), "credit": receivable_portion},
             ]
             narration = (
                 f"Annual Advance Payment ({mode_label}, 10% Discount ₹{session.discount_amount}) verified via OTP for "
@@ -1925,6 +2044,9 @@ def record_offline_direct_payment(
             receipt_number=receipt_number
         )
 
+        if is_annual_advance and not is_annual_discount_open(academic_year, as_of_date=date_obj):
+            raise ValueError("10% Annual Advance Discount is only available from 1 April to 9 May of the academic session.")
+
         session = FeePaymentSession.objects.create(
             student=student,
             amount=amount_dec,
@@ -1952,13 +2074,13 @@ def record_offline_direct_payment(
 
 # ─── PHASE 2: Extracurricular Activities & Annual Discount Services ────────────
 
-def calculate_annual_advance_discount(student_id, academic_year="2026-2027"):
+def calculate_annual_advance_discount(student_id, academic_year="2026-2027", as_of_date=None):
     """
     Calculates upfront 10% annual advance payment discount for a student:
-    - Uses active academic-year tuition breakdown (respecting 2026-2027 Oct/Q3 start
-      for Q3+Q4, or full Q1-Q4 for standard years).
-    - 10% discount = round(remaining_tuition * 0.10, 2).
-    - Net payable = remaining_tuition - discount_amount.
+    - Sums all 4 quarters (Q1..Q4) from edited student quarter fee or class FeeSlab.
+    - Blocks with ValueError if any quarter has neither an edited fee nor a slab fee.
+    - 10% discount applies ONLY to remaining unpaid tuition and ONLY when
+      is_annual_discount_open(academic_year, as_of_date) is True.
     """
     student = Student.objects.filter(id=student_id).select_related("fee_class").first()
     if not student:
@@ -1968,21 +2090,20 @@ def calculate_annual_advance_discount(student_id, academic_year="2026-2027"):
     if student.fee_class_id:
         quarterly_slab_fee = _get_class_to_slab_fee_map(academic_year).get(student.fee_class_id, Decimal("0.00"))
 
-    breakdown = get_student_quarterly_fee_breakdown(student.id, academic_year=academic_year)
-    total_billed = breakdown.get("total_billed", Decimal("0.00"))
-    already_paid = breakdown.get("total_paid", Decimal("0.00"))
+    breakdown = get_student_quarterly_fee_breakdown(student.id, academic_year=academic_year, as_of_date=as_of_date)
+    q_rows = get_annual_quarters_summary(
+        student.id, academic_year=academic_year, as_of_date=as_of_date, breakdown=breakdown, strict=True
+    )
 
-    base_year = int(academic_year[:4]) if academic_year and academic_year[:4].isdigit() else 2026
-    is_transition_year = (academic_year == "2026-2027" or base_year == 2026)
-    annual_tuition = total_billed if total_billed > 0 else (quarterly_slab_fee * Decimal("2.00" if is_transition_year else "4.00"))
+    annual_tuition = sum((r["fee"] for r in q_rows), Decimal("0.00"))
+    already_paid = sum((r["paid"] for r in q_rows), Decimal("0.00"))
+    remaining_tuition = sum((r["due"] for r in q_rows), Decimal("0.00"))
+    total_penalty = sum((r["penalty"] for r in q_rows), Decimal("0.00"))
 
-    # Remaining tuition subject to advance payment (strictly Tuition, excluding Activity Fees)
-    remaining_tuition = max(Decimal("0.00"), annual_tuition - already_paid)
-    discount_pct = Decimal("10.00")
-    discount_amount = (remaining_tuition * Decimal("0.10")).quantize(Decimal("0.01"))
+    window_open = is_annual_discount_open(academic_year, as_of_date=as_of_date)
+    discount_pct = Decimal("10.00") if window_open else Decimal("0.00")
+    discount_amount = (remaining_tuition * Decimal("0.10")).quantize(Decimal("0.01")) if window_open else Decimal("0.00")
     net_payable = max(Decimal("0.00"), remaining_tuition - discount_amount)
-
-    total_penalty = breakdown.get("total_penalty", Decimal("0.00"))
 
     return {
         "student_id": student.id,
@@ -2000,6 +2121,18 @@ def calculate_annual_advance_discount(student_id, academic_year="2026-2027"):
         "net_payable": net_payable,
         "total_penalty": total_penalty,
         "grand_total_with_penalty": net_payable + total_penalty,
+        "discount_window_open": window_open,
+        "quarters": [
+            {
+                "quarter": r["quarter"],
+                "fee": str(r["fee"]),
+                "paid": str(r["paid"]),
+                "due": str(r["due"]),
+                "penalty": str(r["penalty"]),
+                "is_commenced": r["is_commenced"],
+            }
+            for r in q_rows
+        ],
     }
 
 

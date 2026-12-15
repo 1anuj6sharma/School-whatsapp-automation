@@ -455,7 +455,8 @@ def _extract_per_quarter_paid_penalties(student_ids, academic_year):
     return by_student
 
 
-def _get_late_paid_quarters_by_student(student_ids, academic_year, cutoff_by_quarter, as_of_date, paid_penalties_by_student=None):
+def _get_late_paid_quarters_by_student(student_ids, academic_year, cutoff_by_quarter, as_of_date, paid_penalties_by_student=None, exclude_waived=False):
+    import re
     late_paid = {student_id: set() for student_id in student_ids}
     quarter_codes = list(cutoff_by_quarter)
     if not student_ids or not quarter_codes:
@@ -466,22 +467,36 @@ def _get_late_paid_quarters_by_student(student_ids, academic_year, cutoff_by_qua
         account__code__startswith="1100",
         credit__gt=0,
         journal_entry__academic_year=academic_year,
-        journal_entry__quarter__in=quarter_codes,
         journal_entry__reference_type__in=["CASH_RECEIPT", "BANK_RECEIPT", "ANNUAL_DISCOUNT"],
         journal_entry__date__lte=as_of_date,
-    ).values_list("student_id", "journal_entry__quarter", "journal_entry__date").distinct()
-    for student_id, paid_quarter, paid_date in payment_rows:
-        cutoff = cutoff_by_quarter.get(paid_quarter)
-        if cutoff and paid_date > cutoff:
-            late_paid[student_id].add(paid_quarter)
+    ).values_list("student_id", "journal_entry__quarter", "journal_entry__date", "journal_entry__narration").distinct()
+    for student_id, paid_quarter, paid_date, narration in payment_rows:
+        narr_str = narration or ""
+        if exclude_waived and "[Late Fee Waived" in narr_str:
+            continue
+        touched_quarters = set()
+        if paid_quarter in cutoff_by_quarter:
+            touched_quarters.add(paid_quarter)
+        m = re.search(r"\[FEE:([^\]]+)\]", narr_str)
+        if m:
+            for part in m.group(1).split(","):
+                if "=" in part:
+                    qk = part.split("=", 1)[0].strip().upper()
+                    if qk in cutoff_by_quarter:
+                        touched_quarters.add(qk)
+        for qk in touched_quarters:
+            cutoff = cutoff_by_quarter.get(qk)
+            if cutoff and paid_date > cutoff:
+                late_paid[student_id].add(qk)
 
-    paid_penalties = paid_penalties_by_student
-    if paid_penalties is None:
-        paid_penalties = _extract_per_quarter_paid_penalties(student_ids, academic_year)
-    for student_id, info in paid_penalties.items():
-        for quarter, amount in info.get("by_q", {}).items():
-            if amount > 0 and student_id in late_paid:
-                late_paid[student_id].add(quarter)
+    if not exclude_waived:
+        paid_penalties = paid_penalties_by_student
+        if paid_penalties is None:
+            paid_penalties = _extract_per_quarter_paid_penalties(student_ids, academic_year)
+        for student_id, info in paid_penalties.items():
+            for quarter, amount in info.get("by_q", {}).items():
+                if amount > 0 and student_id in late_paid:
+                    late_paid[student_id].add(quarter)
     return late_paid
 
 
@@ -636,15 +651,26 @@ def _allocate_payment_sequentially_detailed(breakdown, amount_dec, target_quarte
     quarters = breakdown.get("quarters", [])
     if q_up in ("Q1", "Q2", "Q3", "Q4"):
         target_items = [it for it in quarters if it.get("quarter") == q_up]
+    elif q_up in ("TILL_NOW", "CURRENT", "ACTIVE"):
+        target_items = [
+            it for it in quarters
+            if it.get("status") != "PRE_PORTAL" and it.get("is_commenced", True)
+        ]
     else:
         target_items = [it for it in quarters if it.get("status") != "PRE_PORTAL"]
+
+    is_annual_target = q_up in ("ANNUAL", "ALL", "ALL_YEAR", "FULL_YEAR")
+    is_single_q_target = q_up in ("Q1", "Q2", "Q3", "Q4")
 
     for q_item in target_items:
         if rem <= 0:
             break
         q_code = q_item.get("quarter")
         q_pen = Decimal("0.00") if waive_penalty else Decimal(str(q_item.get("penalty", "0.00")))
-        q_due = Decimal(str(q_item.get("due", "0.00")))
+        if is_annual_target or (is_single_q_target and not q_item.get("is_commenced", True)):
+            q_due = Decimal(str(q_item.get("annual_due", q_item.get("due", "0.00"))))
+        else:
+            q_due = Decimal(str(q_item.get("due", "0.00")))
 
         if rem > 0 and q_due > 0:
             take_fee = min(rem, q_due)
@@ -777,12 +803,11 @@ def get_student_quarterly_fee_breakdown(student_id, academic_year="2026-2027", a
         ).aggregate(total_dr=Sum('debit'))
         dr = billed_aggs['total_dr']
 
+        full_q_billed = explicit_q_fee if explicit_q_fee is not None else (dr if dr is not None else quarterly_slab_fee)
         if not is_commenced:
             billed_amt = Decimal("0.00")
-        elif explicit_q_fee is not None:
-            billed_amt = explicit_q_fee
         else:
-            billed_amt = dr if dr is not None else quarterly_slab_fee
+            billed_amt = full_q_billed
         total_billed += billed_amt
 
         # Check receipts specifically tagged to this quarter
@@ -803,6 +828,8 @@ def get_student_quarterly_fee_breakdown(student_id, academic_year="2026-2027", a
             "start_date": cfg["start_date"],
             "is_commenced": is_commenced,
             "billed": billed_amt,
+            "annual_billed": full_q_billed,
+            "annual_due": Decimal("0.00"),
             "tagged_paid": tagged_paid,
             "paid": Decimal("0.00"),
             "due": Decimal("0.00"),
@@ -818,6 +845,7 @@ def get_student_quarterly_fee_breakdown(student_id, academic_year="2026-2027", a
 
     # Double-Entry Tuition Payment Allocation (FIFO across active tuition quarters)
     allocated_from_tag = {}
+    reserved_future_tagged = Decimal("0.00")
     for item in quarters_data:
         if item.get("status") == "PRE_PORTAL":
             continue
@@ -825,9 +853,19 @@ def get_student_quarterly_fee_breakdown(student_id, academic_year="2026-2027", a
         billed = item["billed"]
         tagged = item.get("tagged_paid", Decimal("0.00")) + extra_tagged_fees.get(q, Decimal("0.00"))
         allocated_from_tag[q] = min(billed, tagged)
+        if not item.get("is_commenced", True):
+            reserved_future_tagged += min(item.get("annual_billed", Decimal("0.00")), tagged)
 
-    unallocated_pool = max(Decimal("0.00"), total_student_credits - sum(allocated_from_tag.values()))
+    unallocated_pool = max(
+        Decimal("0.00"),
+        total_student_credits - sum(allocated_from_tag.values()) - reserved_future_tagged,
+    )
     total_due_till_now = Decimal("0.00")
+
+    cutoff_by_q = {item["quarter"]: item["cutoff"] for item in quarters_data if item.get("cutoff")}
+    late_unwaived_quarters = _get_late_paid_quarters_by_student(
+        [student_id], academic_year, cutoff_by_q, check_date, exclude_waived=True
+    ).get(student_id, set())
 
     for item in quarters_data:
         if item.get("status") == "PRE_PORTAL":
@@ -844,13 +882,19 @@ def get_student_quarterly_fee_breakdown(student_id, academic_year="2026-2027", a
         due_for_q = max(Decimal("0.00"), billed - paid_for_q)
         item["paid"] = paid_for_q
         item["due"] = due_for_q
+        if not item.get("is_commenced", True):
+            tagged_f = item.get("tagged_paid", Decimal("0.00")) + extra_tagged_fees.get(q, Decimal("0.00"))
+            ann_b = item.get("annual_billed", Decimal("0.00"))
+            item["annual_due"] = max(Decimal("0.00"), ann_b - min(ann_b, tagged_f))
+        else:
+            item["annual_due"] = due_for_q
         total_paid += paid_for_q
         total_base_due += due_for_q
 
         if item.get("is_commenced", False):
             total_due_till_now += due_for_q
 
-        if due_for_q > 0 and check_date > item["cutoff"]:
+        if (due_for_q > 0 or (billed > 0 and q in late_unwaived_quarters)) and check_date > item["cutoff"]:
             item["is_overdue"] = True
 
     # Activity & Event Fees (Kept 100% SEPARATE from Tuition totals)
@@ -861,20 +905,21 @@ def get_student_quarterly_fee_breakdown(student_id, academic_year="2026-2027", a
         student_id, academic_year, quarters_data, check_date
     )
     overdue_items = [item for item in quarters_data if item["is_overdue"]]
-    overdue_count = len(overdue_items)
-    total_penalty = sum(penalty_by_quarter.values(), Decimal("0.00"))
-    penalty_reasons = []
     for item in overdue_items:
         quarter = item["quarter"]
         item["penalty"] = penalty_by_quarter.get(quarter, Decimal("0.00"))
         item["penalty_reason"] = reason_by_quarter.get(quarter, "")
-        if item["penalty_reason"]:
-            penalty_reasons.append(item["penalty_reason"])
 
+    total_penalty = sum(penalty_by_quarter.values(), Decimal("0.00"))
+    penalty_reasons = [
+        item["penalty_reason"] for item in overdue_items if item.get("penalty_reason")
+    ]
     total_penalty, penalty_reasons = _apply_already_paid_penalties(
         student_id, academic_year, quarters_data, total_penalty, penalty_reasons
     )
 
+    # Clear is_overdue if both tuition due and remaining penalty are 0
+    overdue_count = 0
     for item in quarters_data:
         if item.get("status") == "PRE_PORTAL":
             item["total_with_penalty"] = Decimal("0.00")
@@ -882,14 +927,18 @@ def get_student_quarterly_fee_breakdown(student_id, academic_year="2026-2027", a
             if "start_date" in item:
                 del item["start_date"]
             continue
+        if item["due"] <= 0 and item["penalty"] <= 0:
+            item["is_overdue"] = False
+        if item["is_overdue"]:
+            overdue_count += 1
         item["total_with_penalty"] = item["due"] + item["penalty"]
         if not item.get("is_commenced", True):
             item["status"] = "NOT_STARTED"
         elif item["billed"] <= 0:
             item["status"] = "NOT_BILLED"
-        elif item["due"] <= 0:
+        elif item["due"] <= 0 and item["penalty"] <= 0:
             item["status"] = "PAID"
-        elif item["is_overdue"]:
+        elif item["is_overdue"] or item["penalty"] > 0:
             item["status"] = "OVERDUE"
         elif item["paid"] > 0:
             item["status"] = "PARTIAL"

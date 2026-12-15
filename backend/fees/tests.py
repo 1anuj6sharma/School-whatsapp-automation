@@ -787,3 +787,130 @@ class ComplexSchoolFeeFlowTests(TestCase):
             )
         self.assertEqual(v2.status_code, 200)
         self.assertIsNone(v2.data["cash_denominations"])
+
+    def test_q3_tuition_cleared_leaves_penalty_overdue_until_paid(self):
+        st = FeeStudent.objects.create(
+            student_name="Q3 PENALTY ONLY",
+            whatsapp_number="919800000018",
+            fee_class=self.cls_1a,
+            q3_fee=Decimal("1800.00"),
+            q4_fee=Decimal("1800.00"),
+            total_fee=Decimal("3600.00"),
+        )
+        # 1. Pay 1800 on Dec 15 (after Nov 10 cutoff): Q3 tuition = 0, Q3 penalty = 100 still due, NOT PAID
+        record_offline_direct_payment(
+            student_id=st.id,
+            amount=Decimal("1800.00"),
+            quarter="Q3",
+            academic_year="2026-2027",
+            payment_date=date(2026, 12, 15),
+            payment_mode="CASH",
+            waive_penalty=False,
+        )
+        bd1 = get_student_quarterly_fee_breakdown(
+            st.id, academic_year="2026-2027", as_of_date=date(2026, 12, 15)
+        )
+        q3_1 = next(q for q in bd1["quarters"] if q["quarter"] == "Q3")
+        self.assertEqual(q3_1["due"], Decimal("0.00"))
+        self.assertEqual(q3_1["penalty"], Decimal("100.00"))
+        self.assertEqual(q3_1["status"], "OVERDUE")
+
+        # 2. Second partial payment of 50 -> Q3 penalty left 50
+        record_offline_direct_payment(
+            student_id=st.id,
+            amount=Decimal("50.00"),
+            quarter="Q3",
+            academic_year="2026-2027",
+            payment_date=date(2026, 12, 15),
+            payment_mode="CASH",
+            waive_penalty=False,
+        )
+        bd2 = get_student_quarterly_fee_breakdown(
+            st.id, academic_year="2026-2027", as_of_date=date(2026, 12, 15)
+        )
+        q3_2 = next(q for q in bd2["quarters"] if q["quarter"] == "Q3")
+        self.assertEqual(q3_2["penalty"], Decimal("50.00"))
+        self.assertEqual(q3_2["status"], "OVERDUE")
+
+        # 3. Final 50 -> Q3 penalty = 0, status = PAID
+        record_offline_direct_payment(
+            student_id=st.id,
+            amount=Decimal("50.00"),
+            quarter="Q3",
+            academic_year="2026-2027",
+            payment_date=date(2026, 12, 15),
+            payment_mode="CASH",
+            waive_penalty=False,
+        )
+        bd3 = get_student_quarterly_fee_breakdown(
+            st.id, academic_year="2026-2027", as_of_date=date(2026, 12, 15)
+        )
+        q3_3 = next(q for q in bd3["quarters"] if q["quarter"] == "Q3")
+        self.assertEqual(q3_3["due"], Decimal("0.00"))
+        self.assertEqual(q3_3["penalty"], Decimal("0.00"))
+        self.assertEqual(q3_3["status"], "PAID")
+
+    def test_pay_annually_carries_extra_to_q4_and_returns_payment_allocation(self):
+        st = FeeStudent.objects.create(
+            student_name="ANNUAL PAYER",
+            whatsapp_number="919800000019",
+            fee_class=self.cls_1a,
+            q3_fee=Decimal("1800.00"),
+            q4_fee=Decimal("1800.00"),
+            total_fee=Decimal("3600.00"),
+        )
+        # Before Jan 1: ANNUAL summary must include Q3 (1800) + Q4 (1800) = 3600 + 100 Q3 penalty = 3700
+        with patch("django.utils.timezone.now") as mock_now:
+            mock_now.return_value.date.return_value = date(2026, 12, 15)
+            sum_resp = self.client.get(
+                f"/api/fees/operator/student-summary/{st.id}?quarter=ANNUAL&academic_year=2026-2027"
+            )
+            self.assertEqual(sum_resp.status_code, 200)
+            self.assertEqual(Decimal(sum_resp.data["quarter_base_due"]), Decimal("3600.00"))
+            self.assertEqual(Decimal(sum_resp.data["total_payable_now"]), Decimal("3700.00"))
+            q4_row = next(q for q in sum_resp.data["quarterly_breakdown"] if q["quarter"] == "Q4")
+            self.assertEqual(Decimal(q4_row["billed"]), Decimal("0.00"))
+            self.assertEqual(q4_row["status"], "NOT_STARTED")
+
+        # Pay 2500 via ANNUAL -> Q3 Tuition 1800 + Q3 Penalty 100 + Q4 Tuition 600
+        with patch("api.services.whatsapp_service.whatsapp_service.send_template_message") as mock_wa:
+            mock_wa.return_value = {"success": True, "message_id": "wamid.ann1"}
+            s_resp = self.client.post(
+                "/api/fees/operator/send-otp/",
+                {
+                    "student_id": st.id,
+                    "amount": "2500",
+                    "quarter": "ANNUAL",
+                    "academic_year": "2026-2027",
+                    "payment_mode": "CASH",
+                    "payment_date": "2026-12-15",
+                },
+                format="json",
+            )
+            from .models import FeePaymentSession
+            sess = FeePaymentSession.objects.get(session_id=s_resp.data["session_id"])
+            v_resp = self.client.post(
+                "/api/fees/operator/verify-otp/",
+                {
+                    "session_id": str(sess.session_id),
+                    "otp_code": sess.otp_code,
+                    "receipt_number": "RCP-ANN-01",
+                    "payment_mode": "CASH",
+                    "payment_date": "2026-12-15",
+                },
+                format="json",
+            )
+        self.assertEqual(v_resp.status_code, 200)
+        alloc = {r["label"]: Decimal(r["amount"]) for r in v_resp.data["payment_allocation"]}
+        self.assertEqual(alloc["Q3 Tuition"], Decimal("1800.00"))
+        self.assertEqual(alloc["Q3 Late Penalty"], Decimal("100.00"))
+        self.assertEqual(alloc["Q4 Tuition"], Decimal("600.00"))
+
+        # Check remaining ANNUAL due on Dec 15 is 1200, and when Q4 starts on Jan 1, Q4 due is 1200 (PARTIAL)
+        bd_jan = get_student_quarterly_fee_breakdown(
+            st.id, academic_year="2026-2027", as_of_date=date(2027, 1, 1)
+        )
+        q4_jan = next(q for q in bd_jan["quarters"] if q["quarter"] == "Q4")
+        self.assertEqual(q4_jan["paid"], Decimal("600.00"))
+        self.assertEqual(q4_jan["due"], Decimal("1200.00"))
+        self.assertEqual(q4_jan["status"], "PARTIAL")

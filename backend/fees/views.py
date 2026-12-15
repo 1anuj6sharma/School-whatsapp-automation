@@ -1493,8 +1493,15 @@ class OperatorStudentFeeSummaryView(APIView):
 
         # Quarter-specific calculations (NEVER mix Activity Fees into Tuition Total)
         target_q = (quarter or "").upper()
-        if target_q in ("ANNUAL", "ALL", "FULL_YEAR"):
-            tuition_due = breakdown["total_base_due"]
+        if target_q in ("ANNUAL", "ALL", "ALL_YEAR", "FULL_YEAR"):
+            tuition_due = sum(
+                (
+                    Decimal(str(it.get("annual_due", it.get("due", "0.00"))))
+                    for it in breakdown["quarters"]
+                    if it.get("status") != "PRE_PORTAL"
+                ),
+                Decimal("0.00"),
+            )
             quarter_base_due = tuition_due
             quarter_penalty = breakdown["total_penalty"]
             quarter_payable = tuition_due + quarter_penalty
@@ -1838,6 +1845,39 @@ class OperatorVerifyPaymentOTPView(APIView):
             except Exception as rc_err:
                 logger.warning(f"[Fee Receipt] Receipt WhatsApp confirmation note: {rc_err}")
 
+            # Extract per-quarter Payment Allocation from the saved journal narration
+            payment_allocation = []
+            if session.journal_entry and session.journal_entry.narration:
+                import re
+                narr_txt = session.journal_entry.narration
+                fee_alloc_map = {}
+                pen_alloc_map = {}
+                fm = re.search(r"\[FEE:([^\]]+)\]", narr_txt)
+                if fm:
+                    for part in fm.group(1).split(","):
+                        if "=" in part:
+                            qk, qv = part.split("=", 1)
+                            try:
+                                fee_alloc_map[qk.strip().upper()] = Decimal(qv.strip())
+                            except Exception:
+                                pass
+                pm = re.search(r"\[PEN:([^\]]+)\]", narr_txt)
+                if pm:
+                    for part in pm.group(1).split(","):
+                        if "=" in part:
+                            qk, qv = part.split("=", 1)
+                            try:
+                                pen_alloc_map[qk.strip().upper()] = Decimal(qv.strip())
+                            except Exception:
+                                pass
+                for qk in ("Q1", "Q2", "Q3", "Q4"):
+                    fv = fee_alloc_map.get(qk, Decimal("0.00"))
+                    pv = pen_alloc_map.get(qk, Decimal("0.00"))
+                    if fv > 0:
+                        payment_allocation.append({"quarter": qk, "label": f"{qk} Tuition", "amount": str(fv)})
+                    if pv > 0:
+                        payment_allocation.append({"quarter": qk, "label": f"{qk} Late Penalty", "amount": str(pv)})
+
             cls_str = f"{student.fee_class.name} ({student.fee_class.section})" if (student.fee_class and student.fee_class.section) else (student.fee_class.name if student.fee_class else "General")
             return Response({
                 "message": "Payment verified and recorded in Double-Entry Ledger successfully!",
@@ -1854,6 +1894,8 @@ class OperatorVerifyPaymentOTPView(APIView):
                 "discount_amount": str(session.discount_amount or Decimal("0.00")),
                 "base_due": str(remaining_bal),
                 "late_penalty": str(late_penalty),
+                "remaining_penalty_balance": str(late_penalty),
+                "payment_allocation": payment_allocation,
                 "activity_due": str(act_due),
                 "tuition_balance": str(tuition_with_penalty_balance),
                 "new_due_balance": str(total_due_with_late_fees),

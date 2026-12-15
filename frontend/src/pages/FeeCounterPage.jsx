@@ -97,6 +97,48 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
     (cashTotalReceived === payableAmountNum || changeRemaining === 0)
   );
 
+  // Live quarter-by-quarter split preview for Options 1–6 (Q1..Q4, TILL_NOW, ANNUAL)
+  const livePaymentSplitText = (() => {
+    const qUp = String(selectedQuarter || '').toUpperCase();
+    if (!feeSummary?.quarterly_breakdown || payableAmountNum <= 0) return '';
+    if (!['Q1', 'Q2', 'Q3', 'Q4', 'TILL_NOW', 'ANNUAL', 'ALL', 'ALL_YEAR', 'FULL_YEAR'].includes(qUp)) {
+      return '';
+    }
+    const quarters = feeSummary.quarterly_breakdown;
+    let targetItems = [];
+    if (['Q1', 'Q2', 'Q3', 'Q4'].includes(qUp)) {
+      targetItems = quarters.filter((it) => it.quarter === qUp);
+    } else if (qUp === 'TILL_NOW') {
+      targetItems = quarters.filter((it) => it.status !== 'PRE_PORTAL' && it.is_commenced !== false);
+    } else {
+      targetItems = quarters.filter((it) => it.status !== 'PRE_PORTAL');
+    }
+    const isAnnualTarget = ['ANNUAL', 'ALL', 'ALL_YEAR', 'FULL_YEAR'].includes(qUp);
+    const isSingleQTarget = ['Q1', 'Q2', 'Q3', 'Q4'].includes(qUp);
+
+    let rem = payableAmountNum;
+    const parts = [];
+    for (const qItem of targetItems) {
+      if (rem <= 0) break;
+      const qDueRaw =
+        isAnnualTarget || (isSingleQTarget && qItem.is_commenced === false)
+          ? (qItem.annual_due !== undefined ? qItem.annual_due : qItem.due)
+          : qItem.due;
+      const qDue = Math.max(0, Number(qDueRaw || 0));
+      const qPen = waiveLatePenalty ? 0 : Math.max(0, Number(qItem.penalty || 0));
+      const takeFee = Math.min(rem, qDue);
+      rem = Math.round((rem - takeFee) * 100) / 100;
+      const takePen = Math.min(rem, qPen);
+      rem = Math.round((rem - takePen) * 100) / 100;
+
+      const sub = [];
+      if (takeFee > 0) sub.push(`Tuition ₹${takeFee.toLocaleString('en-IN')}`);
+      if (takePen > 0) sub.push(`Penalty ₹${takePen.toLocaleString('en-IN')}`);
+      if (sub.length > 0) parts.push(`${qItem.quarter}: ${sub.join(' + ')}`);
+    }
+    return parts.join(' • ');
+  })();
+
   // Phase 2: 10% Upfront Annual Advance Payment Discount
   const [applyAnnualDiscount, setApplyAnnualDiscount] = useState(false);
   const [annualDiscountInfo, setAnnualDiscountInfo] = useState(null);
@@ -1509,6 +1551,11 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
                     </div>
                   </div>
                 </div>
+                {livePaymentSplitText && (
+                  <p className="text-[11px] font-medium text-emerald-800 bg-white/80 border border-emerald-200/80 rounded-lg px-2.5 py-1 tabular-nums">
+                    {livePaymentSplitText}
+                  </p>
+                )}
 
                 {/* Specific Event Selector when collecting Activity Fees */}
                 {selectedQuarter === 'ACTIVITY' && (feeSummary?.activity_fees?.items?.length || 0) > 0 && (
@@ -2512,6 +2559,25 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
                     <span className="text-slate-500">Tuition Balance Due:</span>
                     <span className="font-bold font-mono text-slate-900">₹{tuitionBal.toLocaleString('en-IN')}</span>
                   </div>
+                  {Array.isArray(verifiedReceipt.payment_allocation) && verifiedReceipt.payment_allocation.length > 0 && (
+                    <div className="pt-1.5 mt-1 border-t border-slate-200 space-y-1 text-[11px]">
+                      <div className="text-[10px] font-bold uppercase tracking-wider text-slate-600">
+                        Payment Allocation
+                      </div>
+                      {verifiedReceipt.payment_allocation.map((row, idx) => (
+                        <div key={idx} className="flex justify-between text-slate-700">
+                          <span>{row.label}</span>
+                          <span className="font-mono font-semibold text-slate-900">₹{Number(row.amount || 0).toLocaleString('en-IN')}</span>
+                        </div>
+                      ))}
+                      <div className="flex justify-between text-slate-600 pt-0.5 border-t border-dotted border-slate-200">
+                        <span>Late Penalty Balance:</span>
+                        <span className="font-mono font-semibold text-slate-900">
+                          ₹{Number(verifiedReceipt.remaining_penalty_balance ?? verifiedReceipt.late_penalty ?? 0).toLocaleString('en-IN')}
+                        </span>
+                      </div>
+                    </div>
+                  )}
                   {Number(verifiedReceipt.activity_due || 0) > 0 && (
                     <div className="flex justify-between text-[11px] text-purple-800">
                       <span className="font-semibold">Activity Fee Due (Separate):</span>
@@ -2846,6 +2912,23 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
                 <span>Tuition Balance Due</span>
                 <span className="font-mono font-bold text-black">₹{tuitionBal.toLocaleString('en-IN')}</span>
               </div>
+              {Array.isArray(verifiedReceipt.payment_allocation) && verifiedReceipt.payment_allocation.length > 0 && (
+                <div className="pt-1 mt-1 border-t border-dotted border-slate-300 space-y-0.5 text-[9px]">
+                  <div className="font-bold uppercase tracking-wider text-slate-700">Payment Allocation</div>
+                  {verifiedReceipt.payment_allocation.map((row, idx) => (
+                    <div key={idx} className="flex justify-between text-slate-700">
+                      <span>{row.label}</span>
+                      <span className="font-mono font-semibold text-black">₹{Number(row.amount || 0).toLocaleString('en-IN')}</span>
+                    </div>
+                  ))}
+                  <div className="flex justify-between text-slate-700 pt-0.5 border-t border-dotted border-slate-200">
+                    <span>Late Penalty Balance</span>
+                    <span className="font-mono font-semibold text-black">
+                      ₹{Number(verifiedReceipt.remaining_penalty_balance ?? verifiedReceipt.late_penalty ?? 0).toLocaleString('en-IN')}
+                    </span>
+                  </div>
+                </div>
+              )}
               {Number(verifiedReceipt.activity_due || 0) > 0 && (
                 <div className="flex justify-between text-[10px] text-slate-700">
                   <span>Activity Fee Due</span>

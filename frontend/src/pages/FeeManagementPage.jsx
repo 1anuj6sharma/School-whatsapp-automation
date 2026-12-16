@@ -2469,25 +2469,17 @@ export function FeeManagementPage({
                     </code>
                     ,{" "}
                     <code className="font-mono font-bold text-[10px]">
-                      quarter 1 fee
-                    </code>
-                    ,{" "}
+                      quarter 1..4 fee
+                    </code>{" "}
+                    — or upload your school{" "}
                     <code className="font-mono font-bold text-[10px]">
-                      quarter 2 fee
-                    </code>
-                    ,{" "}
+                      OutStandings
+                    </code>{" "}
+                    Excel sheet directly (
                     <code className="font-mono font-bold text-[10px]">
-                      quarter 3 fee
+                      Reg I.d, Student Name, Class, Father Name, Applied, Received, Balance, Open.Bal, Mobile
                     </code>
-                    ,{" "}
-                    <code className="font-mono font-bold text-[10px]">
-                      quarter 4 fee
-                    </code>
-                    ,{" "}
-                    <code className="font-mono font-bold text-[10px]">
-                      Total fee
-                    </code>
-                    .
+                    ).
                   </p>
                 </div>
                 <button

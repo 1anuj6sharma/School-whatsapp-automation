@@ -523,6 +523,15 @@ def _calculate_quarter_late_penalties(
             paid_penalties_by_student=paid_penalties_by_student,
         ).get(student_id, set())
 
+    try:
+        session_start_year = int(str(academic_year)[:4])
+    except (ValueError, TypeError):
+        session_start_year = 2026
+
+    # Keep late fee flat ₹100 per overdue quarter during 2026-2027 (before 1 April 2027);
+    # enable carried-forward ₹500 prior-quarter penalty from the next session (1 April 2027+).
+    carry_forward_enabled = (session_start_year >= 2027 and as_of_date >= date(2027, 4, 1))
+
     overdue_items = [item for item in quarters_data if item.get("is_overdue")]
     penalty_by_quarter = {}
     reason_by_quarter = {}
@@ -533,13 +542,16 @@ def _calculate_quarter_late_penalties(
         except ValueError:
             continue
 
-        later_quarters = set(quarter_order[index + 1:])
-        later_still_overdue = any(
-            other.get("quarter") in later_quarters and other.get("is_overdue")
-            for other in quarters_data
-        )
-        later_paid_after_cutoff = bool(later_quarters & late_paid_quarters)
-        carried_forward = later_still_overdue or later_paid_after_cutoff
+        carried_forward = False
+        if carry_forward_enabled:
+            later_quarters = set(quarter_order[index + 1:])
+            later_still_overdue = any(
+                other.get("quarter") in later_quarters and other.get("is_overdue")
+                for other in quarters_data
+            )
+            later_paid_after_cutoff = bool(later_quarters & late_paid_quarters)
+            carried_forward = later_still_overdue or later_paid_after_cutoff
+
         amount = Decimal("500.00") if carried_forward else Decimal("100.00")
         penalty_by_quarter[quarter] = amount
         if carried_forward:
@@ -1540,7 +1552,7 @@ def sync_students_fees_due(academic_year="2026-2027"):
             {"quarter": "Q4", "start_date": date(base_year + 1, 1, 1)},
         ]
 
-        students = list(Student.objects.only("id", "fee_class_id", "fees_due"))
+        students = list(Student.objects.only("id", "fee_class_id", "fees_due", "q1_fee", "q2_fee", "q3_fee", "q4_fee"))
         if not students:
             return
 
@@ -1582,15 +1594,25 @@ def sync_students_fees_due(academic_year="2026-2027"):
         for st in students:
             quarterly_slab_fee = class_to_slab_fee.get(st.fee_class_id, Decimal("0.00"))
             total_st_credits = student_total_paid[st.id]
+            st_q_fees = {
+                "Q1": getattr(st, "q1_fee", None),
+                "Q2": getattr(st, "q2_fee", None),
+                "Q3": getattr(st, "q3_fee", None),
+                "Q4": getattr(st, "q4_fee", None),
+            }
 
             allocated_from_tag = {}
             for cfg in quarters_config:
                 q = cfg["quarter"]
-                if is_transition_year and q in ("Q1", "Q2"):
+                explicit_q = st_q_fees.get(q)
+                if is_transition_year and q in ("Q1", "Q2") and explicit_q is None:
                     continue
-                b_amt = student_billed[st.id].get(q, None)
-                if b_amt is None:
-                    b_amt = quarterly_slab_fee
+                if explicit_q is not None:
+                    b_amt = explicit_q
+                else:
+                    b_amt = student_billed[st.id].get(q, None)
+                    if b_amt is None:
+                        b_amt = quarterly_slab_fee
                 t_cr = student_tagged_paid[st.id].get(q, Decimal("0.00"))
                 allocated_from_tag[q] = min(b_amt, t_cr)
 
@@ -1599,11 +1621,18 @@ def sync_students_fees_due(academic_year="2026-2027"):
             st_due_till_now = Decimal("0.00")
             for cfg in quarters_config:
                 q = cfg["quarter"]
-                if is_transition_year and q in ("Q1", "Q2"):
+                explicit_q = st_q_fees.get(q)
+                if is_transition_year and q in ("Q1", "Q2") and explicit_q is None:
                     continue
-                billed_amt = student_billed[st.id].get(q, None)
-                if billed_amt is None:
-                    billed_amt = quarterly_slab_fee
+                is_commenced = (check_date >= cfg["start_date"])
+                if explicit_q is not None:
+                    billed_amt = explicit_q
+                elif not is_commenced:
+                    billed_amt = Decimal("0.00")
+                else:
+                    billed_amt = student_billed[st.id].get(q, None)
+                    if billed_amt is None:
+                        billed_amt = quarterly_slab_fee
 
                 paid_for_q = allocated_from_tag.get(q, Decimal("0.00"))
                 if paid_for_q < billed_amt and unallocated_pool > 0:
@@ -1612,7 +1641,6 @@ def sync_students_fees_due(academic_year="2026-2027"):
                     unallocated_pool -= extra
 
                 due_for_q = max(Decimal("0.00"), billed_amt - paid_for_q)
-                is_commenced = (check_date >= cfg["start_date"])
                 if is_commenced:
                     st_due_till_now += due_for_q
 

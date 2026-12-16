@@ -1,8 +1,11 @@
 from datetime import date
 from decimal import Decimal
+import io
 from unittest.mock import patch
 
+from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import TestCase
+import openpyxl
 from rest_framework.test import APIClient
 
 from .models import FeeClass, FeeStudent, FeeStudentImportAudit
@@ -56,10 +59,10 @@ class FeeStudentsEditAndDisplayTests(TestCase):
         self.assertEqual(Decimal(row["fees_due"]), Decimal("4500.00"))
 
     def test_paid_quarter_shows_zero_and_penalties_match_without_double_counting(self):
-        # Pay Q1 penalty (500) + Q1 fee (1500) = 2000 on Dec 12, 2026
+        # 2026-2027 uses flat Rs 100/quarter: Q1 fee (1500) + Q1 penalty (100) = 1600 on Dec 12, 2026
         record_offline_direct_payment(
             student_id=self.student.id,
-            amount=Decimal("2000.00"),
+            amount=Decimal("1600.00"),
             quarter="OTHER",
             academic_year="2026-2027",
             payment_date=date(2026, 12, 12),
@@ -83,8 +86,8 @@ class FeeStudentsEditAndDisplayTests(TestCase):
         self.assertEqual(Decimal(row["q3_fee"]), Decimal("1500.00"))
         self.assertEqual(Decimal(row["q4_fee"]), Decimal("0.00"))
         self.assertEqual(Decimal(row["fees_due"]), Decimal("3000.00"))
-        # Remaining overdue quarters: Q2 (500) + Q3 (100) = 600 (Q1's 500 paid penalty must not wipe out Q2/Q3)
-        self.assertEqual(Decimal(row["late_penalty"]), Decimal("600.00"))
+        # Remaining overdue quarters in 2026-2027: Q2 (100) + Q3 (100) = 200 (flat Rs 100/qtr before Apr 1, 2027)
+        self.assertEqual(Decimal(row["late_penalty"]), Decimal("200.00"))
         self.assertEqual(Decimal(row["late_penalty"]), bd["total_penalty"])
         self.assertEqual(
             Decimal(passbook_resp.data["summary"]["net_outstanding_due"]),
@@ -235,10 +238,10 @@ class QuarterFeeDeductionPriorityTests(TestCase):
         self.assertEqual(pen_map, {"Q1": Decimal("200.00"), "Q2": Decimal("300.00")})
 
     def test_after_payment_dues_and_penalties_maintain_properly(self):
-        # On Dec 12, 2026: Q1 (500 pen + 2000 fee), Q2 (500 pen + 2500 fee), Q3 (100 pen + 3000 fee)
+        # On Dec 12, 2026 (2026-2027 session): flat Rs 100/quarter -> Q1 (100 pen + 2000 fee), Q2 (100 pen + 2500 fee), Q3 (100 pen + 3000 fee)
         record_offline_direct_payment(
             student_id=self.student.id,
-            amount=Decimal("2500.00"),
+            amount=Decimal("2100.00"),
             quarter="OTHER",
             academic_year="2026-2027",
             payment_date=date(2026, 12, 12),
@@ -249,14 +252,14 @@ class QuarterFeeDeductionPriorityTests(TestCase):
             self.student.id, academic_year="2026-2027", as_of_date=date(2026, 12, 12)
         )
         q_map = {q["quarter"]: q for q in bd["quarters"]}
-        # 2500 -> Q1 fee 2000 + Q1 penalty 500 -> Q1 is PAID (0 due, 0 pen); Q2 = 2500 due / 500 pen; Q3 = 3000 due / 100 pen
+        # 2100 -> Q1 fee 2000 + Q1 penalty 100 -> Q1 is PAID (0 due, 0 pen); Q2 = 2500 due / 100 pen; Q3 = 3000 due / 100 pen
         self.assertEqual(q_map["Q1"]["due"], Decimal("0.00"))
         self.assertEqual(q_map["Q1"]["penalty"], Decimal("0.00"))
         self.assertEqual(q_map["Q2"]["due"], Decimal("2500.00"))
-        self.assertEqual(q_map["Q2"]["penalty"], Decimal("500.00"))
+        self.assertEqual(q_map["Q2"]["penalty"], Decimal("100.00"))
         self.assertEqual(q_map["Q3"]["due"], Decimal("3000.00"))
         self.assertEqual(q_map["Q3"]["penalty"], Decimal("100.00"))
-        self.assertEqual(bd["total_penalty"], Decimal("600.00"))
+        self.assertEqual(bd["total_penalty"], Decimal("200.00"))
 
     def test_editing_zero_and_nonzero_quarters_never_shifts_to_other_quarters(self):
         client = APIClient()
@@ -310,10 +313,10 @@ class QuarterFeeDeductionPriorityTests(TestCase):
             q4_fee=Decimal("0.00"),
             total_fee=Decimal("3000.00"),
         )
-        # Pay Q2 (1500 fee + 500 penalty = 2000) via OTHER
+        # Pay Q2 (1500 fee + 100 penalty in 2026-2027 = 1600) via OTHER
         record_offline_direct_payment(
             student_id=st.id,
-            amount=Decimal("2000.00"),
+            amount=Decimal("1600.00"),
             quarter="OTHER",
             academic_year="2026-2027",
             payment_date=date(2026, 12, 12),
@@ -526,9 +529,27 @@ class ComplexSchoolFeeFlowTests(TestCase):
         q_map = {q["quarter"]: q for q in bd["quarters"]}
         self.assertEqual(q_map["Q3"]["due"], Decimal("0.00"))
         self.assertEqual(q_map["Q3"]["penalty"], Decimal("0.00"))
-        # Q2 must retain its 500 carried-forward penalty because Q3 was settled after Nov 10 cutoff
-        self.assertEqual(q_map["Q1"]["penalty"], Decimal("500.00"))
-        self.assertEqual(q_map["Q2"]["penalty"], Decimal("500.00"))
+        # In 2026-2027 (before Apr 1, 2027), overdue penalties remain flat Rs 100/quarter
+        self.assertEqual(q_map["Q1"]["penalty"], Decimal("100.00"))
+        self.assertEqual(q_map["Q2"]["penalty"], Decimal("100.00"))
+
+        # From 1 April 2027 (2027-2028 session onwards), carried-forward Rs 500 penalty automatically applies
+        record_offline_direct_payment(
+            student_id=st.id,
+            amount=Decimal("1600.00"),
+            quarter="Q3",
+            academic_year="2027-2028",
+            payment_date=date(2027, 12, 12),
+            payment_mode="CASH",
+        )
+        bd_next = get_student_quarterly_fee_breakdown(
+            st.id, academic_year="2027-2028", as_of_date=date(2027, 12, 12)
+        )
+        q_map_next = {q["quarter"]: q for q in bd_next["quarters"]}
+        self.assertEqual(q_map_next["Q3"]["due"], Decimal("0.00"))
+        self.assertEqual(q_map_next["Q3"]["penalty"], Decimal("0.00"))
+        self.assertEqual(q_map_next["Q1"]["penalty"], Decimal("500.00"))
+        self.assertEqual(q_map_next["Q2"]["penalty"], Decimal("500.00"))
 
     def test_future_q4_activates_on_jan_1_and_stays_zero_before(self):
         st = FeeStudent.objects.create(
@@ -1055,3 +1076,102 @@ class ComplexSchoolFeeFlowTests(TestCase):
         self.assertEqual(disc_q1_paid["already_paid"], Decimal("2600.00"))
         self.assertEqual(disc_q1_paid["remaining_tuition"], Decimal("7800.00"))
         self.assertEqual(disc_q1_paid["discount_amount"], Decimal("780.00"))
+
+
+class OutStandingsExcelImportAndPenaltyScheduleTests(TestCase):
+    def setUp(self):
+        self.client = APIClient()
+        ensure_default_accounts()
+
+    def _make_outstandings_workbook(self, rows):
+        wb = openpyxl.Workbook()
+        ws = wb.active
+        ws.append(["OutStandings"])
+        ws.append([])
+        ws.append([
+            "Reg I.d",
+            "Student Name",
+            "Class",
+            "Father Name",
+            "Applied",
+            "Received",
+            "Balance",
+            "Open.Bal",
+            "Mobile",
+        ])
+        for row in rows:
+            ws.append(row)
+        buf = io.BytesIO()
+        wb.save(buf)
+        buf.seek(0)
+        return SimpleUploadedFile(
+            "outstandings.xlsx",
+            buf.read(),
+            content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        )
+
+    def test_import_outstandings_excel_updates_due_list_and_keeps_drawer_clean(self):
+        upload = self._make_outstandings_workbook([
+            ["SR 1669", "ADVIK BHATEJA", "B PLAYWAY A", "MR.ASHISH BHATEJA", 28000, 21000, 7000, None, "7895324453"],
+            ["SR 1798", "ATHARV YADAV", "B PLAYWAY A", "MR.ROHIT YADAV", 22000, 14000, 7000, None, "8868910723"],
+            ["1803", "PRANSHI SINGHAL", "B PLAYWAY A", "", 12000, 2334, 9666, None, ""],
+            ["", "Total", "", "", 62000, 37334, 23666, 0, ""],
+        ])
+
+        resp = self.client.post(
+            "/api/fees/management/students/import/",
+            {"file": upload, "academic_year": "2026-2027"},
+            format="multipart",
+        )
+        self.assertEqual(resp.status_code, 200)
+        self.assertTrue(resp.data["success"])
+        self.assertEqual(resp.data["created_count"], 3)
+        self.assertEqual(resp.data["total_processed"], 3)
+
+        advik = FeeStudent.objects.get(admission_number="SR 1669")
+        atharv = FeeStudent.objects.get(admission_number="SR 1798")
+        pranshi = FeeStudent.objects.get(admission_number="1803")
+        self.assertEqual(advik.fee_class.name, "B PLAYWAY")
+        self.assertEqual(advik.fee_class.section, "A")
+        self.assertEqual(advik.total_fee, Decimal("28000.00"))
+        # Concession applied (22000 billed, 14000 received, 7000 balance) -> effective total 21000
+        self.assertEqual(atharv.total_fee, Decimal("21000.00"))
+        self.assertEqual(pranshi.whatsapp_number, "")
+
+        # Re-importing updated Received/Balance must be idempotent without double-counting
+        upload_reimport = self._make_outstandings_workbook([
+            ["SR 1669", "ADVIK BHATEJA", "B PLAYWAY A", "MR.ASHISH BHATEJA", 28000, 21000, 7000, None, "7895324453"],
+            ["SR 1798", "ATHARV YADAV", "B PLAYWAY A", "MR.ROHIT YADAV", 22000, 16000, 5000, None, "8868910723"],
+        ])
+        re_resp = self.client.post(
+            "/api/fees/management/students/import/",
+            {"file": upload_reimport, "academic_year": "2026-2027"},
+            format="multipart",
+        )
+        self.assertEqual(re_resp.status_code, 200)
+        self.assertEqual(re_resp.data["updated_count"], 2)
+
+        with patch("django.utils.timezone.now") as mock_now:
+            mock_now.return_value.date.return_value = date(2026, 12, 16)
+            due_resp = self.client.get(
+                "/api/fees/operator/defaulters/?academic_year=2026-2027&quarter=ANNUAL"
+            )
+            drawer_resp = self.client.get(
+                "/api/fees/cash-drawer/summary/?academic_year=2026-2027&date=2026-12-16"
+            )
+
+        self.assertEqual(due_resp.status_code, 200)
+        by_name = {d["student_name"]: d for d in due_resp.data["defaulters"]}
+        self.assertEqual(Decimal(str(by_name["ADVIK BHATEJA"]["base_due"])), Decimal("7000.00"))
+        self.assertEqual(Decimal(str(by_name["ATHARV YADAV"]["base_due"])), Decimal("5000.00"))
+        self.assertEqual(Decimal(str(by_name["PRANSHI SINGHAL"]["base_due"])), Decimal("9666.00"))
+        # ADVIK paid 21000 (covers Q1+Q2+Q3 @ 7000 each -> remaining 7000 is Q4 which isn't overdue on Dec 16)
+        self.assertEqual(Decimal(str(by_name["ADVIK BHATEJA"]["late_penalty"])), Decimal("0.00"))
+        # PRANSHI (3000/qtr, paid 2334) has Q1, Q2, Q3 overdue on Dec 16 -> flat Rs 100/qtr = 300.00
+        self.assertEqual(Decimal(str(by_name["PRANSHI SINGHAL"]["late_penalty"])), Decimal("300.00"))
+
+        self.assertEqual(drawer_resp.status_code, 200)
+        self.assertEqual(Decimal(str(drawer_resp.data["expected_drawer_cash"])), Decimal("0.00"))
+        self.assertEqual(Decimal(str(drawer_resp.data["system_cash_collected"])), Decimal("0.00"))
+        self.assertEqual(Decimal(str(drawer_resp.data["system_online_collected"])), Decimal("0.00"))
+

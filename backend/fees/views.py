@@ -445,12 +445,68 @@ def _parse_fee_decimal(val):
         return None
 
 
+def _normalize_header_key(col_val):
+    import re
+    if col_val is None:
+        return ""
+    return re.sub(r"[^a-z0-9]+", "_", str(col_val).strip().lower()).strip("_")
+
+
+def _detect_header_and_rows(table_rows):
+    """
+    Supports both standard Row-1 headers AND school ERP exports like:
+      Row 1: OutStandings
+      Row 2: (blank)
+      Row 3: Reg I.d | Student Name | Class | Father Name | Applied | Received | Balance | Open.Bal | Mobile
+    """
+    known_markers = {
+        "student_name", "student", "name", "studentname", "full_name",
+        "reg_i_d", "reg_id", "reg_no", "admission_number", "adm_no",
+        "class", "class_name", "applied", "received", "balance", "open_bal",
+        "mobile", "phone", "whatsapp_number", "quarter_1_fee", "q1_fee", "q1",
+    }
+    student_markers = {"student_name", "student", "name", "studentname", "full_name"}
+    header_idx = 0
+    for idx, row in enumerate(table_rows[:15]):
+        norm_cells = [_normalize_header_key(c) for c in row]
+        hits = {c for c in norm_cells if c in known_markers}
+        if (hits & student_markers) and len(hits) >= 2:
+            header_idx = idx
+            break
+    headers = [_normalize_header_key(c) for c in table_rows[header_idx]]
+    parsed_records = []
+    for row in table_rows[header_idx + 1:]:
+        if not row or not any(c is not None and str(c).strip() != "" for c in row):
+            continue
+        row_dict = {}
+        for col_idx, val in enumerate(row):
+            if col_idx < len(headers) and headers[col_idx]:
+                row_dict[headers[col_idx]] = val
+        name_candidate = ""
+        for nk in ("student_name", "student", "name", "studentname", "full_name"):
+            if nk in row_dict and row_dict[nk] is not None:
+                name_candidate = str(row_dict[nk]).strip().lower()
+                break
+        if name_candidate in ("total", "grand total", "totals", "summary"):
+            continue
+        parsed_records.append(row_dict)
+    return parsed_records
+
+
 def _normalize_raw_student_record(raw):
+    norm_raw = {}
+    for k, v in raw.items():
+        if k is None:
+            continue
+        norm_raw[_normalize_header_key(k)] = v
+        if isinstance(k, str):
+            norm_raw.setdefault(k.strip().lower().replace(" ", "_"), v)
+
     def get_val(keys):
         for k in keys:
-            if k in raw and raw[k] is not None:
-                v = str(raw[k]).strip()
-                if v and v.lower() != "none" and v.lower() != "nan":
+            if k in norm_raw and norm_raw[k] is not None:
+                v = str(norm_raw[k]).strip()
+                if v and v.lower() not in ("none", "nan"):
                     return v
         return ""
 
@@ -458,8 +514,8 @@ def _normalize_raw_student_record(raw):
     parent_name = get_val(["parent_name", "parent", "father_name", "father", "guardian_name", "guardian"])
     cls_val = get_val(["class", "class_name", "grade", "standard", "class_sec"])
     sec_val = get_val(["section", "sec"])
-    phone_val = get_val(["phone", "whatsapp_number", "whatsapp", "phone_number", "mobile", "contact"])
-    admission_number = get_val(["admission_number", "adm_no", "admission_no", "adm", "admission"])
+    phone_val = get_val(["phone", "whatsapp_number", "whatsapp", "phone_number", "mobile", "mob", "contact"])
+    admission_number = get_val(["admission_number", "adm_no", "admission_no", "adm", "admission", "reg_i_d", "reg_id", "reg_no", "registration_no", "sr_no"])
 
     q1_fee = _parse_fee_decimal(get_val(["quarter_1_fee", "quater_1_fee", "q1_fee", "q1", "quarter1_fee", "quater1_fee"]))
     q2_fee = _parse_fee_decimal(get_val(["quarter_2_fee", "quater_2_fee", "q2_fee", "q2", "quarter2_fee", "quater2_fee"]))
@@ -467,7 +523,13 @@ def _normalize_raw_student_record(raw):
     q4_fee = _parse_fee_decimal(get_val(["quarter_4_fee", "quater_4_fee", "q4_fee", "q4", "quarter4_fee", "quater4_fee"]))
     total_fee = _parse_fee_decimal(get_val(["total_fee", "total_fees", "total"]))
 
-    if any(v is not None for v in (q1_fee, q2_fee, q3_fee, q4_fee)):
+    applied_fee = _parse_fee_decimal(get_val(["applied", "applied_fee", "applied_fees", "gross_fee", "billed"]))
+    received_fee = _parse_fee_decimal(get_val(["received", "received_fee", "received_amount", "paid", "paid_amount"]))
+    balance_fee = _parse_fee_decimal(get_val(["balance", "balance_fee", "balance_amount", "due", "pending", "outstanding"]))
+    open_bal = _parse_fee_decimal(get_val(["open_bal", "openbal", "opening_balance", "opening_bal", "prev_balance", "arrears"]))
+
+    has_explicit_quarters = any(v is not None for v in (q1_fee, q2_fee, q3_fee, q4_fee))
+    if has_explicit_quarters:
         if total_fee is None:
             total_fee = sum((v or Decimal("0.00")) for v in (q1_fee, q2_fee, q3_fee, q4_fee))
     elif total_fee is not None and total_fee > 0:
@@ -476,18 +538,38 @@ def _normalize_raw_student_record(raw):
         q2_fee = each
         q3_fee = each
         q4_fee = total_fee - (each * 3)
+    elif any(v is not None for v in (applied_fee, received_fee, balance_fee, open_bal)):
+        open_v = open_bal or Decimal("0.00")
+        rec_v = received_fee or Decimal("0.00")
+        if balance_fee is not None:
+            pending_v = max(Decimal("0.00"), balance_fee + open_v)
+            effective_total = rec_v + pending_v
+        else:
+            effective_total = max(Decimal("0.00"), (applied_fee or Decimal("0.00")) + open_v)
+        each = (effective_total / Decimal("4")).quantize(Decimal("0.01"))
+        q1_fee = each
+        q2_fee = each
+        q3_fee = each
+        q4_fee = effective_total - (each * 3)
+        total_fee = effective_total
 
     if cls_val and cls_val.endswith(".0"):
         cls_val = cls_val[:-2]
 
     if cls_val and not sec_val:
-        for sep in ["-", " ", "/"]:
-            if sep in cls_val:
-                parts = cls_val.split(sep, 1)
-                if len(parts) == 2 and len(parts[1].strip()) <= 2:
-                    cls_val = parts[0].strip()
-                    sec_val = parts[1].strip()
-                    break
+        if "-" in cls_val or "/" in cls_val:
+            for sep in ("-", "/"):
+                if sep in cls_val:
+                    parts = cls_val.rsplit(sep, 1)
+                    if len(parts) == 2 and len(parts[1].strip()) <= 2:
+                        cls_val = parts[0].strip()
+                        sec_val = parts[1].strip()
+                        break
+        elif " " in cls_val:
+            parts = cls_val.rsplit(" ", 1)
+            if len(parts) == 2 and len(parts[1].strip()) <= 2 and parts[0].strip():
+                cls_val = parts[0].strip()
+                sec_val = parts[1].strip()
 
     if not sec_val:
         sec_val = "A"
@@ -507,6 +589,10 @@ def _normalize_raw_student_record(raw):
         "q3_fee": q3_fee,
         "q4_fee": q4_fee,
         "total_fee": total_fee,
+        "received_fee": received_fee,
+        "balance_fee": balance_fee,
+        "open_bal": open_bal,
+        "_norm_raw": norm_raw,
     }
 
 
@@ -528,15 +614,7 @@ class ManagementFeeStudentImportView(APIView):
                     sheet = wb.active
                     rows = list(sheet.iter_rows(values_only=True))
                     if rows:
-                        headers = [str(c).strip().lower().replace(" ", "_") if c is not None else "" for c in rows[0]]
-                        for row in rows[1:]:
-                            if not any(row):
-                                continue
-                            row_dict = {}
-                            for idx, val in enumerate(row):
-                                if idx < len(headers) and headers[idx]:
-                                    row_dict[headers[idx]] = val
-                            records.append(row_dict)
+                        records = _detect_header_and_rows(rows)
                 except Exception as e:
                     return Response({"error": f"Failed to parse Excel file: {str(e)}"}, status=status.HTTP_400_BAD_REQUEST)
             else:
@@ -552,15 +630,9 @@ class ManagementFeeStudentImportView(APIView):
                     else:
                         text = content.decode("utf-8", errors="ignore")
 
-                    reader = csv.DictReader(io.StringIO(text))
-                    for row in reader:
-                        if not any(row.values()):
-                            continue
-                        clean_row = {
-                            k.strip().lower().replace(" ", "_"): v
-                            for k, v in row.items() if k
-                        }
-                        records.append(clean_row)
+                    raw_csv_rows = list(csv.reader(io.StringIO(text)))
+                    if raw_csv_rows:
+                        records = _detect_header_and_rows(raw_csv_rows)
                 except Exception as e:
                     return Response({"error": f"Failed to parse CSV file: {str(e)}"}, status=status.HTTP_400_BAD_REQUEST)
         elif "students" in request.data:
@@ -580,6 +652,10 @@ class ManagementFeeStudentImportView(APIView):
             "q3_fee": ["quarter_3_fee", "quater_3_fee", "q3_fee", "q3", "quarter3_fee", "quater3_fee"],
             "q4_fee": ["quarter_4_fee", "quater_4_fee", "q4_fee", "q4", "quarter4_fee", "quater4_fee"],
             "total_fee": ["total_fee", "total_fees", "total"],
+            "applied_fee": ["applied", "applied_fee", "applied_fees", "gross_fee", "billed"],
+            "received_fee": ["received", "received_fee", "received_amount", "paid", "paid_amount"],
+            "balance_fee": ["balance", "balance_fee", "balance_amount", "due", "pending", "outstanding"],
+            "open_bal": ["open_bal", "openbal", "opening_balance", "opening_bal", "prev_balance", "arrears"],
         }
         for row_idx, raw in enumerate(records, start=1):
             if not isinstance(raw, dict):
@@ -589,11 +665,12 @@ class ManagementFeeStudentImportView(APIView):
             if not parsed["student_name"]:
                 validation_errors.append(f"Row {row_idx}: Missing required student_name.")
                 continue
+            norm_r = parsed.get("_norm_raw", {})
             for fk, aliases in fee_keys_map.items():
                 raw_fee_val = None
                 for ak in aliases:
-                    if ak in raw and raw[ak] is not None and str(raw[ak]).strip() not in ("", "none", "nan", "None", "NaN", "-"):
-                        raw_fee_val = raw[ak]
+                    if ak in norm_r and norm_r[ak] is not None and str(norm_r[ak]).strip() not in ("", "none", "nan", "None", "NaN", "-"):
+                        raw_fee_val = norm_r[ak]
                         break
                 if raw_fee_val is not None:
                     dec_val = _parse_fee_decimal(raw_fee_val)
@@ -633,6 +710,88 @@ class ManagementFeeStudentImportView(APIView):
         seen_student_ids = set()
 
         with transaction.atomic():
+            from datetime import date as dt_date
+            import_accounts = ensure_default_accounts()
+            try:
+                base_yr_int = int(str(academic_year)[:4])
+            except (ValueError, TypeError):
+                base_yr_int = 2026
+            opening_credit_date = dt_date(base_yr_int, 4, 1)
+
+            def _sync_imported_received(student_obj, target_received):
+                if target_received is None:
+                    return
+                imp_receipt = f"IMP-{str(academic_year)[:4]}-{student_obj.id}"
+                imp_je = JournalEntry.objects.filter(
+                    academic_year=academic_year,
+                    receipt_number=imp_receipt,
+                ).first()
+                non_import_paid = (
+                    JournalItem.objects.filter(
+                        student_id=student_obj.id,
+                        account__code__startswith="1100",
+                        credit__gt=0,
+                        journal_entry__academic_year=academic_year,
+                        journal_entry__reference_type__in=["CASH_RECEIPT", "BANK_RECEIPT", "ANNUAL_DISCOUNT"],
+                    )
+                    .exclude(journal_entry__quarter="ACTIVITY")
+                    .exclude(journal_entry__receipt_number=imp_receipt)
+                    .aggregate(total_cr=Sum("credit"))["total_cr"]
+                    or Decimal("0.00")
+                )
+                needed_imp = max(Decimal("0.00"), target_received - non_import_paid)
+                st_rec = get_or_create_student_receivable_account(student_obj)
+                bank_acc = import_accounts.get("1020") or import_accounts["1010"]
+
+                if needed_imp > 0:
+                    if imp_je:
+                        imp_je.items.filter(account=bank_acc).update(debit=needed_imp)
+                        imp_je.items.filter(account=st_rec).update(credit=needed_imp)
+                        imp_je.narration = (
+                            f"Opening Received imported from sheet ({source_filename}) "
+                            f"for {student_obj.student_name}"
+                        )
+                        imp_je.save(update_fields=["narration"])
+                    else:
+                        imp_je = post_journal_entry(
+                            date_val=opening_credit_date,
+                            narration=(
+                                f"Opening Received imported from sheet ({source_filename}) "
+                                f"for {student_obj.student_name}"
+                            ),
+                            reference_type="BANK_RECEIPT",
+                            items_data=[
+                                {"account": bank_acc, "student": None, "debit": needed_imp, "credit": Decimal("0.00")},
+                                {"account": st_rec, "student": student_obj, "debit": Decimal("0.00"), "credit": needed_imp},
+                            ],
+                            academic_year=academic_year,
+                            quarter="OTHER",
+                            created_by="Excel Import",
+                            receipt_number=imp_receipt,
+                        )
+                    FeePaymentSession.objects.update_or_create(
+                        receipt_number=imp_receipt,
+                        academic_year=academic_year,
+                        defaults={
+                            "student": student_obj,
+                            "amount": needed_imp,
+                            "gross_amount": needed_imp,
+                            "discount_amount": Decimal("0.00"),
+                            "payment_mode": "ONLINE",
+                            "otp_code": "IMPORT",
+                            "parent_phone": student_obj.whatsapp_number or "",
+                            "quarter": "OTHER",
+                            "otp_expires_at": timezone.now(),
+                            "collected_by": f"Excel Import|DATE:{opening_credit_date.strftime('%Y-%m-%d')}|WAIVE:1|OFFLINE",
+                            "status": "VERIFIED",
+                            "journal_entry": imp_je,
+                        },
+                    )
+                elif imp_je:
+                    FeePaymentSession.objects.filter(receipt_number=imp_receipt, academic_year=academic_year).delete()
+                    imp_je.items.all().delete()
+                    imp_je.delete()
+
             for parsed, raw in validated_rows:
                 s_name = parsed["student_name"]
                 c_name = parsed["class_name"]
@@ -641,8 +800,9 @@ class ManagementFeeStudentImportView(APIView):
                 p_name = parsed["parent_name"]
                 adm_no = parsed["admission_number"]
 
+                norm_r = parsed.get("_norm_raw", {})
                 has_class_cell = any(
-                    k in raw and raw[k] is not None and str(raw[k]).strip() not in ("", "none", "nan", "None", "NaN")
+                    k in norm_r and norm_r[k] is not None and str(norm_r[k]).strip() not in ("", "none", "nan", "None", "NaN")
                     for k in ("class", "class_name", "grade", "standard", "class_sec")
                 )
 
@@ -709,6 +869,7 @@ class ManagementFeeStudentImportView(APIView):
                     st.save()
 
                     get_or_create_student_receivable_account(st)
+                    _sync_imported_received(st, parsed.get("received_fee"))
                     bd = get_student_quarterly_fee_breakdown(st.id, academic_year=academic_year)
                     FeeStudent.objects.filter(id=st.id).update(fees_due=bd["due_till_now"])
                     st.fees_due = bd["due_till_now"]
@@ -743,6 +904,7 @@ class ManagementFeeStudentImportView(APIView):
                         total_fee=parsed["total_fee"],
                     )
                     get_or_create_student_receivable_account(st)
+                    _sync_imported_received(st, parsed.get("received_fee"))
                     bd = get_student_quarterly_fee_breakdown(st.id, academic_year=academic_year)
                     FeeStudent.objects.filter(id=st.id).update(fees_due=bd["due_till_now"])
                     st.fees_due = bd["due_till_now"]

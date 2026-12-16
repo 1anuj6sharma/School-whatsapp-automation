@@ -199,7 +199,7 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
   });
   const [loadingDefaulters, setLoadingDefaulters] = useState(() => !defaultersMemoryCache.data);
   const [isRefreshingDefaulters, setIsRefreshingDefaulters] = useState(false);
-  const [defaulterQuarter, setDefaulterQuarter] = useState('TILL_NOW');
+  const [defaulterQuarter, setDefaulterQuarter] = useState('ANNUAL');
   const [onlyLate, setOnlyLate] = useState(false);
   const [defaulterClassId, setDefaulterClassId] = useState('');
   const [defaulterClassName, setDefaulterClassName] = useState('');
@@ -1841,10 +1841,10 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
                 onChange={(e) => setDefaulterQuarter(e.target.value)}
                 className="px-3 py-1.5 bg-white border border-slate-200 rounded-lg text-xs font-bold text-slate-800 outline-hidden cursor-pointer"
               >
-                <option value="TILL_NOW">Till Now Due (Commenced to Date) &bull; Default</option>
                 <option value="ANNUAL">
-                  {isTransitionYear ? 'Annual Fee (2026-27 Remaining: Q3 & Q4)' : 'Annual Fee (Full Year: All 4 Quarters)'}
+                  Total Balance / Full Session (All Active Quarters) &bull; Default
                 </option>
+                <option value="TILL_NOW">Till Now Due (Commenced Quarters Only)</option>
                 {isTransitionYear ? (
                   <>
                     <option value="Q3">Q3 (Oct - Dec) &bull; Portal Active (Cutoff 10-Nov)</option>

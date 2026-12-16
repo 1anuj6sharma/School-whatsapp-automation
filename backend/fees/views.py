@@ -565,7 +565,13 @@ def _normalize_raw_student_record(raw):
         cls_val = cls_val[:-2]
 
     if cls_val and not sec_val:
-        if "-" in cls_val or "/" in cls_val:
+        import re as _re
+        # Handle "B-LKG A (PEARL)", "3rd A (GLIMPSE)", "9TH A (INCREDIBLE)" cleanly without duplicating section
+        m_tag = _re.match(r"^(.+?)\s+([A-Za-z])\s*\(([^)]+)\)$", cls_val)
+        if m_tag:
+            cls_val = f"{m_tag.group(1).strip()} ({m_tag.group(3).strip()})"
+            sec_val = m_tag.group(2).strip()
+        elif "-" in cls_val or "/" in cls_val:
             for sep in ("-", "/"):
                 if sep in cls_val:
                     parts = cls_val.rsplit(sep, 1)
@@ -604,9 +610,66 @@ def _normalize_raw_student_record(raw):
     }
 
 
+def _decode_text_bytes(raw_bytes):
+    for enc in ["utf-8-sig", "utf-8", "utf-16", "latin-1", "cp1252"]:
+        try:
+            return raw_bytes.decode(enc)
+        except UnicodeDecodeError:
+            continue
+    return raw_bytes.decode("utf-8", errors="ignore")
+
+
+def _parse_delimited_rows(text):
+    lines = [ln for ln in text.splitlines() if ln.strip()]
+    if not lines:
+        return []
+    sample = "\n".join(lines[:15])
+    delimiter = "\t" if "\t" in sample else ","
+    if delimiter == "," and ";" in sample and "," not in sample:
+        delimiter = ";"
+    return list(csv.reader(io.StringIO(text), delimiter=delimiter))
+
+
+def _parse_html_table_rows(html_text):
+    from html.parser import HTMLParser
+
+    class _TableParser(HTMLParser):
+        def __init__(self):
+            super().__init__()
+            self.rows = []
+            self._cur_row = None
+            self._in_cell = False
+            self._cell_parts = []
+
+        def handle_starttag(self, tag, attrs):
+            t = tag.lower()
+            if t == "tr":
+                self._cur_row = []
+            elif t in ("td", "th") and self._cur_row is not None:
+                self._in_cell = True
+                self._cell_parts = []
+
+        def handle_data(self, data):
+            if self._in_cell:
+                self._cell_parts.append(data)
+
+        def handle_endtag(self, tag):
+            t = tag.lower()
+            if t in ("td", "th") and self._in_cell:
+                self._in_cell = False
+                self._cur_row.append("".join(self._cell_parts).strip())
+            elif t == "tr" and self._cur_row is not None:
+                self.rows.append(self._cur_row)
+                self._cur_row = None
+
+    parser = _TableParser()
+    parser.feed(html_text)
+    return parser.rows
+
+
 class ManagementFeeStudentImportView(APIView):
     """
-    Management API: Bulk import FeeStudents from Excel (.xlsx, .xls) or CSV.
+    Management API: Bulk import FeeStudents from Excel (.xlsx, .xls, HTML .xls), CSV/TSV, or pasted Excel rows.
     100% isolated from marketing students.
     Auto-creates/links FeeClass and individual sub-ledger Account (1100-{id}) in COA.
     """
@@ -615,13 +678,20 @@ class ManagementFeeStudentImportView(APIView):
         t_start = time.monotonic()
         records = []
         uploaded_file = request.FILES.get("file")
+        raw_text_input = request.data.get("raw_text") or request.data.get("pasted_text")
 
         if uploaded_file:
             filename = uploaded_file.name.lower()
             logger.info(f"[Fee Import] Starting bulk import for '{uploaded_file.name}' ({uploaded_file.size} bytes)")
-            if filename.endswith(".xlsx") or filename.endswith(".xls"):
+            raw_bytes = uploaded_file.read()
+            is_zip_xlsx = raw_bytes[:2] == b"PK"
+            is_ole_xls = raw_bytes[:4] == b"\xd0\xcf\x11\xe0"
+            head_lower = raw_bytes[:512].lstrip().lower()
+            is_html = (b"<html" in head_lower or b"<table" in head_lower or b"<!doctype" in head_lower)
+
+            if is_zip_xlsx or (filename.endswith(".xlsx") and not is_html and not is_ole_xls):
                 try:
-                    wb = openpyxl.load_workbook(uploaded_file, data_only=True, read_only=True)
+                    wb = openpyxl.load_workbook(io.BytesIO(raw_bytes), data_only=True, read_only=True)
                     try:
                         sheet = wb.active
                         rows = []
@@ -643,29 +713,48 @@ class ManagementFeeStudentImportView(APIView):
                     if rows:
                         records = _detect_header_and_rows(rows)
                 except Exception as e:
-                    return Response({"error": f"Failed to parse Excel file: {str(e)}"}, status=status.HTTP_400_BAD_REQUEST)
-            else:
-                # CSV
+                    return Response({"error": f"Failed to parse Excel (.xlsx) file: {str(e)}"}, status=status.HTTP_400_BAD_REQUEST)
+            elif is_html:
                 try:
-                    content = uploaded_file.read()
-                    for enc in ["utf-8-sig", "utf-8", "latin-1", "cp1252"]:
-                        try:
-                            text = content.decode(enc)
-                            break
-                        except UnicodeDecodeError:
-                            continue
-                    else:
-                        text = content.decode("utf-8", errors="ignore")
-
-                    raw_csv_rows = list(csv.reader(io.StringIO(text)))
-                    if raw_csv_rows:
-                        records = _detect_header_and_rows(raw_csv_rows)
+                    html_rows = _parse_html_table_rows(_decode_text_bytes(raw_bytes))
+                    if html_rows:
+                        records = _detect_header_and_rows(html_rows)
                 except Exception as e:
-                    return Response({"error": f"Failed to parse CSV file: {str(e)}"}, status=status.HTTP_400_BAD_REQUEST)
+                    return Response({"error": f"Failed to parse HTML Excel file: {str(e)}"}, status=status.HTTP_400_BAD_REQUEST)
+            elif is_ole_xls:
+                try:
+                    import pandas as pd
+                    df = pd.read_excel(io.BytesIO(raw_bytes), header=None, dtype=object)
+                    xls_rows = [tuple(None if pd.isna(v) else v for v in r) for r in df.itertuples(index=False, name=None)]
+                    if xls_rows:
+                        records = _detect_header_and_rows(xls_rows)
+                except ImportError:
+                    return Response(
+                        {
+                            "error": "This file is an older binary .xls (Excel 97-2003) format. "
+                            "Please either save it as .xlsx/.csv in Excel OR copy the rows and use the Paste from Excel option."
+                        },
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+                except Exception as e:
+                    return Response({"error": f"Failed to parse .xls file: {str(e)}"}, status=status.HTTP_400_BAD_REQUEST)
+            else:
+                try:
+                    text = _decode_text_bytes(raw_bytes)
+                    raw_delimited = _parse_delimited_rows(text)
+                    if raw_delimited:
+                        records = _detect_header_and_rows(raw_delimited)
+                except Exception as e:
+                    return Response({"error": f"Failed to parse CSV/TSV file: {str(e)}"}, status=status.HTTP_400_BAD_REQUEST)
+        elif raw_text_input and str(raw_text_input).strip():
+            logger.info("[Fee Import] Starting bulk import from pasted Excel/TSV text")
+            raw_delimited = _parse_delimited_rows(str(raw_text_input))
+            if raw_delimited:
+                records = _detect_header_and_rows(raw_delimited)
         elif "students" in request.data:
             records = request.data.get("students", [])
         else:
-            return Response({"error": "No file or student records provided."}, status=status.HTTP_400_BAD_REQUEST)
+            return Response({"error": "No file, pasted Excel rows, or student records provided."}, status=status.HTTP_400_BAD_REQUEST)
 
         if not records:
             return Response({"error": "No student rows found in the uploaded data."}, status=status.HTTP_400_BAD_REQUEST)
@@ -774,8 +863,8 @@ class ManagementFeeStudentImportView(APIView):
             # 2. Preload all FeeStudents once into in-memory matching indices (eliminates N+1 lookups)
             by_adm = {}
             by_phone = defaultdict(list)
-            by_name_cls = {}
-            by_name_parent = {}
+            by_name_cls = defaultdict(list)
+            by_name_parent = defaultdict(list)
 
             def _index_student(st_obj):
                 if st_obj.admission_number:
@@ -787,10 +876,10 @@ class ManagementFeeStudentImportView(APIView):
                             by_phone[p_key].append(st_obj)
                 if st_obj.student_name:
                     sname_k = st_obj.student_name.strip().lower()
-                    if st_obj.fee_class_id:
-                        by_name_cls[(sname_k, st_obj.fee_class_id)] = st_obj
-                    if st_obj.parent_name:
-                        by_name_parent[(sname_k, st_obj.parent_name.strip().lower())] = st_obj
+                    if st_obj.fee_class_id and st_obj not in by_name_cls[(sname_k, st_obj.fee_class_id)]:
+                        by_name_cls[(sname_k, st_obj.fee_class_id)].append(st_obj)
+                    if st_obj.parent_name and st_obj not in by_name_parent[(sname_k, st_obj.parent_name.strip().lower())]:
+                        by_name_parent[(sname_k, st_obj.parent_name.strip().lower())].append(st_obj)
 
             for existing_st in FeeStudent.objects.select_related("fee_class").all():
                 _index_student(existing_st)
@@ -798,7 +887,7 @@ class ManagementFeeStudentImportView(APIView):
             seen_obj_ptrs = set()
             pending_creates = []
             pending_updates = {}
-            # (st_obj, action, prev_snapshot, received_fee, is_dup_in_batch)
+            # (st_obj, action, prev_snapshot)
             row_events = []
             target_received_by_ptr = {}
 
@@ -814,6 +903,13 @@ class ManagementFeeStudentImportView(APIView):
                 cls_key = (c_name.strip().lower(), sec.strip().lower())
                 fee_cls = class_map.get(cls_key)
 
+                def _adm_conflicts(cand):
+                    return bool(
+                        adm_no
+                        and cand.admission_number
+                        and cand.admission_number.strip().lower() != adm_no.strip().lower()
+                    )
+
                 # Match existing student: 1) admission_number, 2) whatsapp_number, 3) careful name fallback
                 st = by_adm.get(adm_no.strip().lower()) if adm_no else None
                 if not st and phone:
@@ -822,7 +918,7 @@ class ManagementFeeStudentImportView(APIView):
                     seen_pm_ptrs = set()
                     for pk in phone_candidates:
                         for m in by_phone.get(pk, []):
-                            if id(m) not in seen_pm_ptrs:
+                            if id(m) not in seen_pm_ptrs and not _adm_conflicts(m):
                                 seen_pm_ptrs.add(id(m))
                                 phone_matches.append(m)
                     if len(phone_matches) == 1:
@@ -837,9 +933,15 @@ class ManagementFeeStudentImportView(APIView):
                 if not st:
                     sname_k = s_name.strip().lower()
                     if fee_cls and fee_cls.id:
-                        st = by_name_cls.get((sname_k, fee_cls.id))
+                        cls_cands = [m for m in by_name_cls.get((sname_k, fee_cls.id), []) if not _adm_conflicts(m)]
+                        if len(cls_cands) == 1:
+                            st = cls_cands[0]
+                        elif len(cls_cands) > 1 and p_name:
+                            st = next((m for m in cls_cands if (m.parent_name or "").strip().lower() == p_name.strip().lower()), None)
                     if not st and p_name:
-                        st = by_name_parent.get((sname_k, p_name.strip().lower()))
+                        par_cands = [m for m in by_name_parent.get((sname_k, p_name.strip().lower()), []) if not _adm_conflicts(m)]
+                        if par_cands:
+                            st = par_cands[0]
 
                 if st is not None:
                     prev_snapshot = _snapshot_student(st)

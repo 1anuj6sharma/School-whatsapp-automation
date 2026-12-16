@@ -111,7 +111,9 @@ export function FeeManagementPage({
 
   // Import Fee Students Modal State
   const [showImportModal, setShowImportModal] = useState(false);
+  const [importMode, setImportMode] = useState("file"); // "file" | "paste"
   const [importFile, setImportFile] = useState(null);
+  const [importPastedText, setImportPastedText] = useState("");
   const [importing, setImporting] = useState(false);
   const [importResult, setImportResult] = useState(null);
 
@@ -445,11 +447,19 @@ export function FeeManagementPage({
 
   const handleImportStudents = async (e) => {
     e.preventDefault();
-    if (!importFile) {
+    if (importMode === "file" && !importFile) {
       showToast?.({
         type: "error",
         title: "File Required",
-        message: "Please choose an Excel (.xlsx, .xls) or CSV file to import.",
+        message: "Please choose an Excel (.xlsx, .xls) or CSV/TSV file to import.",
+      });
+      return;
+    }
+    if (importMode === "paste" && !importPastedText.trim()) {
+      showToast?.({
+        type: "error",
+        title: "Data Required",
+        message: "Please copy rows from Excel / ERP and paste them into the text box.",
       });
       return;
     }
@@ -458,7 +468,11 @@ export function FeeManagementPage({
     setImportResult(null);
     try {
       const formData = new FormData();
-      formData.append("file", importFile);
+      if (importMode === "paste") {
+        formData.append("raw_text", importPastedText);
+      } else {
+        formData.append("file", importFile);
+      }
       formData.append("academic_year", academicYear);
       const res = await api.importFeeStudents(formData);
       setImportResult(res);
@@ -2429,6 +2443,7 @@ export function FeeManagementPage({
                 onClick={() => {
                   setShowImportModal(false);
                   setImportFile(null);
+                  setImportPastedText("");
                   setImportResult(null);
                 }}
                 className="p-1 rounded-lg hover:bg-emerald-800 text-white transition-colors cursor-pointer"
@@ -2492,51 +2507,96 @@ export function FeeManagementPage({
                 </button>
               </div>
 
-              {/* File Upload Area */}
-              <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                  Select Excel (.xlsx, .xls) or CSV (.csv) File *
-                </label>
-                <div className="relative border-2 border-dashed border-slate-300 hover:border-emerald-500 rounded-2xl p-6 text-center bg-slate-50/50 hover:bg-emerald-50/20 transition-all cursor-pointer">
-                  <input
-                    type="file"
-                    accept=".csv, application/vnd.openxmlformats-officedocument.spreadsheetml.sheet, application/vnd.ms-excel"
-                    onChange={(e) => {
-                      if (e.target.files && e.target.files[0]) {
-                        setImportFile(e.target.files[0]);
-                        setImportResult(null);
-                      }
-                    }}
-                    className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
-                  />
-                  <div className="flex flex-col items-center justify-center gap-2">
-                    <div className="w-10 h-10 rounded-full bg-emerald-100 text-emerald-700 flex items-center justify-center">
-                      <Upload className="w-5 h-5" />
+              {/* Mode Tabs: Upload File or Paste directly from Excel */}
+              <div className="grid grid-cols-2 gap-2 p-1 bg-slate-100 rounded-xl">
+                <button
+                  type="button"
+                  onClick={() => { setImportMode("file"); setImportResult(null); }}
+                  className={`py-2 px-3 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                    importMode === "file"
+                      ? "bg-white text-emerald-800 shadow-xs"
+                      : "text-slate-600 hover:text-slate-900"
+                  }`}
+                >
+                  Upload Excel / CSV File
+                </button>
+                <button
+                  type="button"
+                  onClick={() => { setImportMode("paste"); setImportResult(null); }}
+                  className={`py-2 px-3 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                    importMode === "paste"
+                      ? "bg-white text-emerald-800 shadow-xs"
+                      : "text-slate-600 hover:text-slate-900"
+                  }`}
+                >
+                  Paste Directly from Excel (Ctrl+V)
+                </button>
+              </div>
+
+              {importMode === "file" ? (
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                    Select Excel (.xlsx, .xls) or CSV/TSV File *
+                  </label>
+                  <div className="relative border-2 border-dashed border-slate-300 hover:border-emerald-500 rounded-2xl p-6 text-center bg-slate-50/50 hover:bg-emerald-50/20 transition-all cursor-pointer">
+                    <input
+                      type="file"
+                      accept=".csv, .tsv, .txt, application/vnd.openxmlformats-officedocument.spreadsheetml.sheet, application/vnd.ms-excel"
+                      onChange={(e) => {
+                        if (e.target.files && e.target.files[0]) {
+                          setImportFile(e.target.files[0]);
+                          setImportResult(null);
+                        }
+                      }}
+                      className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
+                    />
+                    <div className="flex flex-col items-center justify-center gap-2">
+                      <div className="w-10 h-10 rounded-full bg-emerald-100 text-emerald-700 flex items-center justify-center">
+                        <Upload className="w-5 h-5" />
+                      </div>
+                      {importFile ? (
+                        <div>
+                          <p className="text-xs font-bold text-slate-800">
+                            {importFile.name}
+                          </p>
+                          <p className="text-[10px] text-slate-500 font-mono mt-0.5">
+                            {(importFile.size / 1024).toFixed(1)} KB • Ready to
+                            upload
+                          </p>
+                        </div>
+                      ) : (
+                        <div>
+                          <p className="text-xs font-bold text-slate-700">
+                            Click to browse or drag and drop your student roster
+                          </p>
+                          <p className="text-[11px] text-slate-500 mt-0.5">
+                            Supports Excel (.xlsx, .xls, ERP HTML .xls), TSV &amp; CSV
+                          </p>
+                        </div>
+                      )}
                     </div>
-                    {importFile ? (
-                      <div>
-                        <p className="text-xs font-bold text-slate-800">
-                          {importFile.name}
-                        </p>
-                        <p className="text-[10px] text-slate-500 font-mono mt-0.5">
-                          {(importFile.size / 1024).toFixed(1)} KB • Ready to
-                          upload
-                        </p>
-                      </div>
-                    ) : (
-                      <div>
-                        <p className="text-xs font-bold text-slate-700">
-                          Click to browse or drag and drop your student roster
-                        </p>
-                        <p className="text-[11px] text-slate-500 mt-0.5">
-                          Supports Microsoft Excel (.xlsx, .xls) and standard
-                          CSV
-                        </p>
-                      </div>
-                    )}
                   </div>
                 </div>
-              </div>
+              ) : (
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                    Copy Rows from Excel / OutStandings Sheet &amp; Paste Here *
+                  </label>
+                  <textarea
+                    rows={7}
+                    value={importPastedText}
+                    onChange={(e) => {
+                      setImportPastedText(e.target.value);
+                      setImportResult(null);
+                    }}
+                    placeholder={"Reg I.d\tStudent Name\tClass\tFather Name\tApplied\tReceived\tBalance\tOpen.Bal.\tMobile\nSR 1669\tADVIK BHATEJA\tB PLAYWAY A\tMR.ASHISH BHATEJA\t28000\t21000\t7000\t\t7895324453"}
+                    className="w-full rounded-xl border border-slate-300 focus:border-emerald-500 focus:ring-2 focus:ring-emerald-200 p-3 text-xs font-mono text-slate-800 bg-slate-50/40 outline-hidden"
+                  />
+                  <p className="text-[11px] text-slate-500 mt-1">
+                    Include the header row (e.g. <code className="font-mono">Reg I.d, Student Name, Class...</code>). Works with Tab or Comma separated rows.
+                  </p>
+                </div>
+              )}
 
               {/* Information & Safety Specs */}
               <div className="rounded-xl bg-slate-50 border border-slate-200 p-3 space-y-1.5 text-[11px] text-slate-600">
@@ -2602,6 +2662,7 @@ export function FeeManagementPage({
                   onClick={() => {
                     setShowImportModal(false);
                     setImportFile(null);
+                    setImportPastedText("");
                     setImportResult(null);
                   }}
                   className="px-3.5 py-2 text-xs font-bold text-slate-600 hover:bg-slate-100 rounded-xl cursor-pointer"
@@ -2610,7 +2671,7 @@ export function FeeManagementPage({
                 </button>
                 <button
                   type="submit"
-                  disabled={importing || !importFile}
+                  disabled={importing || (importMode === "file" ? !importFile : !importPastedText.trim())}
                   className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white rounded-xl text-xs font-bold shadow-xs flex items-center gap-1.5 cursor-pointer"
                 >
                   {importing ? (

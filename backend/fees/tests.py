@@ -1208,3 +1208,46 @@ class OutStandingsExcelImportAndPenaltyScheduleTests(TestCase):
         self.assertLess(len(ctx), 100)
         self.assertEqual(FeeStudent.objects.count(), 600)
 
+    def test_pasted_tsv_html_xls_and_same_name_different_reg_id(self):
+        tsv_text = (
+            "Reg I.d\tStudent Name\tClass\tFather Name\tApplied\tReceived\tBalance\tOpen.Bal.\tMobile\n"
+            "SR 0264\tVANSHIKA\t6th A (GLIIMPSE)\tMR. MANISH KUMAR\t30400.00\t22800.00\t7600.00\t\t7668100400\n"
+            "SR 1554\tVANSHIKA\t6th A (GLIIMPSE)\tMR. SACHIN AGRAWAL\t30400.00\t22800.00\t7600.00\t\t8057881073\n"
+        )
+        paste_resp = self.client.post(
+            "/api/fees/management/students/import/",
+            {"raw_text": tsv_text, "academic_year": "2026-2027"},
+            format="multipart",
+        )
+        self.assertEqual(paste_resp.status_code, 200)
+        self.assertEqual(paste_resp.data["created_count"], 2)
+        self.assertEqual(paste_resp.data["duplicate_rows_merged"], 0)
+        v1 = FeeStudent.objects.get(admission_number="SR 0264")
+        v2 = FeeStudent.objects.get(admission_number="SR 1554")
+        self.assertEqual(v1.fee_class.name, "6th (GLIIMPSE)")
+        self.assertEqual(v1.fee_class.section, "A")
+        self.assertNotEqual(v1.id, v2.id)
+
+        # Also test ERP HTML-table .xls upload
+        html_xls = (
+            "<html><body><table>"
+            "<tr><td>OutStandings</td></tr>"
+            "<tr><th>Reg I.d</th><th>Student Name</th><th>Class</th><th>Father Name</th>"
+            "<th>Applied</th><th>Received</th><th>Balance</th><th>Open.Bal.</th><th>Mobile</th></tr>"
+            "<tr><td>SR 1785</td><td>HETIKA GOYAL</td><td>B PLAYWAY A</td><td></td>"
+            "<td>22000.00</td><td>14000.00</td><td>7000.00</td><td></td><td></td></tr>"
+            "</table></body></html>"
+        ).encode("utf-8")
+        html_file = SimpleUploadedFile("OutStandings.xls", html_xls, content_type="application/vnd.ms-excel")
+        html_resp = self.client.post(
+            "/api/fees/management/students/import/",
+            {"file": html_file, "academic_year": "2026-2027"},
+            format="multipart",
+        )
+        self.assertEqual(html_resp.status_code, 200)
+        self.assertEqual(html_resp.data["created_count"], 1)
+        hetika = FeeStudent.objects.get(admission_number="SR 1785")
+        self.assertEqual(hetika.fee_class.name, "B PLAYWAY")
+        self.assertEqual(hetika.fee_class.section, "A")
+        self.assertEqual(hetika.total_fee, Decimal("21000.00"))
+

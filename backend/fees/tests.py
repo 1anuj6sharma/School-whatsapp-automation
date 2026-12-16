@@ -1175,3 +1175,36 @@ class OutStandingsExcelImportAndPenaltyScheduleTests(TestCase):
         self.assertEqual(Decimal(str(drawer_resp.data["system_cash_collected"])), Decimal("0.00"))
         self.assertEqual(Decimal(str(drawer_resp.data["system_online_collected"])), Decimal("0.00"))
 
+    def test_large_600_student_outstandings_import_uses_constant_bulk_queries(self):
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+
+        rows = [
+            [
+                f"SR {2000 + i}",
+                f"BULK STUDENT {i}",
+                f"CLASS {(i % 10) + 1} A",
+                f"MR. PARENT {i}",
+                20000,
+                12000,
+                8000,
+                None,
+                f"98000{i:05d}",
+            ]
+            for i in range(600)
+        ]
+        upload = self._make_outstandings_workbook(rows)
+
+        with CaptureQueriesContext(connection) as ctx:
+            resp = self.client.post(
+                "/api/fees/management/students/import/",
+                {"file": upload, "academic_year": "2026-2027"},
+                format="multipart",
+            )
+
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.data["created_count"], 600)
+        # Constant bulk query count (no N+1 per-student queries)
+        self.assertLess(len(ctx), 100)
+        self.assertEqual(FeeStudent.objects.count(), 600)
+

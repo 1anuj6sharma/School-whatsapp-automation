@@ -1,6 +1,8 @@
 import io
 import csv
 import uuid
+from collections import defaultdict
+from datetime import date as dt_date
 import openpyxl
 from rest_framework.views import APIView
 from rest_framework.response import Response
@@ -610,9 +612,12 @@ class ManagementFeeStudentImportView(APIView):
             filename = uploaded_file.name.lower()
             if filename.endswith(".xlsx") or filename.endswith(".xls"):
                 try:
-                    wb = openpyxl.load_workbook(uploaded_file, data_only=True)
-                    sheet = wb.active
-                    rows = list(sheet.iter_rows(values_only=True))
+                    wb = openpyxl.load_workbook(uploaded_file, data_only=True, read_only=True)
+                    try:
+                        sheet = wb.active
+                        rows = list(sheet.iter_rows(values_only=True))
+                    finally:
+                        wb.close()
                     if rows:
                         records = _detect_header_and_rows(rows)
                 except Exception as e:
@@ -707,10 +712,8 @@ class ManagementFeeStudentImportView(APIView):
         updated_count = 0
         duplicate_rows_merged = 0
         classes_created = 0
-        seen_student_ids = set()
 
         with transaction.atomic():
-            from datetime import date as dt_date
             import_accounts = ensure_default_accounts()
             try:
                 base_yr_int = int(str(academic_year)[:4])
@@ -718,112 +721,86 @@ class ManagementFeeStudentImportView(APIView):
                 base_yr_int = 2026
             opening_credit_date = dt_date(base_yr_int, 4, 1)
 
-            def _sync_imported_received(student_obj, target_received):
-                if target_received is None:
-                    return
-                imp_receipt = f"IMP-{str(academic_year)[:4]}-{student_obj.id}"
-                imp_je = JournalEntry.objects.filter(
-                    academic_year=academic_year,
-                    receipt_number=imp_receipt,
-                ).first()
-                non_import_paid = (
-                    JournalItem.objects.filter(
-                        student_id=student_obj.id,
-                        account__code__startswith="1100",
-                        credit__gt=0,
-                        journal_entry__academic_year=academic_year,
-                        journal_entry__reference_type__in=["CASH_RECEIPT", "BANK_RECEIPT", "ANNUAL_DISCOUNT"],
-                    )
-                    .exclude(journal_entry__quarter="ACTIVITY")
-                    .exclude(journal_entry__receipt_number=imp_receipt)
-                    .aggregate(total_cr=Sum("credit"))["total_cr"]
-                    or Decimal("0.00")
+            # 1. Preload FeeClasses once & bulk-create any missing classes from explicit Class cells
+            class_map = {
+                ((fc.name or "").strip().lower(), (fc.section or "").strip().lower()): fc
+                for fc in FeeClass.objects.all()
+            }
+            missing_class_specs = {}
+            for parsed, _raw in validated_rows:
+                norm_r = parsed.get("_norm_raw", {})
+                has_class_cell = any(
+                    k in norm_r and norm_r[k] is not None and str(norm_r[k]).strip() not in ("", "none", "nan", "None", "NaN")
+                    for k in ("class", "class_name", "grade", "standard", "class_sec")
                 )
-                needed_imp = max(Decimal("0.00"), target_received - non_import_paid)
-                st_rec = get_or_create_student_receivable_account(student_obj)
-                bank_acc = import_accounts.get("1020") or import_accounts["1010"]
-
-                if needed_imp > 0:
-                    if imp_je:
-                        imp_je.items.filter(account=bank_acc).update(debit=needed_imp)
-                        imp_je.items.filter(account=st_rec).update(credit=needed_imp)
-                        imp_je.narration = (
-                            f"Opening Received imported from sheet ({source_filename}) "
-                            f"for {student_obj.student_name}"
-                        )
-                        imp_je.save(update_fields=["narration"])
-                    else:
-                        imp_je = post_journal_entry(
-                            date_val=opening_credit_date,
-                            narration=(
-                                f"Opening Received imported from sheet ({source_filename}) "
-                                f"for {student_obj.student_name}"
-                            ),
-                            reference_type="BANK_RECEIPT",
-                            items_data=[
-                                {"account": bank_acc, "student": None, "debit": needed_imp, "credit": Decimal("0.00")},
-                                {"account": st_rec, "student": student_obj, "debit": Decimal("0.00"), "credit": needed_imp},
-                            ],
-                            academic_year=academic_year,
-                            quarter="OTHER",
-                            created_by="Excel Import",
-                            receipt_number=imp_receipt,
-                        )
-                    FeePaymentSession.objects.update_or_create(
-                        receipt_number=imp_receipt,
-                        academic_year=academic_year,
-                        defaults={
-                            "student": student_obj,
-                            "amount": needed_imp,
-                            "gross_amount": needed_imp,
-                            "discount_amount": Decimal("0.00"),
-                            "payment_mode": "ONLINE",
-                            "otp_code": "IMPORT",
-                            "parent_phone": student_obj.whatsapp_number or "",
-                            "quarter": "OTHER",
-                            "otp_expires_at": timezone.now(),
-                            "collected_by": f"Excel Import|DATE:{opening_credit_date.strftime('%Y-%m-%d')}|WAIVE:1|OFFLINE",
-                            "status": "VERIFIED",
-                            "journal_entry": imp_je,
-                        },
+                parsed["_has_class_cell"] = has_class_cell
+                cls_key = (parsed["class_name"].strip().lower(), parsed["section"].strip().lower())
+                if has_class_cell and cls_key not in class_map and cls_key not in missing_class_specs:
+                    missing_class_specs[cls_key] = FeeClass(
+                        name=parsed["class_name"],
+                        section=parsed["section"],
+                        is_active=True,
                     )
-                elif imp_je:
-                    FeePaymentSession.objects.filter(receipt_number=imp_receipt, academic_year=academic_year).delete()
-                    imp_je.items.all().delete()
-                    imp_je.delete()
+            if missing_class_specs:
+                created_classes = FeeClass.objects.bulk_create(list(missing_class_specs.values()), batch_size=200)
+                classes_created += len(created_classes)
+                for fc in FeeClass.objects.filter(name__in=[c.name for c in missing_class_specs.values()]):
+                    class_map[((fc.name or "").strip().lower(), (fc.section or "").strip().lower())] = fc
 
-            for parsed, raw in validated_rows:
+            # 2. Preload all FeeStudents once into in-memory matching indices (eliminates N+1 lookups)
+            by_adm = {}
+            by_phone = defaultdict(list)
+            by_name_cls = {}
+            by_name_parent = {}
+
+            def _index_student(st_obj):
+                if st_obj.admission_number:
+                    by_adm[st_obj.admission_number.strip().lower()] = st_obj
+                if st_obj.whatsapp_number:
+                    p = st_obj.whatsapp_number.strip()
+                    for p_key in ({p, p[-10:]} if len(p) >= 10 else {p}):
+                        if st_obj not in by_phone[p_key]:
+                            by_phone[p_key].append(st_obj)
+                if st_obj.student_name:
+                    sname_k = st_obj.student_name.strip().lower()
+                    if st_obj.fee_class_id:
+                        by_name_cls[(sname_k, st_obj.fee_class_id)] = st_obj
+                    if st_obj.parent_name:
+                        by_name_parent[(sname_k, st_obj.parent_name.strip().lower())] = st_obj
+
+            for existing_st in FeeStudent.objects.select_related("fee_class").all():
+                _index_student(existing_st)
+
+            seen_obj_ptrs = set()
+            pending_creates = []
+            pending_updates = {}
+            # (st_obj, action, prev_snapshot, received_fee, is_dup_in_batch)
+            row_events = []
+            target_received_by_ptr = {}
+
+            for parsed, _raw in validated_rows:
                 s_name = parsed["student_name"]
                 c_name = parsed["class_name"]
                 sec = parsed["section"]
                 phone = parsed["phone"]
                 p_name = parsed["parent_name"]
                 adm_no = parsed["admission_number"]
+                has_class_cell = parsed["_has_class_cell"]
 
-                norm_r = parsed.get("_norm_raw", {})
-                has_class_cell = any(
-                    k in norm_r and norm_r[k] is not None and str(norm_r[k]).strip() not in ("", "none", "nan", "None", "NaN")
-                    for k in ("class", "class_name", "grade", "standard", "class_sec")
-                )
-
-                fee_cls = FeeClass.objects.filter(name__iexact=c_name, section__iexact=sec).first()
-                if not fee_cls and has_class_cell:
-                    fee_cls = FeeClass.objects.create(
-                        name=c_name,
-                        section=sec,
-                        is_active=True,
-                    )
-                    classes_created += 1
+                cls_key = (c_name.strip().lower(), sec.strip().lower())
+                fee_cls = class_map.get(cls_key)
 
                 # Match existing student: 1) admission_number, 2) whatsapp_number, 3) careful name fallback
-                st = None
-                if adm_no:
-                    st = FeeStudent.objects.filter(admission_number__iexact=adm_no).first()
+                st = by_adm.get(adm_no.strip().lower()) if adm_no else None
                 if not st and phone:
-                    phone_candidates = {phone}
-                    if len(phone) >= 10:
-                        phone_candidates.add(phone[-10:])
-                    phone_matches = list(FeeStudent.objects.filter(whatsapp_number__in=phone_candidates))
+                    phone_candidates = {phone, phone[-10:]} if len(phone) >= 10 else {phone}
+                    phone_matches = []
+                    seen_pm_ptrs = set()
+                    for pk in phone_candidates:
+                        for m in by_phone.get(pk, []):
+                            if id(m) not in seen_pm_ptrs:
+                                seen_pm_ptrs.add(id(m))
+                                phone_matches.append(m)
                     if len(phone_matches) == 1:
                         only_st = phone_matches[0]
                         if not s_name or only_st.student_name.strip().lower() == s_name.strip().lower():
@@ -834,14 +811,15 @@ class ManagementFeeStudentImportView(APIView):
                             None,
                         )
                 if not st:
-                    if fee_cls:
-                        st = FeeStudent.objects.filter(student_name__iexact=s_name, fee_class=fee_cls).first()
+                    sname_k = s_name.strip().lower()
+                    if fee_cls and fee_cls.id:
+                        st = by_name_cls.get((sname_k, fee_cls.id))
                     if not st and p_name:
-                        st = FeeStudent.objects.filter(student_name__iexact=s_name, parent_name__iexact=p_name).first()
+                        st = by_name_parent.get((sname_k, p_name.strip().lower()))
 
-                if st:
+                if st is not None:
                     prev_snapshot = _snapshot_student(st)
-                    is_dup_in_batch = st.id in seen_student_ids
+                    is_dup_in_batch = id(st) in seen_obj_ptrs
                     st.student_name = s_name
                     if p_name:
                         st.parent_name = p_name
@@ -866,32 +844,21 @@ class ManagementFeeStudentImportView(APIView):
                         q_vals = [st.q1_fee, st.q2_fee, st.q3_fee, st.q4_fee]
                         if any(v is not None for v in q_vals):
                             st.total_fee = sum((v or Decimal("0.00")) for v in q_vals)
-                    st.save()
-
-                    get_or_create_student_receivable_account(st)
-                    _sync_imported_received(st, parsed.get("received_fee"))
-                    bd = get_student_quarterly_fee_breakdown(st.id, academic_year=academic_year)
-                    FeeStudent.objects.filter(id=st.id).update(fees_due=bd["due_till_now"])
-                    st.fees_due = bd["due_till_now"]
-
-                    FeeStudentImportAudit.objects.create(
-                        student=st,
-                        import_batch_id=import_batch_id,
-                        source_filename=source_filename,
-                        action="UPDATED",
-                        previous_data=prev_snapshot,
-                        new_data=_snapshot_student(st),
-                    )
+                    _index_student(st)
+                    if st.id is not None:
+                        pending_updates[st.id] = st
                     if is_dup_in_batch:
                         duplicate_rows_merged += 1
                     else:
                         updated_count += 1
-                    seen_student_ids.add(st.id)
+                    seen_obj_ptrs.add(id(st))
+                    row_events.append((st, "UPDATED", prev_snapshot))
                 else:
                     if not fee_cls:
                         fee_cls = FeeClass.objects.create(name=c_name, section=sec, is_active=True)
+                        class_map[cls_key] = fee_cls
                         classes_created += 1
-                    st = FeeStudent.objects.create(
+                    st = FeeStudent(
                         student_name=s_name,
                         parent_name=p_name,
                         whatsapp_number=phone,
@@ -903,22 +870,306 @@ class ManagementFeeStudentImportView(APIView):
                         q4_fee=parsed["q4_fee"],
                         total_fee=parsed["total_fee"],
                     )
-                    get_or_create_student_receivable_account(st)
-                    _sync_imported_received(st, parsed.get("received_fee"))
-                    bd = get_student_quarterly_fee_breakdown(st.id, academic_year=academic_year)
-                    FeeStudent.objects.filter(id=st.id).update(fees_due=bd["due_till_now"])
-                    st.fees_due = bd["due_till_now"]
-
-                    FeeStudentImportAudit.objects.create(
-                        student=st,
-                        import_batch_id=import_batch_id,
-                        source_filename=source_filename,
-                        action="CREATED",
-                        previous_data={},
-                        new_data=_snapshot_student(st),
-                    )
+                    pending_creates.append(st)
+                    _index_student(st)
                     created_count += 1
-                    seen_student_ids.add(st.id)
+                    seen_obj_ptrs.add(id(st))
+                    row_events.append((st, "CREATED", {}))
+
+                if parsed.get("received_fee") is not None:
+                    target_received_by_ptr[id(st)] = (st, parsed["received_fee"])
+
+            # 3. Flush student creates & updates in bulk batches
+            if pending_creates:
+                FeeStudent.objects.bulk_create(pending_creates, batch_size=500)
+            if pending_updates:
+                FeeStudent.objects.bulk_update(
+                    list(pending_updates.values()),
+                    [
+                        "student_name",
+                        "parent_name",
+                        "whatsapp_number",
+                        "fee_class",
+                        "admission_number",
+                        "q1_fee",
+                        "q2_fee",
+                        "q3_fee",
+                        "q4_fee",
+                        "total_fee",
+                    ],
+                    batch_size=500,
+                )
+
+            # Unique touched FeeStudent instances (all now have .id populated)
+            touched_by_id = {}
+            for st_obj, _act, _prev in row_events:
+                touched_by_id[st_obj.id] = st_obj
+            touched_students = list(touched_by_id.values())
+
+            # 4. Bulk ensure COA sub-ledger Accounts (1100-{id})
+            code_to_st = {f"1100-{st.id}": st for st in touched_students}
+            acc_by_code = {
+                acc.code: acc
+                for acc in Account.objects.filter(code__in=list(code_to_st.keys()))
+            }
+            missing_accounts = [
+                Account(
+                    code=code,
+                    name=f"Receivable - {st.student_name} (#{st.id})",
+                    account_type="ASSET",
+                    student=st,
+                    is_active=True,
+                )
+                for code, st in code_to_st.items()
+                if code not in acc_by_code
+            ]
+            if missing_accounts:
+                Account.objects.bulk_create(missing_accounts, batch_size=500)
+                for acc in Account.objects.filter(code__in=[a.code for a in missing_accounts]):
+                    acc_by_code[acc.code] = acc
+
+            # 5. Bulk sync imported Received amounts (idempotent IMP-{yr}-{st.id} bank entries)
+            if target_received_by_ptr:
+                sync_targets = {st.id: (st, rec) for st, rec in target_received_by_ptr.values()}
+                sync_sids = list(sync_targets.keys())
+                imp_receipt_by_sid = {sid: f"IMP-{str(academic_year)[:4]}-{sid}" for sid in sync_sids}
+                all_imp_receipts = list(imp_receipt_by_sid.values())
+
+                existing_jes_by_rcpt = {
+                    je.receipt_number: je
+                    for je in JournalEntry.objects.filter(
+                        academic_year=academic_year,
+                        receipt_number__in=all_imp_receipts,
+                    )
+                }
+                existing_je_ids = [je.id for je in existing_jes_by_rcpt.values()]
+                items_by_je_id = defaultdict(list)
+                if existing_je_ids:
+                    for itm in JournalItem.objects.filter(journal_entry_id__in=existing_je_ids):
+                        items_by_je_id[itm.journal_entry_id].append(itm)
+
+                non_import_paid_by_sid = {
+                    row["student_id"]: (row["total_cr"] or Decimal("0.00"))
+                    for row in (
+                        JournalItem.objects.filter(
+                            student_id__in=sync_sids,
+                            account__code__startswith="1100",
+                            credit__gt=0,
+                            journal_entry__academic_year=academic_year,
+                            journal_entry__reference_type__in=["CASH_RECEIPT", "BANK_RECEIPT", "ANNUAL_DISCOUNT"],
+                        )
+                        .exclude(journal_entry__quarter="ACTIVITY")
+                        .exclude(journal_entry__receipt_number__in=all_imp_receipts)
+                        .values("student_id")
+                        .annotate(total_cr=Sum("credit"))
+                    )
+                }
+
+                bank_acc = import_accounts.get("1020") or import_accounts["1010"]
+                prefix = f"JE-{str(academic_year)[:4]}-"
+                last_entry = (
+                    JournalEntry.objects.filter(entry_number__startswith=prefix)
+                    .order_by("-entry_number")
+                    .values_list("entry_number", flat=True)
+                    .first()
+                )
+                if last_entry:
+                    try:
+                        next_je_num = int(last_entry.split("-")[-1]) + 1
+                    except (ValueError, IndexError):
+                        next_je_num = JournalEntry.objects.count() + 1
+                else:
+                    next_je_num = JournalEntry.objects.count() + 1
+
+                jes_to_update = []
+                items_to_update = []
+                new_je_specs = []
+                delete_je_ids = []
+                delete_receipts = []
+                needed_sessions_data = {}
+
+                for sid, (st_obj, target_rec) in sync_targets.items():
+                    imp_receipt = imp_receipt_by_sid[sid]
+                    imp_je = existing_jes_by_rcpt.get(imp_receipt)
+                    non_imp_paid = non_import_paid_by_sid.get(sid, Decimal("0.00"))
+                    needed_imp = max(Decimal("0.00"), target_rec - non_imp_paid)
+                    st_rec = acc_by_code[f"1100-{sid}"]
+
+                    if needed_imp > 0:
+                        narration_txt = (
+                            f"Opening Received imported from sheet ({source_filename}) "
+                            f"for {st_obj.student_name}"
+                        )
+                        if imp_je:
+                            if imp_je.narration != narration_txt:
+                                imp_je.narration = narration_txt
+                                jes_to_update.append(imp_je)
+                            for itm in items_by_je_id.get(imp_je.id, []):
+                                if itm.account_id == bank_acc.id and itm.debit != needed_imp:
+                                    itm.debit = needed_imp
+                                    items_to_update.append(itm)
+                                elif itm.account_id == st_rec.id and itm.credit != needed_imp:
+                                    itm.credit = needed_imp
+                                    items_to_update.append(itm)
+                            needed_sessions_data[imp_receipt] = (st_obj, needed_imp, imp_je)
+                        else:
+                            entry_no = f"{prefix}{next_je_num:05d}"
+                            next_je_num += 1
+                            new_je = JournalEntry(
+                                entry_number=entry_no,
+                                date=opening_credit_date,
+                                narration=narration_txt,
+                                reference_type="BANK_RECEIPT",
+                                academic_year=academic_year,
+                                quarter="OTHER",
+                                created_by="Excel Import",
+                                receipt_number=imp_receipt,
+                            )
+                            new_je_specs.append((new_je, st_obj, st_rec, needed_imp, imp_receipt))
+                    elif imp_je:
+                        delete_receipts.append(imp_receipt)
+                        delete_je_ids.append(imp_je.id)
+
+                if delete_receipts:
+                    FeePaymentSession.objects.filter(
+                        academic_year=academic_year,
+                        receipt_number__in=delete_receipts,
+                    ).delete()
+                if delete_je_ids:
+                    JournalItem.objects.filter(journal_entry_id__in=delete_je_ids).delete()
+                    JournalEntry.objects.filter(id__in=delete_je_ids).delete()
+
+                if jes_to_update:
+                    JournalEntry.objects.bulk_update(jes_to_update, ["narration"], batch_size=500)
+                if items_to_update:
+                    JournalItem.objects.bulk_update(items_to_update, ["debit", "credit"], batch_size=500)
+
+                if new_je_specs:
+                    JournalEntry.objects.bulk_create([x[0] for x in new_je_specs], batch_size=500)
+                    created_je_by_entry_no = {
+                        je.entry_number: je
+                        for je in JournalEntry.objects.filter(
+                            entry_number__in=[x[0].entry_number for x in new_je_specs]
+                        )
+                    }
+                    new_items = []
+                    for new_je_stub, st_obj, st_rec, needed_imp, imp_receipt in new_je_specs:
+                        persisted_je = created_je_by_entry_no[new_je_stub.entry_number]
+                        new_items.append(
+                            JournalItem(
+                                journal_entry=persisted_je,
+                                account=bank_acc,
+                                student=None,
+                                debit=needed_imp,
+                                credit=Decimal("0.00"),
+                            )
+                        )
+                        new_items.append(
+                            JournalItem(
+                                journal_entry=persisted_je,
+                                account=st_rec,
+                                student=st_obj,
+                                debit=Decimal("0.00"),
+                                credit=needed_imp,
+                            )
+                        )
+                        needed_sessions_data[imp_receipt] = (st_obj, needed_imp, persisted_je)
+                    if new_items:
+                        JournalItem.objects.bulk_create(new_items, batch_size=500)
+
+                if needed_sessions_data:
+                    existing_sessions = {
+                        s.receipt_number: s
+                        for s in FeePaymentSession.objects.filter(
+                            academic_year=academic_year,
+                            receipt_number__in=list(needed_sessions_data.keys()),
+                        )
+                    }
+                    now_ts = timezone.now()
+                    sessions_to_update = []
+                    sessions_to_create = []
+                    collected_tag = f"Excel Import|DATE:{opening_credit_date.strftime('%Y-%m-%d')}|WAIVE:1|OFFLINE"
+
+                    for rcpt, (st_obj, needed_imp, persisted_je) in needed_sessions_data.items():
+                        sess = existing_sessions.get(rcpt)
+                        if sess:
+                            sess.student = st_obj
+                            sess.amount = needed_imp
+                            sess.gross_amount = needed_imp
+                            sess.discount_amount = Decimal("0.00")
+                            sess.payment_mode = "ONLINE"
+                            sess.otp_code = "IMPORT"
+                            sess.parent_phone = st_obj.whatsapp_number or ""
+                            sess.quarter = "OTHER"
+                            sess.otp_expires_at = now_ts
+                            sess.collected_by = collected_tag
+                            sess.status = "VERIFIED"
+                            sess.journal_entry = persisted_je
+                            sessions_to_update.append(sess)
+                        else:
+                            sessions_to_create.append(
+                                FeePaymentSession(
+                                    receipt_number=rcpt,
+                                    academic_year=academic_year,
+                                    student=st_obj,
+                                    amount=needed_imp,
+                                    gross_amount=needed_imp,
+                                    discount_amount=Decimal("0.00"),
+                                    payment_mode="ONLINE",
+                                    otp_code="IMPORT",
+                                    parent_phone=st_obj.whatsapp_number or "",
+                                    quarter="OTHER",
+                                    otp_expires_at=now_ts,
+                                    collected_by=collected_tag,
+                                    status="VERIFIED",
+                                    journal_entry=persisted_je,
+                                )
+                            )
+                    if sessions_to_update:
+                        FeePaymentSession.objects.bulk_update(
+                            sessions_to_update,
+                            [
+                                "student",
+                                "amount",
+                                "gross_amount",
+                                "discount_amount",
+                                "payment_mode",
+                                "otp_code",
+                                "parent_phone",
+                                "quarter",
+                                "otp_expires_at",
+                                "collected_by",
+                                "status",
+                                "journal_entry",
+                            ],
+                            batch_size=500,
+                        )
+                    if sessions_to_create:
+                        FeePaymentSession.objects.bulk_create(sessions_to_create, batch_size=500)
+
+            # 6. Bulk sync fees_due across all students (3 queries total) & bulk save import audit trail
+            sync_students_fees_due(academic_year=academic_year)
+            due_map = {
+                row["id"]: row["fees_due"]
+                for row in FeeStudent.objects.filter(id__in=list(touched_by_id.keys())).values("id", "fees_due")
+            }
+            for st_id, st_obj in touched_by_id.items():
+                if st_id in due_map:
+                    st_obj.fees_due = due_map[st_id]
+
+            audit_rows = [
+                FeeStudentImportAudit(
+                    student=st_obj,
+                    import_batch_id=import_batch_id,
+                    source_filename=source_filename,
+                    action=action,
+                    previous_data=prev_snapshot,
+                    new_data=_snapshot_student(st_obj),
+                )
+                for st_obj, action, prev_snapshot in row_events
+            ]
+            if audit_rows:
+                FeeStudentImportAudit.objects.bulk_create(audit_rows, batch_size=500)
 
         return Response({
             "success": True,

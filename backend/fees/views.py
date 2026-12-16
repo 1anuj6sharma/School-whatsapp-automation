@@ -1,5 +1,7 @@
 import io
 import csv
+import logging
+import time
 import uuid
 from collections import defaultdict
 from datetime import date as dt_date
@@ -475,14 +477,18 @@ def _detect_header_and_rows(table_rows):
         if (hits & student_markers) and len(hits) >= 2:
             header_idx = idx
             break
-    headers = [_normalize_header_key(c) for c in table_rows[header_idx]]
+    headers = [_normalize_header_key(c) for c in table_rows[header_idx][:60]]
+    while headers and not headers[-1]:
+        headers.pop()
+    col_limit = len(headers)
     parsed_records = []
     for row in table_rows[header_idx + 1:]:
-        if not row or not any(c is not None and str(c).strip() != "" for c in row):
+        trimmed = row[:col_limit]
+        if not trimmed or not any(c is not None and (not isinstance(c, str) or c.strip() != "") for c in trimmed):
             continue
         row_dict = {}
-        for col_idx, val in enumerate(row):
-            if col_idx < len(headers) and headers[col_idx]:
+        for col_idx, val in enumerate(trimmed):
+            if headers[col_idx]:
                 row_dict[headers[col_idx]] = val
         name_candidate = ""
         for nk in ("student_name", "student", "name", "studentname", "full_name"):
@@ -605,17 +611,33 @@ class ManagementFeeStudentImportView(APIView):
     Auto-creates/links FeeClass and individual sub-ledger Account (1100-{id}) in COA.
     """
     def post(self, request):
+        logger = logging.getLogger("school_whatsapp")
+        t_start = time.monotonic()
         records = []
         uploaded_file = request.FILES.get("file")
 
         if uploaded_file:
             filename = uploaded_file.name.lower()
+            logger.info(f"[Fee Import] Starting bulk import for '{uploaded_file.name}' ({uploaded_file.size} bytes)")
             if filename.endswith(".xlsx") or filename.endswith(".xls"):
                 try:
                     wb = openpyxl.load_workbook(uploaded_file, data_only=True, read_only=True)
                     try:
                         sheet = wb.active
-                        rows = list(sheet.iter_rows(values_only=True))
+                        rows = []
+                        empty_streak = 0
+                        seen_data = False
+                        for r in sheet.iter_rows(values_only=True, max_col=60):
+                            if not r or not any(c is not None and (not isinstance(c, str) or c.strip() != "") for c in r):
+                                if seen_data:
+                                    empty_streak += 1
+                                    if empty_streak >= 200:
+                                        break
+                                rows.append(())
+                                continue
+                            seen_data = True
+                            empty_streak = 0
+                            rows.append(r)
                     finally:
                         wb.close()
                     if rows:
@@ -647,6 +669,8 @@ class ManagementFeeStudentImportView(APIView):
 
         if not records:
             return Response({"error": "No student rows found in the uploaded data."}, status=status.HTTP_400_BAD_REQUEST)
+
+        logger.info(f"[Fee Import] Parsed {len(records)} rows in {time.monotonic() - t_start:.2f}s")
 
         # Validate all rows before saving any changes
         validation_errors = []
@@ -1170,6 +1194,11 @@ class ManagementFeeStudentImportView(APIView):
             ]
             if audit_rows:
                 FeeStudentImportAudit.objects.bulk_create(audit_rows, batch_size=500)
+
+        logger.info(
+            f"[Fee Import] Completed '{source_filename}': {created_count} created, {updated_count} updated "
+            f"in {time.monotonic() - t_start:.2f}s"
+        )
 
         return Response({
             "success": True,

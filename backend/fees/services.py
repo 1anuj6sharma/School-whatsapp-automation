@@ -16,7 +16,7 @@ from django.db import transaction
 from django.db.models import Sum, Count
 from .models import (
     Account, JournalEntry, JournalItem, FeeSlab, FeePaymentSession,
-    FeeStudent, FeeClass, ActivityFee, CashDrawerClosing
+    FeeStudent, FeeClass, ActivityFee, CashDrawerClosing, FeeStudentImportAudit
 )
 # Alias dedicated models for full isolation from marketing Student/Class
 Student = FeeStudent
@@ -1205,6 +1205,20 @@ def get_all_students_quarterly_defaulters(academic_year="2026-2027", class_id=No
             if amt > 0:
                 student_tagged_paid[st_id][q_code] += amt
 
+    applied_fee_by_st = {}
+    if student_ids:
+        for arow in (
+            FeeStudentImportAudit.objects.filter(student_id__in=student_ids)
+            .order_by("student_id", "-id")
+            .values("student_id", "new_data")
+        ):
+            sid = arow["student_id"]
+            if sid in applied_fee_by_st:
+                continue
+            nd = arow["new_data"] or {}
+            if nd.get("applied_fee") is not None:
+                applied_fee_by_st[sid] = nd["applied_fee"]
+
     results = []
     total_outstanding_dues = Decimal("0.00")
     total_penalties = Decimal("0.00")
@@ -1438,8 +1452,11 @@ def get_all_students_quarterly_defaulters(academic_year="2026-2027", class_id=No
             total_outstanding_dues += st_total_due
             total_penalties += st_penalty
 
+            st_applied_val = applied_fee_by_st.get(st.id) or str(st.total_fee if st.total_fee is not None else (st_total_due + total_st_credits))
+
             results.append({
                 "student_id": st.id,
+                "admission_number": st.admission_number or "",
                 "student_name": st.student_name,
                 "parent_name": st.parent_name or "",
                 "whatsapp_number": st.whatsapp_number or "",
@@ -1449,6 +1466,8 @@ def get_all_students_quarterly_defaulters(academic_year="2026-2027", class_id=No
                 "quarter": "ANNUAL",
                 "quarter_name": "Annual Tuition Fee (Full Year)",
                 "cutoff_date": "",
+                "applied_fee": str(st_applied_val),
+                "received_fee": str(total_st_credits),
                 "base_due": str(st_total_due),
                 "annual_base_due": str(st_total_due),
                 "due_till_now": str(st_due_till_now),
@@ -1474,8 +1493,11 @@ def get_all_students_quarterly_defaulters(academic_year="2026-2027", class_id=No
             total_outstanding_dues += st_due_till_now
             total_penalties += st_penalty
 
+            st_applied_val = applied_fee_by_st.get(st.id) or str(st.total_fee if st.total_fee is not None else (st_due_till_now + total_st_credits))
+
             results.append({
                 "student_id": st.id,
+                "admission_number": st.admission_number or "",
                 "student_name": st.student_name,
                 "parent_name": st.parent_name or "",
                 "whatsapp_number": st.whatsapp_number or "",
@@ -1485,6 +1507,8 @@ def get_all_students_quarterly_defaulters(academic_year="2026-2027", class_id=No
                 "quarter": "TILL_NOW",
                 "quarter_name": "Till Now Tuition Due (All Commenced Quarters)",
                 "cutoff_date": "",
+                "applied_fee": str(st_applied_val),
+                "received_fee": str(total_st_credits),
                 "base_due": str(st_due_till_now),
                 "annual_base_due": str(st_total_due),
                 "due_till_now": str(st_due_till_now),

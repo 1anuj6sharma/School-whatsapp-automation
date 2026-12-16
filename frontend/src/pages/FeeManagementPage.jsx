@@ -75,6 +75,7 @@ export function FeeManagementPage({
   const [studentClassId, setStudentClassId] = useState("");
   const [studentPage, setStudentPage] = useState(1);
   const studentPageSize = 25;
+  const [studentViewMode, setStudentViewMode] = useState("sheet"); // "sheet" (2026-27 OutStandings) | "quarterly" (Q1-Q4)
 
   // Add Fee Student Modal State
   const [showAddStudentModal, setShowAddStudentModal] = useState(false);
@@ -840,7 +841,11 @@ export function FeeManagementPage({
             <Calendar className="w-3.5 h-3.5 text-slate-500" />
             <select
               value={academicYear}
-              onChange={(e) => setAcademicYear(e.target.value)}
+              onChange={(e) => {
+                const yr = e.target.value;
+                setAcademicYear(yr);
+                setStudentViewMode(yr === "2026-2027" ? "sheet" : "quarterly");
+              }}
               className="bg-transparent font-bold text-slate-800 outline-hidden cursor-pointer"
             >
               {ACADEMIC_YEARS.map((yr) => (
@@ -1270,6 +1275,31 @@ export function FeeManagementPage({
                 </button>
               )}
 
+              <div className="inline-flex rounded-xl bg-slate-100 p-0.5 border border-slate-200/80">
+                <button
+                  type="button"
+                  onClick={() => setStudentViewMode("sheet")}
+                  className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold transition-all cursor-pointer ${
+                    studentViewMode === "sheet"
+                      ? "bg-white text-teal-800 shadow-2xs"
+                      : "text-slate-600 hover:text-slate-900"
+                  }`}
+                >
+                  Sheet Format (Applied / Balance)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setStudentViewMode("quarterly")}
+                  className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold transition-all cursor-pointer ${
+                    studentViewMode === "quarterly"
+                      ? "bg-white text-teal-800 shadow-2xs"
+                      : "text-slate-600 hover:text-slate-900"
+                  }`}
+                >
+                  Quarterly (Q1–Q4)
+                </button>
+              </div>
+
               <span className="text-xs text-slate-500 font-semibold mr-1">
                 Found{" "}
                 <span className="font-bold text-slate-900">
@@ -1351,17 +1381,33 @@ export function FeeManagementPage({
                           title="Select / Deselect all on this page"
                         />
                       </th>
-                      <th className="py-3 px-4">Sub-Ledger Code</th>
+                      <th className="py-3 px-4">
+                        {studentViewMode === "sheet" ? "Reg I.d / Code" : "Sub-Ledger Code"}
+                      </th>
                       <th className="py-3 px-4">Student Name</th>
                       <th className="py-3 px-4">Class &amp; Section</th>
-                      <th className="py-3 px-4">Parent Name</th>
-                      <th className="py-3 px-4">WhatsApp Contact</th>
-                      <th className="py-3 px-4">Q1 Due</th>
-                      <th className="py-3 px-4">Q2 Due</th>
-                      <th className="py-3 px-4">Q3 Due</th>
-                      <th className="py-3 px-4">Q4 Due</th>
-                      <th className="py-3 px-4">Late Penalty</th>
-                      <th className="py-3 px-4">Ledger Outstanding</th>
+                      <th className="py-3 px-4">
+                        {studentViewMode === "sheet" ? "Father Name" : "Parent Name"}
+                      </th>
+                      {studentViewMode === "sheet" ? (
+                        <>
+                          <th className="py-3 px-4 text-right">Applied</th>
+                          <th className="py-3 px-4 text-right">Received</th>
+                          <th className="py-3 px-4 text-right">Balance</th>
+                          <th className="py-3 px-4 text-right">Late Penalty</th>
+                          <th className="py-3 px-4">Mobile</th>
+                        </>
+                      ) : (
+                        <>
+                          <th className="py-3 px-4">WhatsApp Contact</th>
+                          <th className="py-3 px-4">Q1 Due</th>
+                          <th className="py-3 px-4">Q2 Due</th>
+                          <th className="py-3 px-4">Q3 Due</th>
+                          <th className="py-3 px-4">Q4 Due</th>
+                          <th className="py-3 px-4">Late Penalty</th>
+                          <th className="py-3 px-4">Ledger Outstanding</th>
+                        </>
+                      )}
                       <th className="py-3 px-4 text-center w-56">Action</th>
                     </tr>
                   </thead>
@@ -1386,8 +1432,21 @@ export function FeeManagementPage({
                             className="rounded border-slate-300 text-teal-600 focus:ring-teal-500 cursor-pointer"
                           />
                         </td>
-                        <td className="py-3 px-4 font-mono font-bold text-teal-800 text-[11px]">
-                          1100-{st.id}
+                        <td className="py-3 px-4 font-mono text-[11px]">
+                          {studentViewMode === "sheet" && st.admission_number ? (
+                            <div>
+                              <span className="font-bold text-slate-900 block">
+                                {st.admission_number}
+                              </span>
+                              <span className="text-[10px] text-teal-700">
+                                1100-{st.id}
+                              </span>
+                            </div>
+                          ) : (
+                            <span className="font-bold text-teal-800">
+                              1100-{st.id}
+                            </span>
+                          )}
                         </td>
                         <td className="py-3 px-4">
                           <div className="flex items-center gap-2">
@@ -1400,7 +1459,7 @@ export function FeeManagementPage({
                               <span className="font-bold text-slate-900 text-xs block">
                                 {st.student_name}
                               </span>
-                              {st.admission_number && (
+                              {st.admission_number && studentViewMode !== "sheet" && (
                                 <span className="text-[10px] text-slate-400 font-mono">
                                   Adm: {st.admission_number}
                                 </span>
@@ -1416,55 +1475,116 @@ export function FeeManagementPage({
                         <td className="py-3 px-4 text-slate-600 font-medium">
                           {st.parent_name || "—"}
                         </td>
-                        <td className="py-3 px-4 font-mono text-slate-700">
-                          {st.whatsapp_number ? `+${st.whatsapp_number}` : "—"}
-                        </td>
-                        <td className="py-3 px-3 text-right font-mono text-xs text-slate-700 whitespace-nowrap">
-                          ₹{Number(st.q1_fee || 0).toLocaleString("en-IN")}
-                        </td>
-                        <td className="py-3 px-3 text-right font-mono text-xs text-slate-700 whitespace-nowrap">
-                          ₹{Number(st.q2_fee || 0).toLocaleString("en-IN")}
-                        </td>
-                        <td className="py-3 px-3 text-right font-mono text-xs text-slate-700 whitespace-nowrap">
-                          ₹{Number(st.q3_fee || 0).toLocaleString("en-IN")}
-                        </td>
-                        <td className="py-3 px-3 text-right font-mono text-xs text-slate-700 whitespace-nowrap">
-                          ₹{Number(st.q4_fee || 0).toLocaleString("en-IN")}
-                        </td>
-                        <td className="py-3 px-3 text-right font-mono font-bold text-xs whitespace-nowrap">
-                          {Number(st.late_penalty || 0) > 0 ? (
-                            <span className="px-2 py-0.5 rounded bg-amber-100 text-amber-800 border border-amber-200">
-                              ₹{Number(st.late_penalty).toLocaleString("en-IN")}
-                            </span>
-                          ) : (
-                            <span className="text-slate-400 font-normal">
-                              ₹0
-                            </span>
-                          )}
-                        </td>
-                        <td className="py-3 px-4 text-right font-mono font-bold text-xs">
-                          {Number(st.fees_due || 0) > 0 ? (
-                            <span className="text-rose-600 block">
+                        {studentViewMode === "sheet" ? (
+                          <>
+                            <td className="py-3 px-4 text-right font-mono font-semibold text-xs text-slate-800 whitespace-nowrap">
                               ₹
-                              {Number(st.fees_due).toLocaleString("en-IN", {
+                              {Number(st.applied_fee ?? st.total_fee ?? 0).toLocaleString("en-IN", {
                                 minimumFractionDigits: 2,
                               })}
-                            </span>
-                          ) : (
-                            <span className="text-emerald-600 block">
-                              ₹0.00
-                            </span>
-                          )}
-                          {Number(st.activity_due || 0) > 0 && (
-                            <span className="mt-0.5 inline-block px-1.5 py-0.5 rounded bg-purple-50 text-purple-700 border border-purple-200 text-[10px] font-bold">
-                              + ₹
-                              {Number(st.activity_due).toLocaleString("en-IN", {
+                            </td>
+                            <td className="py-3 px-4 text-right font-mono font-semibold text-xs text-emerald-700 whitespace-nowrap">
+                              ₹
+                              {Number(st.received_fee ?? st.total_paid ?? 0).toLocaleString("en-IN", {
                                 minimumFractionDigits: 2,
-                              })}{" "}
-                              Activity
-                            </span>
-                          )}
-                        </td>
+                              })}
+                            </td>
+                            <td className="py-3 px-4 text-right font-mono font-bold text-xs whitespace-nowrap">
+                              {Number(st.balance_due ?? st.fees_due ?? 0) > 0 ? (
+                                <span className="text-rose-600 block">
+                                  ₹
+                                  {Number(st.balance_due ?? st.fees_due ?? 0).toLocaleString("en-IN", {
+                                    minimumFractionDigits: 2,
+                                  })}
+                                </span>
+                              ) : (
+                                <span className="text-emerald-600 block">
+                                  ₹0.00
+                                </span>
+                              )}
+                              {Number(st.activity_due || 0) > 0 && (
+                                <span className="mt-0.5 inline-block px-1.5 py-0.5 rounded bg-purple-50 text-purple-700 border border-purple-200 text-[10px] font-bold">
+                                  + ₹
+                                  {Number(st.activity_due).toLocaleString("en-IN", {
+                                    minimumFractionDigits: 2,
+                                  })}{" "}
+                                  Activity
+                                </span>
+                              )}
+                            </td>
+                            <td className="py-3 px-3 text-right font-mono font-bold text-xs whitespace-nowrap">
+                              {Number(st.late_penalty || 0) > 0 ? (
+                                <span className="px-2 py-0.5 rounded bg-amber-100 text-amber-800 border border-amber-200">
+                                  ₹{Number(st.late_penalty).toLocaleString("en-IN")}
+                                </span>
+                              ) : (
+                                <span className="text-slate-400 font-normal">
+                                  ₹0
+                                </span>
+                              )}
+                            </td>
+                            <td className="py-3 px-4 font-mono text-slate-700 whitespace-nowrap">
+                              {st.whatsapp_number ? st.whatsapp_number : "—"}
+                            </td>
+                          </>
+                        ) : (
+                          <>
+                            <td className="py-3 px-4 font-mono text-slate-700">
+                              {st.whatsapp_number ? `+${st.whatsapp_number}` : "—"}
+                            </td>
+                            <td className="py-3 px-3 text-right font-mono text-xs text-slate-700 whitespace-nowrap">
+                              ₹{Number(st.q1_fee || 0).toLocaleString("en-IN")}
+                            </td>
+                            <td className="py-3 px-3 text-right font-mono text-xs text-slate-700 whitespace-nowrap">
+                              ₹{Number(st.q2_fee || 0).toLocaleString("en-IN")}
+                            </td>
+                            <td className="py-3 px-3 text-right font-mono text-xs text-slate-700 whitespace-nowrap">
+                              ₹{Number(st.q3_fee || 0).toLocaleString("en-IN")}
+                            </td>
+                            <td className="py-3 px-3 text-right font-mono text-xs text-slate-700 whitespace-nowrap">
+                              ₹{Number(st.q4_fee || 0).toLocaleString("en-IN")}
+                            </td>
+                            <td className="py-3 px-3 text-right font-mono font-bold text-xs whitespace-nowrap">
+                              {Number(st.late_penalty || 0) > 0 ? (
+                                <span className="px-2 py-0.5 rounded bg-amber-100 text-amber-800 border border-amber-200">
+                                  ₹{Number(st.late_penalty).toLocaleString("en-IN")}
+                                </span>
+                              ) : (
+                                <span className="text-slate-400 font-normal">
+                                  ₹0
+                                </span>
+                              )}
+                            </td>
+                            <td className="py-3 px-4 text-right font-mono font-bold text-xs">
+                              {Number(st.fees_due || 0) > 0 ? (
+                                <span className="text-rose-600 block">
+                                  ₹
+                                  {Number(st.fees_due).toLocaleString("en-IN", {
+                                    minimumFractionDigits: 2,
+                                  })}
+                                </span>
+                              ) : (
+                                <span className="text-emerald-600 block">
+                                  ₹0.00
+                                </span>
+                              )}
+                              {(Number(st.total_fee || 0) > 0 || Number(st.total_paid || 0) > 0) && (
+                                <span className="mt-0.5 block text-[10px] font-medium text-slate-400 whitespace-nowrap">
+                                  Total ₹{Number(st.total_fee || 0).toLocaleString("en-IN")} • Paid ₹{Number(st.total_paid || 0).toLocaleString("en-IN")}
+                                </span>
+                              )}
+                              {Number(st.activity_due || 0) > 0 && (
+                                <span className="mt-0.5 inline-block px-1.5 py-0.5 rounded bg-purple-50 text-purple-700 border border-purple-200 text-[10px] font-bold">
+                                  + ₹
+                                  {Number(st.activity_due).toLocaleString("en-IN", {
+                                    minimumFractionDigits: 2,
+                                  })}{" "}
+                                  Activity
+                                </span>
+                              )}
+                            </td>
+                          </>
+                        )}
                         <td className="py-3 px-4 text-center">
                           <div className="flex items-center justify-center gap-1.5">
                             <button

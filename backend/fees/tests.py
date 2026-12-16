@@ -1153,6 +1153,7 @@ class OutStandingsExcelImportAndPenaltyScheduleTests(TestCase):
 
         with patch("django.utils.timezone.now") as mock_now:
             mock_now.return_value.date.return_value = date(2026, 12, 16)
+            roster_resp = self.client.get("/api/fees/management/students?academic_year=2026-2027")
             due_resp = self.client.get(
                 "/api/fees/operator/defaulters/?academic_year=2026-2027&quarter=ANNUAL"
             )
@@ -1160,14 +1161,23 @@ class OutStandingsExcelImportAndPenaltyScheduleTests(TestCase):
                 "/api/fees/cash-drawer/summary/?academic_year=2026-2027&date=2026-12-16"
             )
 
+        self.assertEqual(roster_resp.status_code, 200)
+        roster_by_name = {s["student_name"]: s for s in roster_resp.data["students"]}
+        self.assertEqual(Decimal(roster_by_name["ATHARV YADAV"]["applied_fee"]), Decimal("22000.00"))
+        self.assertEqual(Decimal(roster_by_name["ATHARV YADAV"]["received_fee"]), Decimal("16000.00"))
+        self.assertEqual(Decimal(roster_by_name["ATHARV YADAV"]["balance_due"]), Decimal("5000.00"))
+
         self.assertEqual(due_resp.status_code, 200)
         by_name = {d["student_name"]: d for d in due_resp.data["defaulters"]}
+        self.assertEqual(Decimal(str(by_name["ATHARV YADAV"]["applied_fee"])), Decimal("22000.00"))
+        self.assertEqual(Decimal(str(by_name["ATHARV YADAV"]["received_fee"])), Decimal("16000.00"))
         self.assertEqual(Decimal(str(by_name["ADVIK BHATEJA"]["base_due"])), Decimal("7000.00"))
         self.assertEqual(Decimal(str(by_name["ATHARV YADAV"]["base_due"])), Decimal("5000.00"))
         self.assertEqual(Decimal(str(by_name["PRANSHI SINGHAL"]["base_due"])), Decimal("9666.00"))
-        # ADVIK paid 21000 (covers Q1+Q2+Q3 @ 7000 each -> remaining 7000 is Q4 which isn't overdue on Dec 16)
-        self.assertEqual(Decimal(str(by_name["ADVIK BHATEJA"]["late_penalty"])), Decimal("0.00"))
-        # PRANSHI (3000/qtr, paid 2334) has Q1, Q2, Q3 overdue on Dec 16 -> flat Rs 100/qtr = 300.00
+        # ADVIK paid 21000 (covers Q1=7000, Q2=7000, Q3 partial=7000) -> Q3 balance 7000 is active immediately (Rs 100 penalty on Dec 16)
+        self.assertEqual(Decimal(str(by_name["ADVIK BHATEJA"]["late_penalty"])), Decimal("100.00"))
+        self.assertEqual(Decimal(str(by_name["ADVIK BHATEJA"]["due_till_now"])), Decimal("7000.00"))
+        # PRANSHI (Q1=3000, Q2=3000, Q3=6000, paid 2334) has Q1, Q2, Q3 overdue on Dec 16 -> flat Rs 100/qtr = 300.00
         self.assertEqual(Decimal(str(by_name["PRANSHI SINGHAL"]["late_penalty"])), Decimal("300.00"))
 
         self.assertEqual(drawer_resp.status_code, 200)

@@ -1927,8 +1927,16 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
                     <tr>
                       <th className="py-2.5 px-3">Student &amp; Class</th>
                       <th className="py-2.5 px-3">Parent Contact</th>
-                      <th className="py-2.5 px-3">Quarter</th>
-                      <th className="py-2.5 px-3 text-right">Base Due</th>
+                      <th className="py-2.5 px-3">
+                        {isTransitionYear && (defaulterQuarter === 'ANNUAL' || defaulterQuarter === 'TILL_NOW')
+                          ? 'Applied / Received'
+                          : 'Quarter'}
+                      </th>
+                      <th className="py-2.5 px-3 text-right">
+                        {isTransitionYear && (defaulterQuarter === 'ANNUAL' || defaulterQuarter === 'TILL_NOW')
+                          ? 'Balance'
+                          : 'Base Due'}
+                      </th>
                       <th className="py-2.5 px-3 text-right">Late Penalty</th>
                       <th className="py-2.5 px-3 text-right">Total Payable</th>
                       <th className="py-2.5 px-3 text-center">Status</th>
@@ -1940,16 +1948,31 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
                       <tr key={d.student_id} className={`hover:bg-slate-50/80 transition-colors ${d.is_overdue ? 'bg-red-50/30' : ''}`}>
                         <td className="py-2.5 px-3 font-semibold text-slate-900">
                           <div>{d.student_name}</div>
-                          <span className="text-[10px] font-normal text-slate-500">{d.class_name}</span>
+                          <span className="text-[10px] font-normal text-slate-500">
+                            {d.admission_number ? `${d.admission_number} • ` : ''}{d.class_name}
+                          </span>
                         </td>
                         <td className="py-2.5 px-3 text-slate-600">
                           <div>{d.parent_name || 'N/A'}</div>
-                          <div className="text-[10px] font-mono text-slate-400">{d.whatsapp_number}</div>
+                          <div className="text-[10px] font-mono text-slate-400">{d.whatsapp_number || '—'}</div>
                         </td>
                         <td className="py-2.5 px-3">
-                          <span className="font-semibold text-slate-700">{d.quarter_name}</span>
-                          {d.cutoff_date && (
-                            <span className="block text-[9px] text-slate-400 font-normal">Cutoff: {d.cutoff_date}</span>
+                          {isTransitionYear && (defaulterQuarter === 'ANNUAL' || defaulterQuarter === 'TILL_NOW') && d.applied_fee !== undefined ? (
+                            <div className="font-mono text-[10px] space-y-0.5">
+                              <div className="text-slate-700 font-semibold">
+                                Applied: ₹{Number(d.applied_fee || 0).toLocaleString('en-IN')}
+                              </div>
+                              <div className="text-emerald-700 font-semibold">
+                                Received: ₹{Number(d.received_fee || 0).toLocaleString('en-IN')}
+                              </div>
+                            </div>
+                          ) : (
+                            <>
+                              <span className="font-semibold text-slate-700">{d.quarter_name}</span>
+                              {d.cutoff_date && (
+                                <span className="block text-[9px] text-slate-400 font-normal">Cutoff: {d.cutoff_date}</span>
+                              )}
+                            </>
                           )}
                         </td>
                         <td className="py-2.5 px-3 text-right font-mono font-bold text-slate-900">

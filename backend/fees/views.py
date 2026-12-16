@@ -220,6 +220,23 @@ class ManagementFeeStudentsView(APIView):
                 if amt > 0:
                     tuition_tagged_paid_map.setdefault(sid, {})[q_code] = tuition_tagged_paid_map.get(sid, {}).get(q_code, Decimal("0.00")) + amt
 
+        applied_fee_by_student = {}
+        open_bal_by_student = {}
+        if student_ids:
+            for arow in (
+                FeeStudentImportAudit.objects.filter(student_id__in=student_ids)
+                .order_by("student_id", "-id")
+                .values("student_id", "new_data")
+            ):
+                sid = arow["student_id"]
+                if sid in applied_fee_by_student:
+                    continue
+                nd = arow["new_data"] or {}
+                if nd.get("applied_fee") is not None:
+                    applied_fee_by_student[sid] = nd["applied_fee"]
+                if nd.get("open_bal") is not None:
+                    open_bal_by_student[sid] = nd["open_bal"]
+
         from datetime import date as dt_date
         check_date = timezone.now().date()
         base_year = int(academic_year[:4]) if academic_year and academic_year[:4].isdigit() else check_date.year
@@ -336,6 +353,8 @@ class ManagementFeeStudentsView(APIView):
                 live_pen += p_val
 
             total_fee_val = st.total_fee if st.total_fee is not None else (q_billed["Q1"] + q_billed["Q2"] + q_billed["Q3"] + q_billed["Q4"])
+            applied_fee_val = applied_fee_by_student.get(st.id) or str(total_fee_val)
+            open_bal_val = open_bal_by_student.get(st.id) or "0.00"
 
             results.append({
                 "id": st.id,
@@ -347,6 +366,10 @@ class ManagementFeeStudentsView(APIView):
                 "section": st.fee_class.section if st.fee_class else "",
                 "admission_number": st.admission_number or "",
                 "slab_name": slab_label,
+                "applied_fee": str(applied_fee_val),
+                "received_fee": str(total_credits),
+                "balance_due": str(due_till_now),
+                "open_bal": str(open_bal_val),
                 "q1_fee": str(q_due_display["Q1"]),
                 "q2_fee": str(q_due_display["Q2"]),
                 "q3_fee": str(q_due_display["Q3"]),
@@ -375,6 +398,7 @@ class ManagementFeeStudentsView(APIView):
                 "q3_billed": str(q_billed["Q3"]),
                 "q4_billed": str(q_billed["Q4"]),
                 "total_fee": str(total_fee_val),
+                "total_paid": str(total_credits),
                 "late_penalty": str(live_pen),
                 "fees_due": str(due_till_now),
                 "tuition_with_penalty_due": str(due_till_now + live_pen),
@@ -555,10 +579,12 @@ def _normalize_raw_student_record(raw):
         else:
             effective_total = max(Decimal("0.00"), (applied_fee or Decimal("0.00")) + open_v)
         each = (effective_total / Decimal("4")).quantize(Decimal("0.01"))
+        # Map active 2026-27 transition session balance into Q1..Q3 (with Q4=0.00) so current
+        # OutStandings Balance displays immediately as Ledger Outstanding instead of being hidden in future Q4.
         q1_fee = each
         q2_fee = each
-        q3_fee = each
-        q4_fee = effective_total - (each * 3)
+        q3_fee = max(Decimal("0.00"), effective_total - (each * 2))
+        q4_fee = Decimal("0.00")
         total_fee = effective_total
 
     if cls_val and cls_val.endswith(".0"):
@@ -603,6 +629,7 @@ def _normalize_raw_student_record(raw):
         "q3_fee": q3_fee,
         "q4_fee": q4_fee,
         "total_fee": total_fee,
+        "applied_fee": applied_fee,
         "received_fee": received_fee,
         "balance_fee": balance_fee,
         "open_bal": open_bal,
@@ -802,8 +829,8 @@ class ManagementFeeStudentImportView(APIView):
                 "validation_errors": validation_errors[:25],
             }, status=status.HTTP_400_BAD_REQUEST)
 
-        def _snapshot_student(student_obj):
-            return {
+        def _snapshot_student(student_obj, extra=None):
+            snap = {
                 "student_name": student_obj.student_name,
                 "parent_name": student_obj.parent_name or "",
                 "whatsapp_number": student_obj.whatsapp_number or "",
@@ -817,6 +844,9 @@ class ManagementFeeStudentImportView(APIView):
                 "total_fee": str(student_obj.total_fee) if student_obj.total_fee is not None else None,
                 "fees_due": str(student_obj.fees_due),
             }
+            if extra:
+                snap.update(extra)
+            return snap
 
         import_batch_id = str(uuid.uuid4())
         source_filename = uploaded_file.name if uploaded_file else "json_payload"
@@ -978,7 +1008,12 @@ class ManagementFeeStudentImportView(APIView):
                     else:
                         updated_count += 1
                     seen_obj_ptrs.add(id(st))
-                    row_events.append((st, "UPDATED", prev_snapshot))
+                    row_extra = {}
+                    if parsed.get("applied_fee") is not None:
+                        row_extra["applied_fee"] = str(parsed["applied_fee"])
+                    if parsed.get("open_bal") is not None:
+                        row_extra["open_bal"] = str(parsed["open_bal"])
+                    row_events.append((st, "UPDATED", prev_snapshot, row_extra))
                 else:
                     if not fee_cls:
                         fee_cls = FeeClass.objects.create(name=c_name, section=sec, is_active=True)
@@ -1000,7 +1035,12 @@ class ManagementFeeStudentImportView(APIView):
                     _index_student(st)
                     created_count += 1
                     seen_obj_ptrs.add(id(st))
-                    row_events.append((st, "CREATED", {}))
+                    row_extra = {}
+                    if parsed.get("applied_fee") is not None:
+                        row_extra["applied_fee"] = str(parsed["applied_fee"])
+                    if parsed.get("open_bal") is not None:
+                        row_extra["open_bal"] = str(parsed["open_bal"])
+                    row_events.append((st, "CREATED", {}, row_extra))
 
                 if parsed.get("received_fee") is not None:
                     target_received_by_ptr[id(st)] = (st, parsed["received_fee"])
@@ -1028,7 +1068,7 @@ class ManagementFeeStudentImportView(APIView):
 
             # Unique touched FeeStudent instances (all now have .id populated)
             touched_by_id = {}
-            for st_obj, _act, _prev in row_events:
+            for st_obj, _act, _prev, _extra in row_events:
                 touched_by_id[st_obj.id] = st_obj
             touched_students = list(touched_by_id.values())
 
@@ -1290,9 +1330,9 @@ class ManagementFeeStudentImportView(APIView):
                     source_filename=source_filename,
                     action=action,
                     previous_data=prev_snapshot,
-                    new_data=_snapshot_student(st_obj),
+                    new_data=_snapshot_student(st_obj, extra=row_extra),
                 )
-                for st_obj, action, prev_snapshot in row_events
+                for st_obj, action, prev_snapshot, row_extra in row_events
             ]
             if audit_rows:
                 FeeStudentImportAudit.objects.bulk_create(audit_rows, batch_size=500)

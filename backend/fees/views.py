@@ -1,4 +1,5 @@
 import io
+import re
 import csv
 import uuid
 import openpyxl
@@ -13,7 +14,13 @@ from decimal import Decimal
 
 from .models import (
     FeeClass, FeeStudent, FeeSlab, Account, JournalEntry, JournalItem,
-    FeePaymentSession, ActivityFee, CashDrawerClosing, FeeStudentImportAudit
+    FeePaymentSession, ActivityFee, CashDrawerClosing, FeeStudentImportAudit,
+    FeeReceiptCounter, CoaState
+)
+from .receipt_counter import (
+    validate_receipt_number,
+    is_receipt_number_used,
+    resolve_next_free_receipt_number,
 )
 from .serializers import (
     FeeClassSerializer, FeeStudentSerializer, FeeSlabSerializer, AccountSerializer,
@@ -40,6 +47,7 @@ from .services import (
     principal_sign_cash_drawer,
     sync_students_fees_due,
     delete_fee_students_safely,
+    get_coa_summary_metrics,
     clear_fees_section_data,
     _get_class_to_slab_fee_map,
     _extract_per_quarter_paid_penalties,
@@ -169,6 +177,11 @@ class ManagementFeeStudentsView(APIView):
 
         # Compute separate activity due + real-time quarterly tuition due & penalty per student in bulk
         student_ids = [st.id for st in students]
+        baseline_by_st = {
+            st.id: st.import_baseline_at
+            for st in students
+            if getattr(st, "import_baseline_at", None) is not None
+        }
         act_billed_map = {}
         act_paid_map = {}
         tuition_billed_map = {}
@@ -182,7 +195,7 @@ class ManagementFeeStudentsView(APIView):
                     journal_entry__academic_year=academic_year,
                 )
                 .filter(Q(account__code__startswith="1100") | Q(account__code="4030"))
-                .values("student_id", "account__code", "journal_entry__quarter", "journal_entry__reference_type")
+                .values("student_id", "account__code", "journal_entry__quarter", "journal_entry__reference_type", "journal_entry__created_at")
                 .annotate(total_dr=Sum("debit"), total_cr=Sum("credit"))
             )
             for r in bulk_aggs:
@@ -190,11 +203,14 @@ class ManagementFeeStudentsView(APIView):
                 acc_code = r["account__code"] or ""
                 q_code = r["journal_entry__quarter"]
                 ref = r["journal_entry__reference_type"]
+                je_created = r.get("journal_entry__created_at")
                 dr = r["total_dr"] or Decimal("0.00")
                 cr = r["total_cr"] or Decimal("0.00")
 
                 if acc_code == "4030":
                     if ref in ("CASH_RECEIPT", "BANK_RECEIPT", "ANNUAL_DISCOUNT"):
+                        if sid in baseline_by_st and je_created and je_created < baseline_by_st[sid]:
+                            continue
                         penalty_paid_map[sid] = penalty_paid_map.get(sid, Decimal("0.00")) + cr
                     continue
 
@@ -206,11 +222,13 @@ class ManagementFeeStudentsView(APIView):
                     if q_code == "ACTIVITY":
                         act_paid_map[sid] = act_paid_map.get(sid, Decimal("0.00")) + cr
                     else:
+                        if sid in baseline_by_st and je_created and je_created < baseline_by_st[sid]:
+                            continue
                         tuition_paid_total_map[sid] = tuition_paid_total_map.get(sid, Decimal("0.00")) + cr
                         if q_code in ("Q1", "Q2", "Q3", "Q4"):
                             tuition_tagged_paid_map.setdefault(sid, {})[q_code] = tuition_tagged_paid_map.get(sid, {}).get(q_code, Decimal("0.00")) + cr
 
-        extra_tagged_fees_map = _extract_per_quarter_tagged_fees(student_ids, academic_year)
+        extra_tagged_fees_map = _extract_per_quarter_tagged_fees(student_ids, academic_year, baseline_by_st=baseline_by_st)
         for sid, q_map in extra_tagged_fees_map.items():
             for q_code, amt in q_map.items():
                 if amt > 0:
@@ -227,13 +245,14 @@ class ManagementFeeStudentsView(APIView):
             {"quarter": "Q4", "start_date": dt_date(base_year + 1, 1, 1), "cutoff": dt_date(base_year + 1, 2, 10)},
         ]
         class_to_slab_fee = _get_class_to_slab_fee_map(academic_year)
-        pen_paid_by_student = _extract_per_quarter_paid_penalties(student_ids, academic_year)
+        pen_paid_by_student = _extract_per_quarter_paid_penalties(student_ids, academic_year, baseline_by_st=baseline_by_st)
         late_paid_quarters_by_student = _get_late_paid_quarters_by_student(
             student_ids,
             academic_year,
             {cfg["quarter"]: cfg["cutoff"] for cfg in quarters_cfg},
             check_date,
             paid_penalties_by_student=pen_paid_by_student,
+            baseline_by_st=baseline_by_st,
         )
 
         results = []
@@ -433,10 +452,49 @@ def _normalize_phone(phone_val):
     return clean_phone
 
 
+def _normalize_header_key(col):
+    if col is None:
+        return ""
+    s = str(col).lstrip("\ufeff").strip().lower()
+    s = re.sub(r"[\s\-]+", "_", s)
+    s = re.sub(r"_+", "_", s).strip("_")
+    return s
+
+
+QUARTER_FEE_KEY_ALIASES = {
+    "q1_fee": [
+        "q1_due", "q1_fee", "q1_amount", "q1",
+        "quarter_1_due", "quarter_1_fee", "quarter_1_amount", "quarter_1",
+        "quarter1_due", "quarter1_fee", "quarter1_amount", "quarter1",
+        "quater_1_due", "quater_1_fee", "quater1_fee", "quater1_due",
+    ],
+    "q2_fee": [
+        "q2_due", "q2_fee", "q2_amount", "q2",
+        "quarter_2_due", "quarter_2_fee", "quarter_2_amount", "quarter_2",
+        "quarter2_due", "quarter2_fee", "quarter2_amount", "quarter2",
+        "quater_2_due", "quater_2_fee", "quater2_fee", "quater2_due",
+    ],
+    "q3_fee": [
+        "q3_due", "q3_fee", "q3_amount", "q3",
+        "quarter_3_due", "quarter_3_fee", "quarter_3_amount", "quarter_3",
+        "quarter3_due", "quarter3_fee", "quarter3_amount", "quarter3",
+        "quater_3_due", "quater_3_fee", "quater3_fee", "quater3_due",
+    ],
+    "q4_fee": [
+        "q4_due", "q4_fee", "q4_amount", "q4",
+        "quarter_4_due", "quarter_4_fee", "quarter_4_amount", "quarter_4",
+        "quarter4_due", "quarter4_fee", "quarter4_amount", "quarter4",
+        "quater_4_due", "quater_4_fee", "quater4_fee", "quater4_due",
+    ],
+    "total_fee": ["total_fee", "total_fees", "total"],
+}
+
+
 def _parse_fee_decimal(val):
     if val is None or val == "":
         return None
-    s = str(val).strip().replace(",", "").replace("₹", "").replace("Rs.", "").replace("rs.", "").strip()
+    s = str(val).strip().strip('"').strip("'")
+    s = re.sub(r"(?i)rs\.?", "", s).replace("₹", "").replace(",", "").replace(" ", "").strip()
     if not s or s.lower() in ("none", "nan", "-"):
         return None
     try:
@@ -446,26 +504,29 @@ def _parse_fee_decimal(val):
 
 
 def _normalize_raw_student_record(raw):
+    norm_raw = {_normalize_header_key(k): v for k, v in raw.items() if k is not None}
+
     def get_val(keys):
         for k in keys:
-            if k in raw and raw[k] is not None:
-                v = str(raw[k]).strip()
+            if k in norm_raw and norm_raw[k] is not None:
+                v = str(norm_raw[k]).strip()
                 if v and v.lower() != "none" and v.lower() != "nan":
                     return v
         return ""
 
     student_name = get_val(["student_name", "student", "name", "studentname", "full_name"])
     parent_name = get_val(["parent_name", "parent", "father_name", "father", "guardian_name", "guardian"])
-    cls_val = get_val(["class", "class_name", "grade", "standard", "class_sec"])
+    cls_val = get_val(["class", "class_name", "grade", "standard", "class_sec", "class_&_section", "class_and_section", "class_section"])
     sec_val = get_val(["section", "sec"])
-    phone_val = get_val(["phone", "whatsapp_number", "whatsapp", "phone_number", "mobile", "contact"])
+    phone_val = get_val(["phone", "whatsapp_number", "whatsapp", "whatsapp_contact", "phone_number", "mobile", "contact"])
     admission_number = get_val(["admission_number", "adm_no", "admission_no", "adm", "admission"])
+    sub_ledger_code = get_val(["sub_ledger_code", "subledger_code", "sub_ledger", "ledger_code", "code", "student_id"])
 
-    q1_fee = _parse_fee_decimal(get_val(["quarter_1_fee", "quater_1_fee", "q1_fee", "q1", "quarter1_fee", "quater1_fee"]))
-    q2_fee = _parse_fee_decimal(get_val(["quarter_2_fee", "quater_2_fee", "q2_fee", "q2", "quarter2_fee", "quater2_fee"]))
-    q3_fee = _parse_fee_decimal(get_val(["quarter_3_fee", "quater_3_fee", "q3_fee", "q3", "quarter3_fee", "quater3_fee"]))
-    q4_fee = _parse_fee_decimal(get_val(["quarter_4_fee", "quater_4_fee", "q4_fee", "q4", "quarter4_fee", "quater4_fee"]))
-    total_fee = _parse_fee_decimal(get_val(["total_fee", "total_fees", "total"]))
+    q1_fee = _parse_fee_decimal(get_val(QUARTER_FEE_KEY_ALIASES["q1_fee"]))
+    q2_fee = _parse_fee_decimal(get_val(QUARTER_FEE_KEY_ALIASES["q2_fee"]))
+    q3_fee = _parse_fee_decimal(get_val(QUARTER_FEE_KEY_ALIASES["q3_fee"]))
+    q4_fee = _parse_fee_decimal(get_val(QUARTER_FEE_KEY_ALIASES["q4_fee"]))
+    total_fee = _parse_fee_decimal(get_val(QUARTER_FEE_KEY_ALIASES["total_fee"]))
 
     if any(v is not None for v in (q1_fee, q2_fee, q3_fee, q4_fee)):
         if total_fee is None:
@@ -481,13 +542,19 @@ def _normalize_raw_student_record(raw):
         cls_val = cls_val[:-2]
 
     if cls_val and not sec_val:
-        for sep in ["-", " ", "/"]:
-            if sep in cls_val:
-                parts = cls_val.split(sep, 1)
-                if len(parts) == 2 and len(parts[1].strip()) <= 2:
-                    cls_val = parts[0].strip()
-                    sec_val = parts[1].strip()
-                    break
+        import re as _re
+        paren_sec = _re.match(r"^(.*?)\s*\(([A-Za-z]{1,2})\)$", cls_val)
+        if paren_sec:
+            cls_val = paren_sec.group(1).strip()
+            sec_val = paren_sec.group(2).strip()
+        else:
+            for sep in ["-", " ", "/"]:
+                if sep in cls_val:
+                    parts = cls_val.split(sep, 1)
+                    if len(parts) == 2 and len(parts[1].strip()) <= 2:
+                        cls_val = parts[0].strip()
+                        sec_val = parts[1].strip()
+                        break
 
     if not sec_val:
         sec_val = "A"
@@ -502,6 +569,7 @@ def _normalize_raw_student_record(raw):
         "section": sec_val,
         "phone": clean_phone,
         "admission_number": admission_number,
+        "sub_ledger_code": sub_ledger_code,
         "q1_fee": q1_fee,
         "q2_fee": q2_fee,
         "q3_fee": q3_fee,
@@ -517,7 +585,22 @@ class ManagementFeeStudentImportView(APIView):
     Auto-creates/links FeeClass and individual sub-ledger Account (1100-{id}) in COA.
     """
     def post(self, request):
+        user = getattr(request, "user", None)
+        if user and getattr(user, "is_authenticated", False):
+            if not (getattr(user, "is_staff", False) or getattr(user, "is_superuser", False)):
+                return Response(
+                    {"error": "Only administrators are allowed to import fee students."},
+                    status=status.HTTP_403_FORBIDDEN,
+                )
+        req_role = (request.data.get("user_role") or "").strip().upper()
+        if req_role and req_role not in ("ADMIN", "SUPERADMIN", "PRINCIPAL", "SCHOOL ADMINISTRATOR"):
+            return Response(
+                {"error": "Only administrators are allowed to import fee students."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
         records = []
+        file_headers = set()
         uploaded_file = request.FILES.get("file")
 
         if uploaded_file:
@@ -528,7 +611,8 @@ class ManagementFeeStudentImportView(APIView):
                     sheet = wb.active
                     rows = list(sheet.iter_rows(values_only=True))
                     if rows:
-                        headers = [str(c).strip().lower().replace(" ", "_") if c is not None else "" for c in rows[0]]
+                        headers = [_normalize_header_key(c) for c in rows[0]]
+                        file_headers = {h for h in headers if h}
                         for row in rows[1:]:
                             if not any(row):
                                 continue
@@ -552,12 +636,14 @@ class ManagementFeeStudentImportView(APIView):
                     else:
                         text = content.decode("utf-8", errors="ignore")
 
-                    reader = csv.DictReader(io.StringIO(text))
+                    reader = csv.DictReader(io.StringIO(text.lstrip("\ufeff")))
+                    if reader.fieldnames:
+                        file_headers = {_normalize_header_key(h) for h in reader.fieldnames if h}
                     for row in reader:
                         if not any(row.values()):
                             continue
                         clean_row = {
-                            k.strip().lower().replace(" ", "_"): v
+                            _normalize_header_key(k): v
                             for k, v in row.items() if k
                         }
                         records.append(clean_row)
@@ -565,47 +651,73 @@ class ManagementFeeStudentImportView(APIView):
                     return Response({"error": f"Failed to parse CSV file: {str(e)}"}, status=status.HTTP_400_BAD_REQUEST)
         elif "students" in request.data:
             records = request.data.get("students", [])
+            for r in records:
+                if isinstance(r, dict):
+                    file_headers.update(_normalize_header_key(k) for k in r.keys())
         else:
             return Response({"error": "No file or student records provided."}, status=status.HTTP_400_BAD_REQUEST)
 
         if not records:
             return Response({"error": "No student rows found in the uploaded data."}, status=status.HTTP_400_BAD_REQUEST)
 
-        # Validate all rows before saving any changes
+        # Validate every row; invalid rows are skipped with row number & reason
         validation_errors = []
+        issues = []
+        missing_quarter_columns = []
+        if file_headers and not any(ak in file_headers for ak in QUARTER_FEE_KEY_ALIASES["total_fee"]):
+            for q_label, fk in [("Q1", "q1_fee"), ("Q2", "q2_fee"), ("Q3", "q3_fee"), ("Q4", "q4_fee")]:
+                if not any(ak in file_headers for ak in QUARTER_FEE_KEY_ALIASES[fk]):
+                    missing_quarter_columns.append(q_label)
+            if missing_quarter_columns and len(missing_quarter_columns) < 4:
+                issues.append({
+                    "row": 0,
+                    "student_name": "",
+                    "category": "Warning",
+                    "reason": f"Missing quarter column(s): {', '.join(missing_quarter_columns)}. Existing values for those quarters were not changed.",
+                })
+
         validated_rows = []
-        fee_keys_map = {
-            "q1_fee": ["quarter_1_fee", "quater_1_fee", "q1_fee", "q1", "quarter1_fee", "quater1_fee"],
-            "q2_fee": ["quarter_2_fee", "quater_2_fee", "q2_fee", "q2", "quarter2_fee", "quater2_fee"],
-            "q3_fee": ["quarter_3_fee", "quater_3_fee", "q3_fee", "q3", "quarter3_fee", "quater3_fee"],
-            "q4_fee": ["quarter_4_fee", "quater_4_fee", "q4_fee", "q4", "quarter4_fee", "quater4_fee"],
-            "total_fee": ["total_fee", "total_fees", "total"],
-        }
+        fee_keys_map = QUARTER_FEE_KEY_ALIASES
         for row_idx, raw in enumerate(records, start=1):
             if not isinstance(raw, dict):
-                validation_errors.append(f"Row {row_idx}: Invalid row format.")
+                msg = f"Row {row_idx}: Invalid row format."
+                validation_errors.append(msg)
+                issues.append({"row": row_idx, "student_name": "", "category": "Invalid", "reason": "Invalid row format."})
                 continue
-            parsed = _normalize_raw_student_record(raw)
+            norm_raw = {_normalize_header_key(k): v for k, v in raw.items() if k is not None}
+            parsed = _normalize_raw_student_record(norm_raw)
             if not parsed["student_name"]:
-                validation_errors.append(f"Row {row_idx}: Missing required student_name.")
+                msg = f"Row {row_idx}: Missing required student_name."
+                validation_errors.append(msg)
+                issues.append({"row": row_idx, "student_name": "", "category": "Invalid", "reason": "Missing required student name."})
                 continue
+            row_fee_err = None
             for fk, aliases in fee_keys_map.items():
                 raw_fee_val = None
                 for ak in aliases:
-                    if ak in raw and raw[ak] is not None and str(raw[ak]).strip() not in ("", "none", "nan", "None", "NaN", "-"):
-                        raw_fee_val = raw[ak]
+                    if ak in norm_raw and norm_raw[ak] is not None and str(norm_raw[ak]).strip() not in ("", "none", "nan", "None", "NaN", "-"):
+                        raw_fee_val = norm_raw[ak]
                         break
                 if raw_fee_val is not None:
                     dec_val = _parse_fee_decimal(raw_fee_val)
                     if dec_val is None or dec_val < 0:
-                        validation_errors.append(f"Row {row_idx} ({parsed['student_name']}): Invalid {fk} '{raw_fee_val}'.")
-            validated_rows.append((parsed, raw))
+                        row_fee_err = f"Invalid {fk} '{raw_fee_val}'."
+                        break
+            if row_fee_err:
+                validation_errors.append(f"Row {row_idx} ({parsed['student_name']}): {row_fee_err}")
+                issues.append({"row": row_idx, "student_name": parsed["student_name"], "category": "Invalid", "reason": row_fee_err})
+                continue
+            validated_rows.append((row_idx, parsed, norm_raw))
 
-        if validation_errors:
+        if not validated_rows:
             return Response({
-                "error": "Import validation failed. Fix the reported rows and try again.",
+                "error": "Import validation failed. No valid student rows found.",
                 "validation_errors": validation_errors[:25],
+                "issues": issues[:50],
             }, status=status.HTTP_400_BAD_REQUEST)
+
+        def _norm_txt(val):
+            return re.sub(r"\s+", " ", (val or "").strip().lower())
 
         def _snapshot_student(student_obj):
             return {
@@ -628,22 +740,26 @@ class ManagementFeeStudentImportView(APIView):
         academic_year = request.data.get("academic_year") or request.query_params.get("academic_year") or "2026-2027"
         created_count = 0
         updated_count = 0
+        unchanged_count = 0
+        skipped_count = sum(1 for it in issues if it.get("category") != "Warning")
         duplicate_rows_merged = 0
         classes_created = 0
         seen_student_ids = set()
 
         with transaction.atomic():
-            for parsed, raw in validated_rows:
+            batch_baseline_at = timezone.now()
+            for row_idx, parsed, raw in validated_rows:
                 s_name = parsed["student_name"]
                 c_name = parsed["class_name"]
                 sec = parsed["section"]
                 phone = parsed["phone"]
                 p_name = parsed["parent_name"]
                 adm_no = parsed["admission_number"]
+                sub_code = parsed.get("sub_ledger_code", "")
 
                 has_class_cell = any(
                     k in raw and raw[k] is not None and str(raw[k]).strip() not in ("", "none", "nan", "None", "NaN")
-                    for k in ("class", "class_name", "grade", "standard", "class_sec")
+                    for k in ("class", "class_name", "grade", "standard", "class_sec", "class_&_section", "class_and_section", "class_section")
                 )
 
                 fee_cls = FeeClass.objects.filter(name__iexact=c_name, section__iexact=sec).first()
@@ -655,57 +771,121 @@ class ManagementFeeStudentImportView(APIView):
                     )
                     classes_created += 1
 
-                # Match existing student: 1) admission_number, 2) whatsapp_number, 3) careful name fallback
+                # Matching Rules:
+                # 1. Sub-ledger code (e.g. 1100-55) or admission / student ID
+                # 2. Normalized Student Name + Class + Section + Parent Name
+                # Mobile number alone is NEVER used to match.
                 st = None
-                if adm_no:
-                    st = FeeStudent.objects.filter(admission_number__iexact=adm_no).first()
-                if not st and phone:
-                    phone_candidates = {phone}
-                    if len(phone) >= 10:
-                        phone_candidates.add(phone[-10:])
-                    phone_matches = list(FeeStudent.objects.filter(whatsapp_number__in=phone_candidates))
-                    if len(phone_matches) == 1:
-                        only_st = phone_matches[0]
-                        if not s_name or only_st.student_name.strip().lower() == s_name.strip().lower():
-                            st = only_st
-                    elif len(phone_matches) > 1:
-                        st = next(
-                            (m for m in phone_matches if m.student_name.strip().lower() == s_name.strip().lower()),
-                            None,
-                        )
-                if not st:
-                    if fee_cls:
-                        st = FeeStudent.objects.filter(student_name__iexact=s_name, fee_class=fee_cls).first()
-                    if not st and p_name:
-                        st = FeeStudent.objects.filter(student_name__iexact=s_name, parent_name__iexact=p_name).first()
+                ambiguous_reason = None
+
+                if sub_code:
+                    sc_norm = sub_code.strip().upper()
+                    m_code = re.match(r"^1100-(\d+)$", sc_norm)
+                    if m_code:
+                        st = FeeStudent.objects.filter(id=int(m_code.group(1))).first()
+                    elif sc_norm.isdigit():
+                        st = FeeStudent.objects.filter(id=int(sc_norm)).first()
+                    if not st:
+                        adm_hits = list(FeeStudent.objects.filter(admission_number__iexact=sub_code.strip())[:2])
+                        if len(adm_hits) > 1:
+                            ambiguous_reason = f"Multiple students matched code '{sub_code}'."
+                        elif len(adm_hits) == 1:
+                            st = adm_hits[0]
+
+                if not st and not ambiguous_reason and adm_no:
+                    adm_hits = list(FeeStudent.objects.filter(admission_number__iexact=adm_no)[:2])
+                    if len(adm_hits) > 1:
+                        ambiguous_reason = f"Multiple students matched admission number '{adm_no}'."
+                    elif len(adm_hits) == 1:
+                        st = adm_hits[0]
+
+                if not st and not ambiguous_reason:
+                    target_name_norm = _norm_txt(s_name)
+                    target_parent_norm = _norm_txt(p_name)
+                    qs_candidates = FeeStudent.objects.select_related("fee_class").filter(student_name__iexact=s_name.strip())
+                    if not qs_candidates.exists():
+                        qs_candidates = FeeStudent.objects.select_related("fee_class").all()
+                    matches = []
+                    for cand in qs_candidates:
+                        if _norm_txt(cand.student_name) != target_name_norm:
+                            continue
+                        if has_class_cell and fee_cls:
+                            if cand.fee_class_id != fee_cls.id:
+                                continue
+                        if target_parent_norm:
+                            if _norm_txt(cand.parent_name) != target_parent_norm:
+                                continue
+                        matches.append(cand)
+                    if len(matches) > 1:
+                        ambiguous_reason = "Ambiguous match: multiple students share the same name/class/parent."
+                    elif len(matches) == 1:
+                        st = matches[0]
+
+                if ambiguous_reason:
+                    skipped_count += 1
+                    issues.append({"row": row_idx, "student_name": s_name, "category": "Ambiguous match", "reason": ambiguous_reason})
+                    continue
 
                 if st:
-                    prev_snapshot = _snapshot_student(st)
                     is_dup_in_batch = st.id in seen_student_ids
-                    st.student_name = s_name
-                    if p_name:
-                        st.parent_name = p_name
-                    if phone:
-                        st.whatsapp_number = phone
-                    if has_class_cell and fee_cls:
-                        st.fee_class = fee_cls
-                    if adm_no:
-                        st.admission_number = adm_no
-                    # Do not overwrite existing quarter/total fees with blank cells
-                    if parsed["q1_fee"] is not None:
-                        st.q1_fee = parsed["q1_fee"]
-                    if parsed["q2_fee"] is not None:
-                        st.q2_fee = parsed["q2_fee"]
-                    if parsed["q3_fee"] is not None:
-                        st.q3_fee = parsed["q3_fee"]
-                    if parsed["q4_fee"] is not None:
-                        st.q4_fee = parsed["q4_fee"]
+                    if is_dup_in_batch:
+                        duplicate_rows_merged += 1
+                        issues.append({"row": row_idx, "student_name": s_name, "category": "Duplicate", "reason": "Duplicate row in file; applied latest values to same student."})
+
+                    new_s_name = s_name
+                    new_p_name = p_name if p_name else (st.parent_name or "")
+                    new_phone = phone if phone else (st.whatsapp_number or "")
+                    new_cls_id = fee_cls.id if (has_class_cell and fee_cls) else st.fee_class_id
+                    new_adm_no = adm_no if adm_no else (st.admission_number or "")
+                    new_q1 = parsed["q1_fee"] if parsed["q1_fee"] is not None else st.q1_fee
+                    new_q2 = parsed["q2_fee"] if parsed["q2_fee"] is not None else st.q2_fee
+                    new_q3 = parsed["q3_fee"] if parsed["q3_fee"] is not None else st.q3_fee
+                    new_q4 = parsed["q4_fee"] if parsed["q4_fee"] is not None else st.q4_fee
                     if parsed["total_fee"] is not None:
-                        st.total_fee = parsed["total_fee"]
+                        new_total = parsed["total_fee"]
                     elif any(parsed[k] is not None for k in ("q1_fee", "q2_fee", "q3_fee", "q4_fee")):
-                        q_vals = [st.q1_fee, st.q2_fee, st.q3_fee, st.q4_fee]
-                        if any(v is not None for v in q_vals):
-                            st.total_fee = sum((v or Decimal("0.00")) for v in q_vals)
+                        q_vals = [new_q1, new_q2, new_q3, new_q4]
+                        new_total = sum((v or Decimal("0.00")) for v in q_vals) if any(v is not None for v in q_vals) else st.total_fee
+                    else:
+                        new_total = st.total_fee
+
+                    has_any_fee_in_row = any(
+                        parsed[k] is not None for k in ("q1_fee", "q2_fee", "q3_fee", "q4_fee", "total_fee")
+                    )
+                    needs_baseline_init = has_any_fee_in_row and st.import_baseline_at is None
+                    changed = (
+                        (st.student_name or "") != new_s_name
+                        or (st.parent_name or "") != new_p_name
+                        or (st.whatsapp_number or "") != new_phone
+                        or st.fee_class_id != new_cls_id
+                        or (st.admission_number or "") != new_adm_no
+                        or st.q1_fee != new_q1
+                        or st.q2_fee != new_q2
+                        or st.q3_fee != new_q3
+                        or st.q4_fee != new_q4
+                        or st.total_fee != new_total
+                        or needs_baseline_init
+                    )
+
+                    if not changed:
+                        if not is_dup_in_batch:
+                            unchanged_count += 1
+                        seen_student_ids.add(st.id)
+                        continue
+
+                    prev_snapshot = _snapshot_student(st)
+                    st.student_name = new_s_name
+                    st.parent_name = new_p_name
+                    st.whatsapp_number = new_phone
+                    st.fee_class_id = new_cls_id
+                    st.admission_number = new_adm_no
+                    st.q1_fee = new_q1
+                    st.q2_fee = new_q2
+                    st.q3_fee = new_q3
+                    st.q4_fee = new_q4
+                    st.total_fee = new_total
+                    if has_any_fee_in_row:
+                        st.import_baseline_at = batch_baseline_at
                     st.save()
 
                     get_or_create_student_receivable_account(st)
@@ -721,9 +901,7 @@ class ManagementFeeStudentImportView(APIView):
                         previous_data=prev_snapshot,
                         new_data=_snapshot_student(st),
                     )
-                    if is_dup_in_batch:
-                        duplicate_rows_merged += 1
-                    else:
+                    if not is_dup_in_batch:
                         updated_count += 1
                     seen_student_ids.add(st.id)
                 else:
@@ -741,6 +919,9 @@ class ManagementFeeStudentImportView(APIView):
                         q3_fee=parsed["q3_fee"],
                         q4_fee=parsed["q4_fee"],
                         total_fee=parsed["total_fee"],
+                        import_baseline_at=batch_baseline_at if any(
+                            parsed[k] is not None for k in ("q1_fee", "q2_fee", "q3_fee", "q4_fee", "total_fee")
+                        ) else None,
                     )
                     get_or_create_student_receivable_account(st)
                     bd = get_student_quarterly_fee_breakdown(st.id, academic_year=academic_year)
@@ -758,15 +939,23 @@ class ManagementFeeStudentImportView(APIView):
                     created_count += 1
                     seen_student_ids.add(st.id)
 
+            CoaState.objects.update_or_create(
+                academic_year=academic_year,
+                defaults={"is_cleared": False, "activated_at": timezone.now()},
+            )
+
         return Response({
             "success": True,
             "import_batch_id": import_batch_id,
             "created_count": created_count,
             "updated_count": updated_count,
+            "unchanged_count": unchanged_count,
+            "skipped_count": skipped_count,
             "duplicate_rows_merged": duplicate_rows_merged,
-            "total_processed": created_count + updated_count,
+            "total_processed": created_count + updated_count + unchanged_count,
             "classes_created": classes_created,
-            "message": f"Successfully processed {created_count + updated_count} student(s) ({created_count} added, {updated_count} updated)."
+            "issues": issues[:100],
+            "message": f"Created {created_count} • Updated {updated_count} • Unchanged {unchanged_count} • Skipped {skipped_count}"
         }, status=status.HTTP_200_OK)
 
 
@@ -959,64 +1148,91 @@ class ManagementAccountsListView(APIView):
             accounts_qs = accounts_qs.filter(Q(name__icontains=search) | Q(code__icontains=search) | Q(student__student_name__icontains=search))
 
         accounts = list(accounts_qs)
-        aggs = JournalItem.objects.filter(
-            journal_entry__academic_year=academic_year
-        ).values("account_id").annotate(
+        # Shared single source of truth for 1010, 1020, 1100, 4020, and 4030
+        coa_metrics = get_coa_summary_metrics(academic_year=academic_year)
+        cleared_at = coa_metrics.get("cleared_at")
+
+        ji_qs = JournalItem.objects.filter(journal_entry__academic_year=academic_year)
+        if cleared_at:
+            ji_qs = ji_qs.filter(journal_entry__created_at__gte=cleared_at)
+
+        aggs = ji_qs.values("account_id").annotate(
             total_dr=Sum("debit"),
             total_cr=Sum("credit"),
             txn_count=Count("id")
         )
         agg_map = {row["account_id"]: row for row in aggs}
 
-        # Check active late fee penalties from defaulters engine
-        defaulters_data = get_all_students_quarterly_defaulters(academic_year=academic_year, only_late=True)
-        active_late_penalties = Decimal(str(defaulters_data.get("total_penalties") or defaulters_data.get("total_late_penalties") or "0.00"))
-        overdue_cnt = defaulters_data.get("overdue_students_count", 0)
-
-        student_penalty_map = {}
-        for s_row in (defaulters_data.get("defaulters") or defaulters_data.get("students") or []):
-            p_val = Decimal(str(s_row.get("late_penalty", "0.00")))
-            if p_val > 0:
-                student_penalty_map[s_row["student_id"]] = p_val
-
         # Direct database roll-up for control accounts across all sub-ledgers
+        ctrl_4010_qs = ji_qs.filter(account__code__startswith="4010")
         ctrl_aggs = {
-            "1010": JournalItem.objects.filter(journal_entry__academic_year=academic_year, account__code__startswith="1010").aggregate(dr=Sum("debit"), cr=Sum("credit"), cnt=Count("id")),
-            "1020": JournalItem.objects.filter(journal_entry__academic_year=academic_year, account__code__startswith="1020").aggregate(dr=Sum("debit"), cr=Sum("credit"), cnt=Count("id")),
-            "1100": JournalItem.objects.filter(journal_entry__academic_year=academic_year, account__code__startswith="1100").aggregate(dr=Sum("debit"), cr=Sum("credit"), cnt=Count("id")),
-            "4010": JournalItem.objects.filter(journal_entry__academic_year=academic_year, account__code__startswith="4010").aggregate(dr=Sum("debit"), cr=Sum("credit"), cnt=Count("id")),
-            "4030": JournalItem.objects.filter(journal_entry__academic_year=academic_year, account__code__startswith="4030").aggregate(dr=Sum("debit"), cr=Sum("credit"), cnt=Count("id")),
+            "4010": ctrl_4010_qs.aggregate(dr=Sum("debit"), cr=Sum("credit"), cnt=Count("id")),
         }
 
         results = []
         for acc in accounts:
-            row = agg_map.get(acc.id, {})
-            dr = row.get("total_dr") or Decimal("0.00")
-            cr = row.get("total_cr") or Decimal("0.00")
-            tx_count = row.get("txn_count") or 0
-
-            # Master Control Account Roll-up
-            if acc.code in ctrl_aggs:
-                c_item = ctrl_aggs[acc.code]
-                c_dr = c_item["dr"] or Decimal("0.00")
-                c_cr = c_item["cr"] or Decimal("0.00")
-                c_tx = c_item["cnt"] or 0
-                if c_tx > 0:
-                    dr = c_dr
-                    cr = c_cr
-                    tx_count = c_tx
-
-            # Roll up active late fee penalties into 4030 if no explicit journal entries exist
-            if acc.code == "4030" and tx_count == 0 and active_late_penalties > 0:
+            if coa_metrics["coa_cleared"]:
                 dr = Decimal("0.00")
-                cr = active_late_penalties
-                tx_count = overdue_cnt
-
-            # Normal balance: ASSET/EXPENSE = Dr - Cr; LIABILITY/EQUITY/INCOME = Cr - Dr
-            if acc.account_type in ("ASSET", "EXPENSE"):
-                net = dr - cr
+                cr = Decimal("0.00")
+                tx_count = 0
+                net = Decimal("0.00")
+                collected_amt = Decimal("0.00") if acc.code in ("4020", "4030") else None
+                pending_amt = Decimal("0.00") if acc.code in ("4020", "4030") else None
             else:
-                net = cr - dr
+                row = agg_map.get(acc.id, {})
+                dr = row.get("total_dr") or Decimal("0.00")
+                cr = row.get("total_cr") or Decimal("0.00")
+                tx_count = row.get("txn_count") or 0
+
+                # Master Control Account Roll-up (4010)
+                if acc.code in ctrl_aggs:
+                    c_item = ctrl_aggs[acc.code]
+                    c_dr = c_item["dr"] or Decimal("0.00")
+                    c_cr = c_item["cr"] or Decimal("0.00")
+                    c_tx = c_item["cnt"] or 0
+                    if c_tx > 0:
+                        dr = c_dr
+                        cr = c_cr
+                        tx_count = c_tx
+
+                # Normal balance: ASSET/EXPENSE = Dr - Cr; LIABILITY/EQUITY/INCOME = Cr - Dr
+                if acc.account_type in ("ASSET", "EXPENSE"):
+                    net = dr - cr
+                else:
+                    net = cr - dr
+
+                collected_amt = None
+                pending_amt = None
+
+                if acc.code == "1010":
+                    net = coa_metrics["cash_1010"]
+                    tx_count = coa_metrics["cash_1010_count"]
+                    dr = max(Decimal("0.00"), net)
+                    cr = Decimal("0.00")
+                elif acc.code == "1020":
+                    net = coa_metrics["online_1020"]
+                    tx_count = coa_metrics["online_1020_count"]
+                    dr = max(Decimal("0.00"), net)
+                    cr = Decimal("0.00")
+                elif acc.code == "1100":
+                    net = coa_metrics["receivable_1100"]
+                    tx_count = coa_metrics["receivable_count"]
+                    dr = max(Decimal("0.00"), net)
+                    cr = Decimal("0.00")
+                elif acc.code == "4020":
+                    net = coa_metrics["activity_due_4020"]
+                    tx_count = coa_metrics["activity_due_count"]
+                    collected_amt = coa_metrics["activity_collected_4020"]
+                    pending_amt = coa_metrics["activity_due_4020"]
+                    dr = Decimal("0.00")
+                    cr = pending_amt
+                elif acc.code == "4030":
+                    net = coa_metrics["pending_penalty_4030"]
+                    tx_count = coa_metrics["penalty_count"]
+                    collected_amt = coa_metrics["collected_penalty_4030"]
+                    pending_amt = coa_metrics["pending_penalty_4030"]
+                    dr = Decimal("0.00")
+                    cr = pending_amt
 
             meta = self.COA_METADATA.get(acc.code)
             if not meta:
@@ -1044,7 +1260,8 @@ class ManagementAccountsListView(APIView):
                 "net_balance": str(net),
                 "transaction_count": tx_count,
                 "is_active": acc.is_active,
-                "created_at": acc.created_at.strftime("%d-%b-%Y")
+                "created_at": acc.created_at.strftime("%d-%b-%Y"),
+                **({"collected_amount": str(collected_amt), "pending_amount": str(pending_amt)} if acc.code in ("4020", "4030") else {}),
             })
 
         import math
@@ -1085,17 +1302,28 @@ class ManagementAccountDetailsView(APIView):
         academic_year = request.query_params.get("academic_year", "2026-2027")
         page = request.query_params.get("page")
         page_size = int(request.query_params.get("page_size", 25))
+        coa_metrics = get_coa_summary_metrics(academic_year=academic_year)
 
-        if account.code == "1100":
+        if coa_metrics["coa_cleared"]:
+            items_qs = JournalItem.objects.none()
+        elif account.code == "1100":
             items_qs = JournalItem.objects.filter(
                 Q(account=account) | Q(account__code__startswith="1100-"),
                 journal_entry__academic_year=academic_year
+            ).exclude(
+                Q(journal_entry__reference_type="ACTIVITY_FEE")
+                | Q(journal_entry__quarter="ACTIVITY")
+                | Q(journal_entry__narration__icontains="Activity Fee")
+                | Q(journal_entry__narration__icontains="[Activity #")
             ).select_related("journal_entry", "student", "student__fee_class").prefetch_related("journal_entry__payment_session__student__fee_class").order_by("journal_entry__date", "id")
         else:
             items_qs = JournalItem.objects.filter(
                 account=account,
                 journal_entry__academic_year=academic_year
             ).select_related("journal_entry", "student", "student__fee_class").prefetch_related("journal_entry__payment_session__student__fee_class").order_by("journal_entry__date", "id")
+
+        if not coa_metrics["coa_cleared"] and coa_metrics.get("cleared_at"):
+            items_qs = items_qs.filter(journal_entry__created_at__gte=coa_metrics["cleared_at"])
 
         # Fast DB aggregate
         db_aggs = items_qs.aggregate(
@@ -1114,8 +1342,54 @@ class ManagementAccountDetailsView(APIView):
 
         # Compute running balances
         items = list(items_qs)
+        pen_by_je = {}
+        if account.code == "1100" and items:
+            je_ids = [it.journal_entry_id for it in items if it.journal_entry_id]
+            if je_ids:
+                pen_rows = (
+                    JournalItem.objects.filter(
+                        journal_entry_id__in=je_ids,
+                        account__code__startswith="4030",
+                    )
+                    .values("journal_entry_id")
+                    .annotate(pen_cr=Sum("credit"))
+                )
+                pen_by_je = {
+                    row["journal_entry_id"]: (row["pen_cr"] or Decimal("0.00"))
+                    for row in pen_rows
+                }
+
         running_bal = Decimal("0.00")
         entries = []
+        if not coa_metrics["coa_cleared"] and account.code == "1100":
+            opening_dues = max(
+                Decimal("0.00"),
+                coa_metrics["receivable_1100"] + total_cr - total_dr,
+            ).quantize(Decimal("0.01"))
+            running_bal = opening_dues
+            total_dr = total_dr + opening_dues
+            net_balance = total_dr - total_cr
+            total_count = total_count + 1
+            entries.append({
+                "id": "opening-1100",
+                "journal_entry_id": None,
+                "entry_number": "OPENING-1100",
+                "date": timezone.localdate().strftime("%d-%b-%Y"),
+                "time": "12:00 AM",
+                "narration": "Opening dues (imported)",
+                "reference_type": "OPENING_DUES",
+                "receipt_number": "",
+                "student_id": None,
+                "student_name": "",
+                "class_name": "",
+                "note": "",
+                "debit": str(opening_dues),
+                "credit": "0.00",
+                "tuition_amount": "0.00",
+                "penalty_amount": "0.00",
+                "running_balance": str(running_bal),
+            })
+
         for it in items:
             dr = it.debit or Decimal("0.00")
             cr = it.credit or Decimal("0.00")
@@ -1138,6 +1412,7 @@ class ManagementAccountDetailsView(APIView):
             if st_name and st_name.lower() not in narration_text.lower():
                 narration_text = f"{narration_text} ({st_name})" if narration_text else st_name
             note_text = (getattr(sess, "note", "") or "").strip() if sess else ""
+            pen_amt = pen_by_je.get(it.journal_entry_id, Decimal("0.00")) if account.code == "1100" else Decimal("0.00")
 
             entries.append({
                 "id": it.id,
@@ -1154,42 +1429,157 @@ class ManagementAccountDetailsView(APIView):
                 "note": note_text,
                 "debit": str(dr),
                 "credit": str(cr),
+                "tuition_amount": str(cr),
+                "penalty_amount": str(pen_amt),
                 "running_balance": str(running_bal),
             })
 
-        # Roll up active late fee penalties for 4030 detail view
-        if account.code == "4030" and total_count == 0:
-            defaulters_data = get_all_students_quarterly_defaulters(academic_year=academic_year, only_late=True)
-            active_late_penalties = Decimal(str(defaulters_data.get("total_penalties") or defaulters_data.get("total_late_penalties") or "0.00"))
-            if active_late_penalties > 0:
-                total_cr = active_late_penalties
-                net_balance = active_late_penalties
-                total_count = defaulters_data.get("overdue_students_count", 0)
-                running_bal = Decimal("0.00")
-                entries = []
-                for s_item in (defaulters_data.get("defaulters") or defaulters_data.get("students") or []):
-                    p_amt = Decimal(str(s_item.get("late_penalty", "0.00")))
-                    if p_amt <= 0:
-                        continue
-                    running_bal += p_amt
-                    yr_tag = academic_year[:4] if academic_year else str(timezone.localdate().year)
-                    q_label = s_item.get("quarter_name") or s_item.get("quarter") or "Overdue"
-                    entries.append({
-                        "id": f"penalty-{s_item['student_id']}",
-                        "journal_entry_id": None,
-                        "entry_number": f"PEN-{yr_tag}-{s_item['student_id']:04d}",
-                        "date": s_item.get("cutoff_date") or timezone.localdate().strftime("%d-%b-%Y"),
-                        "time": "11:59 PM",
-                        "narration": f"{q_label} Late Fee Penalty ({s_item.get('penalty_reason', 'Past 10th cutoff')})",
-                        "reference_type": "LATE_FEE_PENALTY",
-                        "receipt_number": "",
-                        "student_id": s_item["student_id"],
-                        "student_name": s_item["student_name"],
-                        "class_name": s_item.get("class_name", ""),
-                        "debit": "0.00",
-                        "credit": str(p_amt),
-                        "running_balance": str(running_bal),
+        receivable_summary = None
+        receivable_students_list = None
+        if account.code == "1100":
+            if coa_metrics["coa_cleared"]:
+                receivable_summary = {
+                    "total_billed": "0.00",
+                    "total_received": "0.00",
+                    "net_balance": "0.00",
+                    "coa_receivable_1100": "0.00",
+                    "students_with_due_count": 0,
+                    "total_students_count": 0,
+                }
+                receivable_students_list = []
+            else:
+                defaulters_data = get_all_students_quarterly_defaulters(
+                    academic_year=academic_year, only_late=False, include_paid=True
+                )
+                raw_students = defaulters_data.get("defaulters") or []
+                total_billed_all = Decimal("0.00")
+                total_received_all = Decimal("0.00")
+                total_due_all = Decimal("0.00")
+                due_count = 0
+                receivable_students_list = []
+
+                for r in raw_students:
+                    qb = r.get("quarters_breakdown") or []
+                    q_map = {q.get("quarter"): q for q in qb}
+                    q1_due = max(Decimal("0.00"), Decimal(str((q_map.get("Q1") or {}).get("due") or "0.00")))
+                    q2_due = max(Decimal("0.00"), Decimal(str((q_map.get("Q2") or {}).get("due") or "0.00")))
+                    q3_due = max(Decimal("0.00"), Decimal(str((q_map.get("Q3") or {}).get("due") or "0.00")))
+                    q4_due = max(Decimal("0.00"), Decimal(str((q_map.get("Q4") or {}).get("due") or "0.00")))
+                    st_due = (q1_due + q2_due + q3_due + q4_due).quantize(Decimal("0.01"))
+                    st_billed = sum(
+                        max(Decimal("0.00"), Decimal(str(q.get("billed") or "0.00")))
+                        for q in qb
+                    ).quantize(Decimal("0.01"))
+                    st_paid_raw = sum(
+                        max(Decimal("0.00"), Decimal(str(q.get("paid") or "0.00")))
+                        for q in qb
+                    ).quantize(Decimal("0.01"))
+                    st_received = min(st_billed, st_paid_raw).quantize(Decimal("0.01"))
+                    st_penalty = max(
+                        Decimal("0.00"),
+                        Decimal(str(r.get("late_penalty") or "0.00")),
+                    ).quantize(Decimal("0.01"))
+
+                    total_billed_all += st_billed
+                    total_received_all += st_received
+                    total_due_all += st_due
+                    if st_due > Decimal("0.00"):
+                        due_count += 1
+
+                    receivable_students_list.append({
+                        "student_id": r["student_id"],
+                        "sub_ledger_code": f"1100-{r['student_id']}",
+                        "student_name": r.get("student_name") or "",
+                        "class_name": r.get("fee_class_name") or r.get("class_name") or "",
+                        "section": r.get("section") or "",
+                        "parent_name": r.get("parent_name") or "",
+                        "whatsapp_number": r.get("whatsapp_number") or "",
+                        "q1_due": str(q1_due.quantize(Decimal("0.01"))),
+                        "q2_due": str(q2_due.quantize(Decimal("0.01"))),
+                        "q3_due": str(q3_due.quantize(Decimal("0.01"))),
+                        "q4_due": str(q4_due.quantize(Decimal("0.01"))),
+                        "billed": str(st_billed),
+                        "received": str(st_received),
+                        "balance_due": str(st_due),
+                        "late_penalty": str(st_penalty),
+                        "is_paid": st_due <= Decimal("0.00"),
                     })
+
+                receivable_students_list.sort(
+                    key=lambda row: (-Decimal(row["balance_due"]), row["student_name"].lower())
+                )
+                receivable_summary = {
+                    "total_billed": str(total_billed_all.quantize(Decimal("0.01"))),
+                    "total_received": str(total_received_all.quantize(Decimal("0.01"))),
+                    "net_balance": str(total_due_all.quantize(Decimal("0.01"))),
+                    "coa_receivable_1100": str(coa_metrics["receivable_1100"]),
+                    "students_with_due_count": due_count,
+                    "total_students_count": len(receivable_students_list),
+                }
+
+        if not coa_metrics["coa_cleared"] and account.code == "4020":
+            coa_metrics = get_coa_summary_metrics(academic_year=academic_year)
+            act_items = coa_metrics["activity_items"]
+            act_due = coa_metrics["activity_due_4020"]
+            total_cr = act_due
+            total_dr = Decimal("0.00")
+            net_balance = act_due
+            total_count = len(act_items)
+            running_bal = Decimal("0.00")
+            entries = []
+            yr_tag = academic_year[:4] if academic_year else str(timezone.localdate().year)
+            for idx, ai in enumerate(act_items, start=1):
+                due_amt = ai["due"]
+                running_bal += due_amt
+                cls_str = f"{ai['class_name']} ({ai['section']})" if ai.get("section") else ai.get("class_name", "")
+                entries.append({
+                    "id": f"act-{ai['student_id']}-{idx}",
+                    "journal_entry_id": None,
+                    "entry_number": ai.get("entry_number") or f"ACT-{yr_tag}-{ai['student_id']:04d}",
+                    "date": ai.get("date") or timezone.localdate().strftime("%d-%b-%Y"),
+                    "time": "12:00 PM",
+                    "narration": f"{ai['title']} (Billed ₹{ai['billed']}, Paid ₹{ai['paid']}, Due ₹{due_amt})",
+                    "reference_type": "ACTIVITY_FEE",
+                    "receipt_number": "",
+                    "student_id": ai["student_id"],
+                    "student_name": ai["student_name"],
+                    "class_name": cls_str,
+                    "debit": "0.00",
+                    "credit": str(due_amt),
+                    "running_balance": str(running_bal),
+                })
+
+        if not coa_metrics["coa_cleared"] and account.code == "4030":
+            coa_metrics = get_coa_summary_metrics(academic_year=academic_year)
+            pen_students = coa_metrics["penalty_students"]
+            pending_pen = coa_metrics["pending_penalty_4030"]
+            total_cr = pending_pen
+            total_dr = Decimal("0.00")
+            net_balance = pending_pen
+            total_count = len(pen_students)
+            running_bal = Decimal("0.00")
+            entries = []
+            yr_tag = academic_year[:4] if academic_year else str(timezone.localdate().year)
+            for ps in pen_students:
+                p_amt = ps["penalty"]
+                running_bal += p_amt
+                cls_str = f"{ps['class_name']} ({ps['section']})" if ps.get("section") else ps.get("class_name", "")
+                entries.append({
+                    "id": f"penalty-{ps['student_id']}",
+                    "journal_entry_id": None,
+                    "entry_number": f"PEN-{yr_tag}-{ps['student_id']:04d}",
+                    "date": timezone.localdate().strftime("%d-%b-%Y"),
+                    "time": "11:59 PM",
+                    "narration": f"Pending Late Fee Penalty ({ps['reason']})",
+                    "reference_type": "LATE_FEE_PENALTY",
+                    "receipt_number": "",
+                    "student_id": ps["student_id"],
+                    "student_name": ps["student_name"],
+                    "class_name": cls_str,
+                    "debit": "0.00",
+                    "credit": str(p_amt),
+                    "running_balance": str(running_bal),
+                })
 
         meta = self.COA_METADATA.get(account.code)
         if not meta:
@@ -1224,27 +1614,37 @@ class ManagementAccountDetailsView(APIView):
             start = (p - 1) * ps
             end = start + ps
             paginated_entries = entries[start:end]
-            return Response({
+            payload = {
                 "account": account_info,
+                "coa_cleared": bool(coa_metrics["coa_cleared"]),
                 "pagination": {
                     "page": p,
                     "page_size": ps,
                     "total_pages": max(1, math.ceil(total_count / ps)),
                     "total_count": total_count,
                 },
-                "entries": paginated_entries
-            })
+                "entries": paginated_entries,
+            }
+            if account.code == "1100":
+                payload["receivable_summary"] = receivable_summary
+                payload["receivable_students"] = receivable_students_list
+            return Response(payload)
 
-        return Response({
+        payload = {
             "account": account_info,
+            "coa_cleared": bool(coa_metrics["coa_cleared"]),
             "pagination": {
                 "page": 1,
                 "page_size": total_count,
                 "total_pages": 1,
                 "total_count": total_count,
             },
-            "entries": entries
-        })
+            "entries": entries,
+        }
+        if account.code == "1100":
+            payload["receivable_summary"] = receivable_summary
+            payload["receivable_students"] = receivable_students_list
+        return Response(payload)
 
 
 class ManagementFeeSlabListCreateView(APIView):
@@ -1305,6 +1705,7 @@ class ManagementPostQuarterlyFeesView(APIView):
 
         is_transition = (academic_year == "2026-2027" or academic_year.startswith("2026"))
         q_clean = quarter_input.upper()
+
         if q_clean in ("ALL", "ALL_ACTIVE", "ACTIVE", "ALL_QUARTERS"):
             quarters_to_post = ["Q3", "Q4"] if is_transition else ["Q1", "Q2", "Q3", "Q4"]
         elif q_clean in ("ALL_YEAR", "FULL_YEAR", "ALL_4_QUARTERS"):
@@ -1395,7 +1796,13 @@ class ManagementJournalEntriesListView(APIView):
         ref_type = request.query_params.get("reference_type")
         student_id = request.query_params.get("student_id")
 
+        coa_state = CoaState.objects.filter(academic_year=academic_year).first()
+        if coa_state and coa_state.is_cleared:
+            return Response([])
+
         qs = JournalEntry.objects.filter(academic_year=academic_year).prefetch_related("items", "items__account", "items__student")
+        if coa_state and coa_state.cleared_at:
+            qs = qs.filter(created_at__gte=coa_state.cleared_at)
         if ref_type:
             qs = qs.filter(reference_type=ref_type)
         if student_id:
@@ -1767,8 +2174,10 @@ class OperatorVerifyPaymentOTPView(APIView):
             except FeePaymentSession.DoesNotExist:
                 return Response({"error": "Invalid OTP session."}, status=status.HTTP_404_NOT_FOUND)
 
-        if not receipt_number:
-            return Response({"error": "receipt_number is required."}, status=status.HTTP_400_BAD_REQUEST)
+        cleaned_rcp, rcp_err = validate_receipt_number(receipt_number)
+        if rcp_err:
+            return Response({"error": rcp_err}, status=status.HTTP_400_BAD_REQUEST)
+        receipt_number = cleaned_rcp
 
         try:
             session, receipt_number = verify_counter_payment_otp_and_commit(
@@ -1929,11 +2338,19 @@ class OperatorVerifyPaymentOTPView(APIView):
                 "note": session.note or "",
                 "cash_denominations": session.cash_denominations if (session.payment_mode or "CASH") == "CASH" else None,
                 "date": receipt_date_str,
-                "status": "VERIFIED"
+                "status": "VERIFIED",
+                "next_receipt_number": resolve_next_free_receipt_number(receipt_number),
             })
 
         except ValueError as val_err:
-            return Response({"error": str(val_err)}, status=status.HTTP_400_BAD_REQUEST)
+            msg = str(val_err)
+            payload = {"error": msg}
+            if "already used" in msg.lower():
+                counter = FeeReceiptCounter.objects.filter(key="fee_receipt_counter").first()
+                last_used = counter.last_used_number if counter else ""
+                payload["code"] = "RECEIPT_ALREADY_USED"
+                payload["next_receipt_number"] = resolve_next_free_receipt_number(last_used)
+            return Response(payload, status=status.HTTP_400_BAD_REQUEST)
         except Exception as ex:
             logger.error(f"[Fee Verify Error] {ex}", exc_info=True)
             return Response({"error": str(ex)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
@@ -2490,12 +2907,32 @@ class ManagementClearSectionView(APIView):
         section = request.data.get("section")
         academic_year = request.data.get("academic_year", "2026-2027")
         student_id = request.data.get("student_id")
+        sec_norm = (section or "").strip().lower()
+
+        if sec_norm in ("coa", "journal"):
+            user = getattr(request, "user", None)
+            if user and getattr(user, "is_authenticated", False):
+                if not (getattr(user, "is_staff", False) or getattr(user, "is_superuser", False)):
+                    return Response(
+                        {"error": "Only administrators are allowed to clear the COA ledger."},
+                        status=status.HTTP_403_FORBIDDEN,
+                    )
+            req_role = (request.data.get("user_role") or "").strip().upper()
+            if req_role and req_role not in ("ADMIN", "SUPERADMIN", "PRINCIPAL", "SCHOOL ADMINISTRATOR"):
+                return Response(
+                    {"error": "Only administrators are allowed to clear the COA ledger."},
+                    status=status.HTTP_403_FORBIDDEN,
+                )
+
         try:
             result = clear_fees_section_data(
                 section=section,
                 academic_year=academic_year,
                 student_id=student_id,
             )
+            if sec_norm in ("coa", "journal"):
+                actor = request.data.get("cleared_by") or (getattr(getattr(request, "user", None), "username", None)) or "Administrator"
+                logger.info(f"[COA Clear] section={sec_norm} fy={academic_year} cleared_by={actor} deleted={result.get('deleted_count', 0)}")
             return Response({"success": True, **result}, status=status.HTTP_200_OK)
         except ValueError as ve:
             return Response({"error": str(ve)}, status=status.HTTP_400_BAD_REQUEST)
@@ -2758,3 +3195,38 @@ class ActivityParticipantsExcelExportView(APIView):
         filename = f"{safe_title}_students.xlsx"
         # Column 2 is Phone (1-based)
         return _build_styled_excel_response("Eligible Students", headers, rows, filename, text_col_indices=[2])
+
+
+class OperatorReceiptCounterView(APIView):
+    """
+    GET /api/fees/operator/receipt-counter/
+    Returns the global last used receipt number and computed next free receipt number.
+    """
+    def get(self, request):
+        counter = FeeReceiptCounter.objects.filter(key="fee_receipt_counter").first()
+        last_used = counter.last_used_number if counter else ""
+        next_number = resolve_next_free_receipt_number(last_used)
+        return Response({
+            "last_used_number": last_used,
+            "next_number": next_number,
+            "is_auto": bool(next_number),
+        })
+
+
+class OperatorReceiptNumberCheckView(APIView):
+    """
+    GET /api/fees/operator/receipt-counter/check/?receipt_number=...
+    Validates format and checks case-insensitive uniqueness across existing receipts.
+    """
+    def get(self, request):
+        raw = request.query_params.get("receipt_number") or ""
+        cleaned, err = validate_receipt_number(raw)
+        if err:
+            return Response({"valid": False, "used": False, "error": err, "cleaned": cleaned})
+        used = is_receipt_number_used(cleaned)
+        return Response({
+            "valid": not used,
+            "used": used,
+            "error": "Receipt number already used." if used else None,
+            "cleaned": cleaned,
+        })

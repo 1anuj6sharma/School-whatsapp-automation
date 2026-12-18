@@ -41,6 +41,12 @@ const coaMemoryCache = {
   academicYear: '2026-2027',
 };
 
+export const invalidateCoaCache = () => {
+  coaMemoryCache.accounts = null;
+  coaMemoryCache.journalEntries = null;
+  coaMemoryCache.feeStudents = null;
+};
+
 export const AccountsPage = ({ showToast, initialSubTab = 'COA', standaloneMode = false }) => {
   const [activeSubTab, setActiveSubTab] = useState(initialSubTab); // 'COA' | 'JOURNAL' | 'STUDENTS' | 'CLASSES'
   const [academicYear, setAcademicYear] = useState('2026-2027');
@@ -60,6 +66,13 @@ export const AccountsPage = ({ showToast, initialSubTab = 'COA', standaloneMode 
   const [accountDetailsData, setAccountDetailsData] = useState(null);
   const [loadingAccountDetails, setLoadingAccountDetails] = useState(false);
   const [accountDetailsPage, setAccountDetailsPage] = useState(1);
+
+  // Account 1100 View Details modal state
+  const [rec1100Tab, setRec1100Tab] = useState('students'); // 'students' | 'journal'
+  const [rec1100Search, setRec1100Search] = useState('');
+  const [rec1100ClassFilter, setRec1100ClassFilter] = useState('ALL');
+  const [rec1100Page, setRec1100Page] = useState(1);
+  const rec1100PageSize = 25;
 
   const [selectedJournalEntry, setSelectedJournalEntry] = useState(null);
 
@@ -88,31 +101,12 @@ export const AccountsPage = ({ showToast, initialSubTab = 'COA', standaloneMode 
       } else {
         setIsRefreshing(true);
       }
-      const [res, defaultersRes] = await Promise.all([
-        api.getFeeAccounts({ academic_year: academicYear }),
-        api.getFeeDefaulters({ academic_year: academicYear, only_late: true }).catch(() => null),
-      ]);
+      const res = await api.getFeeAccounts({ academic_year: academicYear });
       const rawAccounts = Array.isArray(res) ? res : (res?.results || []);
-      const latePenalties = parseFloat(defaultersRes?.total_penalties || defaultersRes?.total_late_penalties || 0);
-      const overdueCount = defaultersRes?.overdue_students_count || 0;
 
-      // Ensure 4030 rolls up active late penalties if backend has not posted permanent vouchers
-      const mapped = rawAccounts.map((a) => {
-        if (a.code === '4030' && (parseFloat(a.net_balance || 0) === 0 || !a.net_balance) && latePenalties > 0) {
-          return {
-            ...a,
-            net_balance: latePenalties.toFixed(2),
-            total_credit: latePenalties.toFixed(2),
-            total_debit: '0.00',
-            transaction_count: overdueCount || a.transaction_count,
-          };
-        }
-        return a;
-      });
-
-      coaMemoryCache.accounts = mapped;
+      coaMemoryCache.accounts = rawAccounts;
       coaMemoryCache.academicYear = academicYear;
-      setAccounts(mapped);
+      setAccounts(rawAccounts);
     } catch (err) {
       console.error('Failed to load accounts:', err);
       if (!coaMemoryCache.accounts || coaMemoryCache.accounts.length === 0) {
@@ -189,6 +183,15 @@ export const AccountsPage = ({ showToast, initialSubTab = 'COA', standaloneMode 
   const handleViewAccountDetails = async (account, page = 1) => {
     setSelectedAccount(account);
     setAccountDetailsPage(page);
+    if (page === 1) {
+      setAccountDetailsData(null);
+      if (account?.code === '1100') {
+        setRec1100Tab('students');
+        setRec1100Search('');
+        setRec1100ClassFilter('ALL');
+        setRec1100Page(1);
+      }
+    }
     setLoadingAccountDetails(true);
     try {
       const res = await api.getFeeAccountDetails(account.id, { academic_year: academicYear, page, page_size: 25 });
@@ -275,7 +278,7 @@ export const AccountsPage = ({ showToast, initialSubTab = 'COA', standaloneMode 
 
   const handleClearAccountsSection = async (sectionKey) => {
     const prompts = {
-      coa: `Clear ALL COA Ledger Transactions for FY ${academicYear}?\n\nThis will reset all ledger balances & journal entries to ₹0.00.\nStudents, Classes, Fee Slabs, Activities, and WhatsApp Broadcast data will NOT be deleted.`,
+      coa: `Clear COA Ledger display for FY ${academicYear}?\n\nStudents, dues and receipts are not deleted. Only the COA ledger display is cleared.`,
       journal: `Clear ALL General Journal Entries for FY ${academicYear}?\n\nThis will delete all journal entries for this year.\nStudents, Classes, Fee Slabs, Activities, and WhatsApp Broadcast data will NOT be deleted.`,
       students: `Clear ALL Fee Students & Sub-Ledgers (1100-xxx)?\n\nThis will ONLY delete Fee Management Students & their sub-ledgers.\nFee Classes, Slabs, Activities, and WhatsApp Broadcast Students/Chats will NOT be touched.`,
       classes: `Clear ALL Fee Classes?\n\nThis will ONLY delete Fee Classes (you can re-sync anytime with "Sync School Classes").\nFee Students, Slabs, Activities, and WhatsApp Broadcast Classes will NOT be deleted.`,
@@ -407,14 +410,14 @@ export const AccountsPage = ({ showToast, initialSubTab = 'COA', standaloneMode 
 
   const totalReceivable = useMemo(() => {
     const master = accounts.find((a) => a.code === '1100');
-    const masterBal = parseFloat(master?.net_balance || 0);
-    if (masterBal > 0) return masterBal;
-    const subSum = accounts
+    if (master) {
+      const bal = parseFloat(master.net_balance || 0);
+      return Number.isFinite(bal) ? Math.max(0, bal) : 0;
+    }
+    return accounts
       .filter((a) => a.code.startsWith('1100-'))
-      .reduce((sum, a) => sum + parseFloat(a.net_balance || 0), 0);
-    if (subSum > 0) return subSum;
-    return feeStudents.reduce((sum, s) => sum + parseFloat(s.fees_due || 0), 0);
-  }, [accounts, feeStudents]);
+      .reduce((sum, a) => sum + Math.max(0, parseFloat(a.net_balance || 0)), 0);
+  }, [accounts]);
 
   const totalTuitionRevenue = useMemo(() => {
     return accounts
@@ -424,9 +427,77 @@ export const AccountsPage = ({ showToast, initialSubTab = 'COA', standaloneMode 
 
   // Format Currency
   const formatINR = (val) => {
-    const num = parseFloat(val) || 0;
+    const parsed = parseFloat(val);
+    const num = Number.isFinite(parsed) && Math.abs(parsed) >= 0.005 ? parsed : 0;
     return `₹${num.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
   };
+
+  // Account 1100 ("Receivable by Student") derived lists & totals
+  const rec1100AllStudents = useMemo(() => {
+    if (selectedAccount?.code !== '1100') return [];
+    return accountDetailsData?.receivable_students || [];
+  }, [selectedAccount?.code, accountDetailsData]);
+
+  const rec1100ClassOptions = useMemo(() => {
+    const set = new Set();
+    rec1100AllStudents.forEach((st) => {
+      const label = st.section ? `${st.class_name} (${st.section})` : st.class_name;
+      if (label) set.add(label);
+    });
+    return Array.from(set).sort((a, b) => a.localeCompare(b));
+  }, [rec1100AllStudents]);
+
+  const rec1100FilteredStudents = useMemo(() => {
+    const q = rec1100Search.trim().toLowerCase();
+    return rec1100AllStudents.filter((st) => {
+      if (parseFloat(st.balance_due || 0) <= 0) return false;
+      const clsLabel = st.section ? `${st.class_name} (${st.section})` : st.class_name;
+      if (rec1100ClassFilter !== 'ALL' && clsLabel !== rec1100ClassFilter) return false;
+      if (q) {
+        const hay = [
+          st.student_name,
+          st.sub_ledger_code,
+          st.parent_name,
+          st.whatsapp_number,
+          clsLabel,
+        ]
+          .filter(Boolean)
+          .join(' ')
+          .toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [rec1100AllStudents, rec1100ClassFilter, rec1100Search]);
+
+  const rec1100TotalPages = Math.max(1, Math.ceil(rec1100FilteredStudents.length / rec1100PageSize));
+  const rec1100PagedStudents = useMemo(() => {
+    const safePage = Math.min(rec1100Page, rec1100TotalPages);
+    const start = (safePage - 1) * rec1100PageSize;
+    return rec1100FilteredStudents.slice(start, start + rec1100PageSize);
+  }, [rec1100FilteredStudents, rec1100Page, rec1100TotalPages]);
+
+  const rec1100GrandTotals = useMemo(() => {
+    return rec1100AllStudents.reduce(
+      (acc, st) => ({
+        q1: acc.q1 + parseFloat(st.q1_due || 0),
+        q2: acc.q2 + parseFloat(st.q2_due || 0),
+        q3: acc.q3 + parseFloat(st.q3_due || 0),
+        q4: acc.q4 + parseFloat(st.q4_due || 0),
+        billed: acc.billed + parseFloat(st.billed || 0),
+        received: acc.received + parseFloat(st.received || 0),
+        due: acc.due + parseFloat(st.balance_due || 0),
+        penalty: acc.penalty + parseFloat(st.late_penalty || 0),
+      }),
+      { q1: 0, q2: 0, q3: 0, q4: 0, billed: 0, received: 0, due: 0, penalty: 0 }
+    );
+  }, [rec1100AllStudents]);
+
+  const rec1100CoaDiff = useMemo(() => {
+    if (selectedAccount?.code !== '1100' || !accountDetailsData?.receivable_summary) return 0;
+    const coaVal = parseFloat(accountDetailsData.receivable_summary.coa_receivable_1100 ?? selectedAccount.net_balance ?? 0);
+    return rec1100GrandTotals.due - coaVal;
+  }, [selectedAccount, accountDetailsData, rec1100GrandTotals.due]);
 
   return (
     <div className="space-y-6 pb-12">
@@ -767,8 +838,8 @@ export const AccountsPage = ({ showToast, initialSubTab = 'COA', standaloneMode 
                         <td className="py-3.5 px-4 text-slate-600">
                           {acc.purpose || 'General account'}
                         </td>
-                        <td className="py-3.5 px-4 text-right font-mono font-bold text-slate-900">
-                          {formatINR(acc.net_balance)}
+                        <td className="py-3.5 px-4 text-right font-mono font-bold text-slate-900 tabular-nums">
+                          <div>{formatINR(acc.net_balance)}</div>
                         </td>
                         <td className="py-3.5 px-4 text-center">
                           <button
@@ -1256,150 +1327,514 @@ export const AccountsPage = ({ showToast, initialSubTab = 'COA', standaloneMode 
             </div>
 
             {/* Account Summary Cards */}
-            <div className="p-6 bg-slate-50 border-b border-slate-200 grid grid-cols-1 sm:grid-cols-3 gap-4">
-              <div className="bg-white p-3.5 rounded-xl border border-slate-200 shadow-2xs">
-                <p className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider">Total Debits (Dr)</p>
-                <p className="text-lg font-bold font-mono text-emerald-700 mt-1">
-                  {formatINR(accountDetailsData?.account?.total_debit || selectedAccount.total_debit || 0)}
-                </p>
-              </div>
-
-              <div className="bg-white p-3.5 rounded-xl border border-slate-200 shadow-2xs">
-                <p className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider">Total Credits (Cr)</p>
-                <p className="text-lg font-bold font-mono text-rose-700 mt-1">
-                  {formatINR(accountDetailsData?.account?.total_credit || selectedAccount.total_credit || 0)}
-                </p>
-              </div>
-
-              <div className="bg-white p-3.5 rounded-xl border border-slate-200 shadow-2xs">
-                <p className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider">Net Balance</p>
-                <p className="text-lg font-bold font-mono text-slate-900 mt-1">
-                  {formatINR(accountDetailsData?.account?.net_balance || selectedAccount.net_balance || 0)}
-                </p>
-              </div>
-            </div>
-
-            {/* Postings Table */}
-            <div className="flex-1 overflow-y-auto p-6 space-y-3">
-              <div className="flex items-center justify-between mb-2">
-                <h4 className="text-xs font-bold text-slate-900 uppercase tracking-wider">
-                  Journal Transactions & Ledger Postings
-                </h4>
-                <span className="text-xs text-slate-500">
-                  {accountDetailsData?.pagination?.total_count || accountDetailsData?.entries?.length || 0} entries recorded
-                </span>
-              </div>
-
-              {loadingAccountDetails ? (
-                <div className="py-12 text-center text-slate-400">
-                  <RefreshCw className="w-5 h-5 animate-spin mx-auto text-emerald-600 mb-2" />
-                  <span>Loading ledger entries...</span>
+            {selectedAccount?.code === '1100' ? (
+              <div className="p-4 sm:p-6 bg-slate-50 border-b border-slate-200 grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4">
+                <div className="bg-white p-3.5 rounded-xl border border-slate-200 shadow-2xs">
+                  <p className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider">Total Billed</p>
+                  <p className="text-lg font-bold font-mono tabular-nums text-emerald-700 mt-1">
+                    {formatINR(accountDetailsData?.receivable_summary?.total_billed ?? 0)}
+                  </p>
                 </div>
-              ) : !accountDetailsData?.entries || accountDetailsData.entries.length === 0 ? (
-                <div className="py-12 text-center text-slate-400 bg-slate-50 rounded-xl border border-dashed border-slate-200">
-                  <Info className="w-6 h-6 mx-auto mb-1 text-slate-300" />
-                  <p className="text-xs font-medium">No ledger postings recorded for this account yet.</p>
-                </div>
-              ) : (
-                <div className="overflow-x-auto max-h-[48vh] overflow-y-auto border border-slate-200 rounded-xl shadow-2xs">
-                  <table className="w-full text-left text-xs border-collapse">
-                    <thead className="sticky top-0 z-10 bg-slate-100 shadow-[0_1px_0_0_#e2e8f0]">
-                      <tr className="font-bold text-slate-700 text-[11px] uppercase">
-                        <th className="py-3 px-3.5 whitespace-nowrap">Date</th>
-                        <th className="py-3 px-3.5 whitespace-nowrap">Entry No</th>
-                        <th className="py-3 px-3.5 min-w-[240px]">Narration</th>
-                        <th className="py-3 px-3.5 whitespace-nowrap">Ref Type</th>
-                        <th className="py-3 px-3.5 text-right whitespace-nowrap">Debit (Dr)</th>
-                        <th className="py-3 px-3.5 text-right whitespace-nowrap">Credit (Cr)</th>
-                        <th className="py-3 px-3.5 text-right whitespace-nowrap">Balance</th>
-                        {selectedAccount?.code === '1020' && (
-                          <th className="py-3 px-3.5 min-w-[160px]">Note</th>
-                        )}
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100 bg-white">
-                      {accountDetailsData.entries.map((entry, idx) => (
-                        <tr
-                          key={entry.id}
-                          className={`transition-colors hover:bg-emerald-50/40 ${idx % 2 === 1 ? 'bg-slate-50/40' : ''}`}
-                        >
-                          <td className="py-3 px-3.5 text-slate-600 font-mono text-[11px] whitespace-nowrap align-top">
-                            <div>{entry.date}</div>
-                            {entry.time && <div className="text-[10px] text-slate-400">{entry.time}</div>}
-                          </td>
-                          <td className="py-3 px-3.5 font-mono font-bold text-emerald-700 text-[11px] whitespace-nowrap align-top">
-                            {entry.entry_number}
-                          </td>
-                          <td className="py-3 px-3.5 text-slate-800 align-top leading-relaxed">
-                            <div className="font-medium">{entry.narration}</div>
-                            {entry.student_name && (
-                              <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-slate-600 bg-slate-100 px-2 py-0.5 rounded-md mt-1">
-                                Student: {entry.student_name}{entry.class_name ? ` (${entry.class_name})` : ''}
-                              </span>
-                            )}
-                          </td>
-                          <td className="py-3 px-3.5 whitespace-nowrap align-top">
-                            <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-slate-100 text-slate-700 border border-slate-200">
-                              {entry.reference_type}
-                            </span>
-                          </td>
-                          <td className="py-3 px-3.5 text-right font-mono text-emerald-700 font-semibold whitespace-nowrap align-top">
-                            {parseFloat(entry.debit) > 0 ? formatINR(entry.debit) : '—'}
-                          </td>
-                          <td className="py-3 px-3.5 text-right font-mono text-rose-700 font-semibold whitespace-nowrap align-top">
-                            {parseFloat(entry.credit) > 0 ? formatINR(entry.credit) : '—'}
-                          </td>
-                          <td className="py-3 px-3.5 text-right font-mono font-bold text-slate-900 whitespace-nowrap align-top">
-                            {formatINR(entry.running_balance)}
-                          </td>
-                          {selectedAccount?.code === '1020' && (
-                            <td className="py-3 px-3.5 text-[11px] align-top">
-                              {entry.note ? (
-                                <span className="inline-block px-2 py-1 rounded-lg bg-indigo-50 text-indigo-800 border border-indigo-200 font-medium break-words">
-                                  {entry.note}
-                                </span>
-                              ) : (
-                                <span className="text-slate-400 italic">No note</span>
-                              )}
-                            </td>
-                          )}
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
 
-                  {/* Account Details Modal Pagination */}
-                  {accountDetailsData.pagination && accountDetailsData.pagination.total_pages > 1 && (
-                    <div className="p-3 bg-slate-50 border-t border-slate-200 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs">
-                      <span className="text-slate-500">
-                        Showing {(accountDetailsPage - 1) * 25 + 1} to{' '}
-                        {Math.min(accountDetailsPage * 25, accountDetailsData.pagination.total_count)} of{' '}
-                        {accountDetailsData.pagination.total_count} transactions
-                      </span>
-                      <div className="flex items-center gap-1.5">
-                        <button
-                          onClick={() => handleViewAccountDetails(selectedAccount, Math.max(1, accountDetailsPage - 1))}
-                          disabled={accountDetailsPage <= 1 || loadingAccountDetails}
-                          className="p-1.5 rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-100 disabled:opacity-40 transition-all cursor-pointer"
-                          title="Previous Page"
-                        >
-                          <ChevronLeft className="w-4 h-4" />
-                        </button>
-                        <span className="px-3 py-1 font-semibold text-slate-700 bg-white border border-slate-200 rounded-lg">
-                          Page {accountDetailsPage} of {accountDetailsData.pagination.total_pages}
+                <div className="bg-white p-3.5 rounded-xl border border-slate-200 shadow-2xs">
+                  <p className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider">Total Received</p>
+                  <p className="text-lg font-bold font-mono tabular-nums text-rose-700 mt-1">
+                    {formatINR(accountDetailsData?.receivable_summary?.total_received ?? 0)}
+                  </p>
+                </div>
+
+                <div className="bg-white p-3.5 rounded-xl border border-slate-200 shadow-2xs">
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider">Net Balance</p>
+                  </div>
+                  <p className="text-lg font-bold font-mono tabular-nums text-slate-900 mt-1">
+                    {formatINR(
+                      Math.max(
+                        0,
+                        parseFloat(accountDetailsData?.receivable_summary?.net_balance ?? selectedAccount.net_balance ?? 0)
+                      )
+                    )}
+                  </p>
+                </div>
+              </div>
+            ) : (
+              <div className="p-4 sm:p-6 bg-slate-50 border-b border-slate-200 grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4">
+                <div className="bg-white p-3.5 rounded-xl border border-slate-200 shadow-2xs">
+                  <p className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider">Total Debits (Dr)</p>
+                  <p className="text-lg font-bold font-mono tabular-nums text-emerald-700 mt-1">
+                    {formatINR(accountDetailsData?.account?.total_debit ?? selectedAccount.total_debit ?? 0)}
+                  </p>
+                </div>
+
+                <div className="bg-white p-3.5 rounded-xl border border-slate-200 shadow-2xs">
+                  <p className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider">Total Credits (Cr)</p>
+                  <p className="text-lg font-bold font-mono tabular-nums text-rose-700 mt-1">
+                    {formatINR(accountDetailsData?.account?.total_credit ?? selectedAccount.total_credit ?? 0)}
+                  </p>
+                </div>
+
+                <div className="bg-white p-3.5 rounded-xl border border-slate-200 shadow-2xs">
+                  <p className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider">Net Balance</p>
+                  <p className="text-lg font-bold font-mono tabular-nums text-slate-900 mt-1">
+                    {formatINR(accountDetailsData?.account?.net_balance ?? selectedAccount.net_balance ?? 0)}
+                  </p>
+                </div>
+              </div>
+            )}
+
+            {/* Account 1100 Tabs */}
+            {selectedAccount?.code === '1100' && (
+              <div className="px-4 sm:px-6 pt-3 bg-white border-b border-slate-200 flex items-center gap-2 overflow-x-auto shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setRec1100Tab('students')}
+                  className={`px-3.5 py-2.5 min-h-[44px] text-xs font-bold border-b-2 transition-colors whitespace-nowrap cursor-pointer ${
+                    rec1100Tab === 'students'
+                      ? 'border-emerald-600 text-emerald-700'
+                      : 'border-transparent text-slate-500 hover:text-slate-800'
+                  }`}
+                >
+                  Receivable by Student
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setRec1100Tab('journal')}
+                  className={`px-3.5 py-2.5 min-h-[44px] text-xs font-bold border-b-2 transition-colors whitespace-nowrap cursor-pointer ${
+                    rec1100Tab === 'journal'
+                      ? 'border-emerald-600 text-emerald-700'
+                      : 'border-transparent text-slate-500 hover:text-slate-800'
+                  }`}
+                >
+                  Payment Journal
+                </button>
+              </div>
+            )}
+
+            {/* Postings / Receivable Table */}
+            <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-3">
+              {selectedAccount?.code === '1100' && rec1100Tab === 'students' ? (
+                loadingAccountDetails ? (
+                  <div className="py-12 text-center text-slate-400">
+                    <RefreshCw className="w-5 h-5 animate-spin mx-auto text-emerald-600 mb-2" />
+                    <span>Loading student receivables...</span>
+                  </div>
+                ) : accountDetailsData?.coa_cleared || rec1100AllStudents.length === 0 ? (
+                  <div className="py-12 text-center text-slate-400 bg-slate-50 rounded-xl border border-dashed border-slate-200">
+                    <Info className="w-6 h-6 mx-auto mb-1 text-slate-300" />
+                    <p className="text-xs font-medium">No ledger postings recorded for this account yet.</p>
+                  </div>
+                ) : (
+                  <div className="space-y-3">
+                    {Math.abs(rec1100CoaDiff) > 0.01 && (
+                      <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs flex items-center justify-between gap-2">
+                        <span className="font-semibold">
+                          Warning: Student sum differs from COA 1100 balance by {formatINR(Math.abs(rec1100CoaDiff))}.
                         </span>
-                        <button
-                          onClick={() => handleViewAccountDetails(selectedAccount, Math.min(accountDetailsData.pagination.total_pages, accountDetailsPage + 1))}
-                          disabled={accountDetailsPage >= accountDetailsData.pagination.total_pages || loadingAccountDetails}
-                          className="p-1.5 rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-100 disabled:opacity-40 transition-all cursor-pointer"
-                          title="Next Page"
-                        >
-                          <ChevronRight className="w-4 h-4" />
-                        </button>
                       </div>
+                    )}
+
+                    {/* Search & Class Filter */}
+                    <div className="flex flex-col sm:flex-row sm:items-center gap-2.5">
+                      <div className="relative flex-1 min-w-0">
+                        <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                        <input
+                          type="text"
+                          value={rec1100Search}
+                          onChange={(e) => {
+                            setRec1100Search(e.target.value);
+                            setRec1100Page(1);
+                          }}
+                          placeholder="Search name, code, parent, mobile..."
+                          className="w-full pl-9 pr-3 py-2 min-h-[44px] text-xs bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500"
+                        />
+                      </div>
+
+                      <select
+                        value={rec1100ClassFilter}
+                        onChange={(e) => {
+                          setRec1100ClassFilter(e.target.value);
+                          setRec1100Page(1);
+                        }}
+                        className="px-3 py-2 min-h-[44px] text-xs bg-slate-50 border border-slate-200 rounded-xl text-slate-700 font-medium focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 sm:min-w-[180px]"
+                      >
+                        <option value="ALL">All Classes</option>
+                        {rec1100ClassOptions.map((cls) => (
+                          <option key={cls} value={cls}>
+                            {cls}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    {rec1100FilteredStudents.length === 0 ? (
+                      <div className="py-10 text-center text-slate-400 bg-slate-50 rounded-xl border border-dashed border-slate-200 text-xs">
+                        No students match the selected filters.
+                      </div>
+                    ) : (
+                      <>
+                        {/* Desktop / Tablet Table (fits without horizontal scroll) */}
+                        <div className="hidden sm:block max-h-[44vh] overflow-y-auto border border-slate-200 rounded-xl shadow-2xs">
+                          <table className="w-full text-left text-xs border-collapse tabular-nums">
+                            <thead className="sticky top-0 z-10 bg-slate-100 shadow-[0_1px_0_0_#e2e8f0]">
+                              <tr className="font-bold text-slate-700 text-[11px] uppercase">
+                                <th className="py-2.5 px-3">Student & Sub-Ledger</th>
+                                <th className="py-2.5 px-2 text-right whitespace-nowrap">Q1 Due</th>
+                                <th className="py-2.5 px-2 text-right whitespace-nowrap">Q2 Due</th>
+                                <th className="py-2.5 px-2 text-right whitespace-nowrap">Q3 Due</th>
+                                <th className="py-2.5 px-2 text-right whitespace-nowrap">Q4 Due</th>
+                                <th className="py-2.5 px-2.5 text-right whitespace-nowrap">Balance Due</th>
+                                <th className="py-2.5 px-3 text-center whitespace-nowrap">Action</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-slate-100 bg-white">
+                              {rec1100PagedStudents.map((st, idx) => {
+                                const clsLabel = st.section ? `${st.class_name} (${st.section})` : st.class_name;
+                                const penVal = parseFloat(st.late_penalty || 0);
+                                return (
+                                  <tr
+                                    key={st.student_id}
+                                    className={`transition-colors hover:bg-emerald-50/40 ${idx % 2 === 1 ? 'bg-slate-50/40' : ''}`}
+                                  >
+                                    <td className="py-2.5 px-3 align-top">
+                                      <div className="flex items-center gap-1.5 flex-wrap">
+                                        <span className="font-mono font-bold text-indigo-700 text-[10px] bg-indigo-50 px-1.5 py-0.5 rounded border border-indigo-100">
+                                          {st.sub_ledger_code}
+                                        </span>
+                                        <span className="font-semibold text-slate-800">{st.student_name}</span>
+                                      </div>
+                                      <div className="text-[11px] text-slate-500 mt-0.5">
+                                        {clsLabel}{st.parent_name ? ` • ${st.parent_name}` : ''}
+                                      </div>
+                                    </td>
+                                    <td className="py-2.5 px-2 text-right font-mono text-slate-700 whitespace-nowrap align-top">{formatINR(st.q1_due)}</td>
+                                    <td className="py-2.5 px-2 text-right font-mono text-slate-700 whitespace-nowrap align-top">{formatINR(st.q2_due)}</td>
+                                    <td className="py-2.5 px-2 text-right font-mono text-slate-700 whitespace-nowrap align-top">{formatINR(st.q3_due)}</td>
+                                    <td className="py-2.5 px-2 text-right font-mono text-slate-700 whitespace-nowrap align-top">{formatINR(st.q4_due)}</td>
+                                    <td className="py-2.5 px-2.5 text-right font-mono whitespace-nowrap align-top">
+                                      <div className="font-bold text-slate-900">{formatINR(st.balance_due)}</div>
+                                      {penVal > 0 && (
+                                        <div className="text-[10px] text-slate-400">
+                                          Pen: {formatINR(penVal)} (excl.)
+                                        </div>
+                                      )}
+                                    </td>
+                                    <td className="py-2.5 px-3 text-center whitespace-nowrap align-top">
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          handleViewStudentPassbook({
+                                            id: st.student_id,
+                                            student_name: st.student_name,
+                                            class_name: clsLabel,
+                                            parent_name: st.parent_name,
+                                            whatsapp_number: st.whatsapp_number,
+                                          })
+                                        }
+                                        className="px-2.5 py-1.5 rounded-lg text-[11px] font-semibold bg-indigo-50 text-indigo-700 hover:bg-indigo-100 border border-indigo-200 transition-colors cursor-pointer"
+                                      >
+                                        Passbook
+                                      </button>
+                                    </td>
+                                  </tr>
+                                );
+                              })}
+                            </tbody>
+                            <tfoot className="sticky bottom-0 bg-slate-100 border-t-2 border-slate-300 font-bold text-slate-900 text-[11px]">
+                              <tr>
+                                <td className="py-2.5 px-3 uppercase tracking-wider">
+                                  Grand Total ({rec1100AllStudents.length} students)
+                                </td>
+                                <td className="py-2.5 px-2 text-right font-mono whitespace-nowrap">{formatINR(rec1100GrandTotals.q1)}</td>
+                                <td className="py-2.5 px-2 text-right font-mono whitespace-nowrap">{formatINR(rec1100GrandTotals.q2)}</td>
+                                <td className="py-2.5 px-2 text-right font-mono whitespace-nowrap">{formatINR(rec1100GrandTotals.q3)}</td>
+                                <td className="py-2.5 px-2 text-right font-mono whitespace-nowrap">{formatINR(rec1100GrandTotals.q4)}</td>
+                                <td className="py-2.5 px-2.5 text-right font-mono whitespace-nowrap">
+                                  <div className="text-slate-900">{formatINR(rec1100GrandTotals.due)}</div>
+                                  {rec1100GrandTotals.penalty > 0 && (
+                                    <div className="text-[10px] text-slate-400 font-normal">
+                                      Pen: {formatINR(rec1100GrandTotals.penalty)} (excl.)
+                                    </div>
+                                  )}
+                                </td>
+                                <td className="py-2.5 px-3" />
+                              </tr>
+                            </tfoot>
+                          </table>
+                        </div>
+
+                        {/* Mobile (360px+) Compact Cards */}
+                        <div className="sm:hidden space-y-2.5">
+                          {rec1100PagedStudents.map((st) => {
+                            const clsLabel = st.section ? `${st.class_name} (${st.section})` : st.class_name;
+                            const isPaid = parseFloat(st.balance_due || 0) <= 0;
+                            return (
+                              <div
+                                key={st.student_id}
+                                className="p-3.5 rounded-xl border border-slate-200 bg-white shadow-2xs space-y-2.5"
+                              >
+                                <div className="flex items-start justify-between gap-2">
+                                  <div className="min-w-0">
+                                    <div className="flex items-center gap-1.5 flex-wrap">
+                                      <span className="font-mono text-[11px] font-bold text-indigo-700 bg-indigo-50 px-1.5 py-0.5 rounded">
+                                        {st.sub_ledger_code}
+                                      </span>
+                                      {isPaid && (
+                                        <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-emerald-100 text-emerald-700 border border-emerald-200">
+                                          Paid
+                                        </span>
+                                      )}
+                                    </div>
+                                    <p className="font-bold text-sm text-slate-900 mt-1 truncate">{st.student_name}</p>
+                                    <p className="text-[11px] text-slate-500">
+                                      {clsLabel} • {st.parent_name || 'N/A'}
+                                    </p>
+                                  </div>
+                                  <div className="text-right shrink-0">
+                                    <p className="text-[10px] font-semibold text-slate-400 uppercase">Balance Due</p>
+                                    <p className="text-sm font-bold font-mono tabular-nums text-slate-900">
+                                      {formatINR(st.balance_due)}
+                                    </p>
+                                  </div>
+                                </div>
+
+                                <div className="grid grid-cols-4 gap-1.5 text-[11px] bg-slate-50 p-2 rounded-lg font-mono tabular-nums">
+                                  <div>
+                                    <span className="text-[10px] text-slate-400 block">Q1</span>
+                                    <span className="font-semibold text-slate-700">{formatINR(st.q1_due)}</span>
+                                  </div>
+                                  <div>
+                                    <span className="text-[10px] text-slate-400 block">Q2</span>
+                                    <span className="font-semibold text-slate-700">{formatINR(st.q2_due)}</span>
+                                  </div>
+                                  <div>
+                                    <span className="text-[10px] text-slate-400 block">Q3</span>
+                                    <span className="font-semibold text-slate-700">{formatINR(st.q3_due)}</span>
+                                  </div>
+                                  <div>
+                                    <span className="text-[10px] text-slate-400 block">Q4</span>
+                                    <span className="font-semibold text-slate-700">{formatINR(st.q4_due)}</span>
+                                  </div>
+                                </div>
+
+                                <div className="flex items-center justify-between gap-2 text-[11px] text-slate-600 font-mono tabular-nums">
+                                  <span>Billed: {formatINR(st.billed)}</span>
+                                  <span className="text-emerald-700">Paid: {formatINR(st.received)}</span>
+                                </div>
+                                {parseFloat(st.late_penalty || 0) > 0 && (
+                                  <p className="text-[10px] text-slate-400 font-mono tabular-nums">
+                                    Penalty (not included): {formatINR(st.late_penalty)}
+                                  </p>
+                                )}
+
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    handleViewStudentPassbook({
+                                      id: st.student_id,
+                                      student_name: st.student_name,
+                                      class_name: clsLabel,
+                                      parent_name: st.parent_name,
+                                      whatsapp_number: st.whatsapp_number,
+                                    })
+                                  }
+                                  className="w-full min-h-[44px] rounded-xl text-xs font-semibold bg-indigo-50 text-indigo-700 hover:bg-indigo-100 border border-indigo-200 transition-colors cursor-pointer"
+                                >
+                                  Passbook
+                                </button>
+                              </div>
+                            );
+                          })}
+
+                          {/* Mobile Grand Total Card */}
+                          <div className="p-3.5 rounded-xl bg-slate-100 border border-slate-300 flex items-center justify-between text-xs font-bold text-slate-900">
+                            <span>Grand Total ({rec1100AllStudents.length})</span>
+                            <span className="font-mono tabular-nums">{formatINR(rec1100GrandTotals.due)}</span>
+                          </div>
+                        </div>
+
+                        {/* Client-side Pagination for 100+ students */}
+                        {rec1100TotalPages > 1 && (
+                          <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl flex flex-col sm:flex-row items-center justify-between gap-2 text-xs">
+
+                            <div className="flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => setRec1100Page((p) => Math.max(1, p - 1))}
+                                disabled={rec1100Page <= 1}
+                                className="min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0 p-2 rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-100 disabled:opacity-40 cursor-pointer flex items-center justify-center"
+                              >
+                                <ChevronLeft className="w-4 h-4" />
+                              </button>
+                              <span className="px-3 py-1.5 font-semibold text-slate-700 bg-white border border-slate-200 rounded-lg">
+                                Page {Math.min(rec1100Page, rec1100TotalPages)} of {rec1100TotalPages}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => setRec1100Page((p) => Math.min(rec1100TotalPages, p + 1))}
+                                disabled={rec1100Page >= rec1100TotalPages}
+                                className="min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0 p-2 rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-100 disabled:opacity-40 cursor-pointer flex items-center justify-center"
+                              >
+                                <ChevronRight className="w-4 h-4" />
+                              </button>
+                            </div>
+                          </div>
+                        )}
+                      </>
+                    )}
+                  </div>
+                )
+              ) : (
+                <>
+                  <div className="flex items-center justify-between mb-2">
+                    <h4 className="text-xs font-bold text-slate-900 uppercase tracking-wider">
+                      Journal Transactions & Ledger Postings
+                    </h4>
+                    <span className="text-xs text-slate-500">
+                      {accountDetailsData?.pagination?.total_count || accountDetailsData?.entries?.length || 0} entries recorded
+                    </span>
+                  </div>
+
+                  {loadingAccountDetails ? (
+                    <div className="py-12 text-center text-slate-400">
+                      <RefreshCw className="w-5 h-5 animate-spin mx-auto text-emerald-600 mb-2" />
+                      <span>Loading ledger entries...</span>
+                    </div>
+                  ) : !accountDetailsData?.entries || accountDetailsData.entries.length === 0 ? (
+                    <div className="py-12 text-center text-slate-400 bg-slate-50 rounded-xl border border-dashed border-slate-200">
+                      <Info className="w-6 h-6 mx-auto mb-1 text-slate-300" />
+                      <p className="text-xs font-medium">No ledger postings recorded for this account yet.</p>
+                    </div>
+                  ) : (
+                    <div className="overflow-x-auto max-h-[48vh] overflow-y-auto border border-slate-200 rounded-xl shadow-2xs">
+                      <table className="w-full text-left text-xs border-collapse tabular-nums">
+                        <thead className="sticky top-0 z-10 bg-slate-100 shadow-[0_1px_0_0_#e2e8f0]">
+                          <tr className="font-bold text-slate-700 text-[11px] uppercase">
+                            <th className="py-3 px-3.5 whitespace-nowrap">Date</th>
+                            <th className="py-3 px-3.5 whitespace-nowrap">Entry No</th>
+                            <th className="py-3 px-3.5 min-w-[240px]">Narration</th>
+                            <th className="py-3 px-3.5 whitespace-nowrap">Ref Type</th>
+                            <th className="py-3 px-3.5 text-right whitespace-nowrap">Debit (Dr)</th>
+                            <th className="py-3 px-3.5 text-right whitespace-nowrap">Credit (Cr)</th>
+                            <th className="py-3 px-3.5 text-right whitespace-nowrap">Balance</th>
+                            {selectedAccount?.code === '1020' && (
+                              <th className="py-3 px-3.5 min-w-[160px]">Note</th>
+                            )}
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100 bg-white">
+                          {accountDetailsData.entries.map((entry, idx) => (
+                            <tr
+                              key={entry.id}
+                              className={`transition-colors hover:bg-emerald-50/40 ${idx % 2 === 1 ? 'bg-slate-50/40' : ''}`}
+                            >
+                              <td className="py-3 px-3.5 text-slate-600 font-mono text-[11px] whitespace-nowrap align-top">
+                                <div>{entry.date}</div>
+                                {entry.time && <div className="text-[10px] text-slate-400">{entry.time}</div>}
+                              </td>
+                              <td className="py-3 px-3.5 font-mono font-bold text-emerald-700 text-[11px] whitespace-nowrap align-top">
+                                {entry.entry_number}
+                              </td>
+                              <td className="py-3 px-3.5 text-slate-800 align-top leading-relaxed">
+                                <div className="font-medium">{entry.narration}</div>
+                                {selectedAccount?.code === '1100' &&
+                                  entry.reference_type !== 'OPENING_DUES' &&
+                                  parseFloat(entry.credit || 0) > 0 && (
+                                    <div className="text-[11px] text-slate-500 mt-0.5 font-mono">
+                                      Tuition {formatINR(entry.tuition_amount ?? entry.credit)}
+                                      {parseFloat(entry.penalty_amount || 0) > 0
+                                        ? ` • Penalty ${formatINR(entry.penalty_amount)} (not in receivable)`
+                                        : ''}
+                                    </div>
+                                  )}
+                                {entry.student_name && (
+                                  <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-slate-600 bg-slate-100 px-2 py-0.5 rounded-md mt-1">
+                                    Student: {entry.student_name}{entry.class_name ? ` (${entry.class_name})` : ''}
+                                  </span>
+                                )}
+                              </td>
+                              <td className="py-3 px-3.5 whitespace-nowrap align-top">
+                                <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-slate-100 text-slate-700 border border-slate-200">
+                                  {entry.reference_type}
+                                </span>
+                              </td>
+                              <td className="py-3 px-3.5 text-right font-mono text-emerald-700 font-semibold whitespace-nowrap align-top">
+                                {parseFloat(entry.debit) > 0 ? formatINR(entry.debit) : '—'}
+                              </td>
+                              <td className="py-3 px-3.5 text-right font-mono text-rose-700 font-semibold whitespace-nowrap align-top">
+                                {parseFloat(entry.credit) > 0 ? formatINR(entry.credit) : '—'}
+                              </td>
+                              <td className="py-3 px-3.5 text-right font-mono font-bold text-slate-900 whitespace-nowrap align-top">
+                                {formatINR(entry.running_balance)}
+                              </td>
+                              {selectedAccount?.code === '1020' && (
+                                <td className="py-3 px-3.5 text-[11px] align-top">
+                                  {entry.note ? (
+                                    <span className="inline-block px-2 py-1 rounded-lg bg-indigo-50 text-indigo-800 border border-indigo-200 font-medium break-words">
+                                      {entry.note}
+                                    </span>
+                                  ) : (
+                                    <span className="text-slate-400 italic">No note</span>
+                                  )}
+                                </td>
+                              )}
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+
+                      {/* Account Details Modal Pagination */}
+                      {accountDetailsData.pagination && accountDetailsData.pagination.total_pages > 1 && (
+                        <div className="p-3 bg-slate-50 border-t border-slate-200 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs">
+                          <span className="text-slate-500">
+                            Showing {(accountDetailsPage - 1) * 25 + 1} to{' '}
+                            {Math.min(accountDetailsPage * 25, accountDetailsData.pagination.total_count)} of{' '}
+                            {accountDetailsData.pagination.total_count} transactions
+                          </span>
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              onClick={() => handleViewAccountDetails(selectedAccount, Math.max(1, accountDetailsPage - 1))}
+                              disabled={accountDetailsPage <= 1 || loadingAccountDetails}
+                              className="p-1.5 rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-100 disabled:opacity-40 transition-all cursor-pointer"
+                              title="Previous Page"
+                            >
+                              <ChevronLeft className="w-4 h-4" />
+                            </button>
+                            <span className="px-3 py-1 font-semibold text-slate-700 bg-white border border-slate-200 rounded-lg">
+                              Page {accountDetailsPage} of {accountDetailsData.pagination.total_pages}
+                            </span>
+                            <button
+                              onClick={() => handleViewAccountDetails(selectedAccount, Math.min(accountDetailsData.pagination.total_pages, accountDetailsPage + 1))}
+                              disabled={accountDetailsPage >= accountDetailsData.pagination.total_pages || loadingAccountDetails}
+                              className="p-1.5 rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-100 disabled:opacity-40 transition-all cursor-pointer"
+                              title="Next Page"
+                            >
+                              <ChevronRight className="w-4 h-4" />
+                            </button>
+                          </div>
+                        </div>
+                      )}
                     </div>
                   )}
-                </div>
+
+                  {/* Account 1100 Journal Summary & Card Reconciliation */}
+                  {selectedAccount?.code === '1100' &&
+                    !accountDetailsData?.coa_cleared &&
+                    accountDetailsData?.entries?.length > 0 && (() => {
+                      const jBilled = parseFloat(accountDetailsData?.account?.total_debit || 0);
+                      const jReceived = parseFloat(accountDetailsData?.account?.total_credit || 0);
+                      const jBalance = parseFloat(accountDetailsData?.account?.net_balance || 0);
+                      const cBilled = parseFloat(accountDetailsData?.receivable_summary?.total_billed || 0);
+                      const cReceived = parseFloat(accountDetailsData?.receivable_summary?.total_received || 0);
+                      const cBalance = parseFloat(accountDetailsData?.receivable_summary?.net_balance || 0);
+                      const diffReceived = jReceived - cReceived;
+                      const diffBalance = jBalance - cBalance;
+                      const hasDiff = Math.abs(diffReceived) > 0.01 || Math.abs(diffBalance) > 0.01;
+                      return (
+                        <div className="space-y-2 pt-1">
+                        </div>
+                      );
+                    })()}
+                </>
               )}
             </div>
 

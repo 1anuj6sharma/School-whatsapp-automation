@@ -50,6 +50,10 @@ class FeeStudent(models.Model):
     q4_fee = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)
     total_fee = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)
     admission_number = models.CharField(max_length=50, blank=True, default="")
+    import_baseline_at = models.DateTimeField(
+        null=True, blank=True,
+        help_text="Timestamp of last CSV/Excel import; payments before this are already reflected in q1_fee..q4_fee."
+    )
     is_active = models.BooleanField(default=True)
     created_at = models.DateTimeField(default=timezone.now)
     updated_at = models.DateTimeField(auto_now=True)
@@ -392,3 +396,42 @@ class FeeStudentImportAudit(models.Model):
 
     def __str__(self):
         return f"{self.action} {self.student_id} (Batch {self.import_batch_id})"
+
+
+class FeeReceiptCounter(models.Model):
+    """
+    Global counter storing the last used Cash & OTP Counter receipt number.
+    Never reset by Clear Counter Receipts.
+    """
+    key = models.CharField(max_length=50, unique=True, default="fee_receipt_counter")
+    last_used_number = models.CharField(max_length=30, blank=True, default="")
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "fee_receipt_counter"
+        verbose_name = "Fee Receipt Counter"
+        verbose_name_plural = "Fee Receipt Counters"
+
+    def __str__(self):
+        return f"{self.key}: {self.last_used_number or '(unset)'}"
+
+
+class CoaState(models.Model):
+    """
+    Server-side COA display/activation state per academic year.
+    Clear COA Ledger sets is_cleared=True, cleared_at=now without deleting receipts/students.
+    Successful student import sets is_cleared=False, activated_at=now.
+    """
+    academic_year = models.CharField(max_length=20, unique=True)
+    is_cleared = models.BooleanField(default=False)
+    cleared_at = models.DateTimeField(null=True, blank=True)
+    activated_at = models.DateTimeField(null=True, blank=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "fee_coa_state"
+        verbose_name = "COA State"
+        verbose_name_plural = "COA States"
+
+    def __str__(self):
+        return f"{self.academic_year}: cleared={self.is_cleared}"

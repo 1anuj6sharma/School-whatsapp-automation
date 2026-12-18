@@ -23,8 +23,9 @@ import {
   Trash2,
 } from 'lucide-react';
 import { api } from '../services/api';
-import { ACADEMIC_YEARS, DEFAULT_ACADEMIC_YEAR, getLocalDateString } from '../utils/academicYears';
+import { ACADEMIC_YEARS, DEFAULT_ACADEMIC_YEAR, getLocalDateString, formatIST } from '../utils/academicYears';
 import { getPrintPortalContainer, triggerPortalPrint } from '../utils/printHelper';
+import { CashHandoverCard } from '../components/cash-drawer/CashHandoverCard';
 
 const DENOMINATION_DEFS = [
   { key: '500', label: '₹500 Notes', value: 500 },
@@ -602,7 +603,7 @@ export function CashDrawerPage({ showToast }) {
                       </div>
                       <p className="text-[11px] text-slate-600">
                         Status: <strong className="text-emerald-700">{summaryData.closing.status}</strong> on{' '}
-                        {summaryData.closing.signed_at}
+                        {formatIST(summaryData.closing.signed_at) || '—'}
                       </p>
                       {summaryData.closing.principal_remarks && (
                         <p className="text-[11px] text-slate-500 italic mt-1">
@@ -634,6 +635,17 @@ export function CashDrawerPage({ showToast }) {
                   )}
                 </div>
               </div>
+
+              {/* Cash Handover Details Card */}
+              <CashHandoverCard
+                selectedDate={selectedDate}
+                operatorName={operatorName}
+                operatorNotes={operatorNotes}
+                denominationCounts={denominationCounts}
+                coinsTotal={coinsTotal}
+                countedFromNotes={countedFromNotes}
+                onlineTotal={Number(summaryData?.system_online_collected || 0)}
+              />
             </div>
           </div>
 

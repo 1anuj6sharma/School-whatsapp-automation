@@ -32,6 +32,7 @@ INSTALLED_APPS = [
     # Local apps
     "api.apps.ApiConfig",
     "fees.apps.FeesConfig",
+    "mentor.apps.MentorConfig",
 ]
 
 MIDDLEWARE = [

@@ -29,8 +29,12 @@ import {
   Trash2,
   CreditCard,
   Download,
+  Pencil,
+  Check,
+  Hash,
 } from 'lucide-react';
 import { api } from '../services/api';
+import { validateReceiptNumber } from '../utils/receiptNumber';
 import { sortClassesAscending } from '../utils/classSort';
 import {
   ACADEMIC_YEARS,
@@ -180,10 +184,17 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
   const [showOtpModal, setShowOtpModal] = useState(false);
   const [otpSession, setOtpSession] = useState(null);
   const [inputOtp, setInputOtp] = useState('');
-  const [otpVerifiedStep, setOtpVerifiedStep] = useState(false);
-  const [inputReceiptNumber, setInputReceiptNumber] = useState('');
   const [verifyingOtp, setVerifyingOtp] = useState(false);
   const [countdown, setCountdown] = useState(300);
+
+  // Header Auto-Incrementing Receipt Number
+  const [receiptNumber, setReceiptNumber] = useState('');
+  const [autoReceiptNumber, setAutoReceiptNumber] = useState('');
+  const [isCustomReceipt, setIsCustomReceipt] = useState(false);
+  const [editingReceipt, setEditingReceipt] = useState(false);
+  const [receiptError, setReceiptError] = useState('');
+  const [receiptCheckPending, setReceiptCheckPending] = useState(false);
+  const [noAutoReason, setNoAutoReason] = useState(false);
 
   // Receipt Modal on Successful Payment
   const [verifiedReceipt, setVerifiedReceipt] = useState(null);
@@ -611,9 +622,82 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
     }
   };
 
+  const isPaymentInProgress = Boolean(initiatingSession || showOtpModal);
+  const receiptValidation = validateReceiptNumber(receiptNumber);
+  const isReceiptReady = Boolean(!receiptError && !receiptCheckPending && receiptValidation.error === null);
+
+  const loadReceiptCounter = async (force = false) => {
+    try {
+      const res = await api.getFeeReceiptCounter();
+      const nextNum = res?.next_number || '';
+      const hasLastUsed = Boolean(res?.last_used_number);
+      setAutoReceiptNumber(nextNum);
+      setNoAutoReason(hasLastUsed && !nextNum);
+      if (force || (!isCustomReceipt && !isPaymentInProgress)) {
+        setReceiptNumber(nextNum);
+        setIsCustomReceipt(false);
+        setEditingReceipt(!nextNum);
+        setReceiptError('');
+      }
+    } catch (err) {
+      console.error('Failed to load receipt counter:', err);
+    }
+  };
+
+  useEffect(() => {
+    loadReceiptCounter(true);
+  }, []);
+
+  useEffect(() => {
+    const onFocus = () => {
+      if (!isCustomReceipt && !isPaymentInProgress) {
+        loadReceiptCounter(false);
+      }
+    };
+    window.addEventListener('focus', onFocus);
+    return () => window.removeEventListener('focus', onFocus);
+  }, [isCustomReceipt, isPaymentInProgress]);
+
+  useEffect(() => {
+    const { cleaned, error } = validateReceiptNumber(receiptNumber);
+    if (!receiptNumber.trim()) {
+      setReceiptError('');
+      setReceiptCheckPending(false);
+      return;
+    }
+    if (error) {
+      setReceiptError(error);
+      setReceiptCheckPending(false);
+      return;
+    }
+    setReceiptError('');
+    let cancelled = false;
+    setReceiptCheckPending(true);
+    const timer = setTimeout(async () => {
+      try {
+        const res = await api.checkFeeReceiptNumber(cleaned);
+        if (!cancelled) {
+          setReceiptError(res?.used ? 'Receipt number already used.' : '');
+        }
+      } catch {
+        // Ignore transient network errors during typing; server validates on save
+      } finally {
+        if (!cancelled) setReceiptCheckPending(false);
+      }
+    }, 200);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [receiptNumber]);
+
   // Step 1: Initiate Cash / Online Collection & Send OTP to Parent WhatsApp
   const handleInitiateCashPayment = async (e) => {
     e.preventDefault();
+    if (!isReceiptReady) {
+      showToast?.({ type: 'error', title: 'Receipt Number Required', message: receiptError || 'Enter a valid receipt number to continue.' });
+      return;
+    }
     if (!selectedStudent || !cashAmount || Number(cashAmount) <= 0) {
       showToast?.({ type: 'error', title: 'Invalid Amount', message: 'Please enter valid fee amount.' });
       return;
@@ -652,8 +736,6 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
 
       setOtpSession(res);
       setInputOtp('');
-      setOtpVerifiedStep(false);
-      setInputReceiptNumber('');
       setCountdown(res.expires_in_seconds || 300);
       setShowOtpModal(true);
       if (res.whatsapp_warning) {
@@ -685,38 +767,17 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
     return () => clearInterval(timer);
   }, [showOtpModal, countdown]);
 
-  // Step 2: Verify OTP -> then prompt for Receipt Number -> Commit to Double-Entry Ledger
+  // Step 2: Verify OTP & Commit to Double-Entry Ledger using header Receipt Number
   const handleVerifyOtpAndCollect = async (e) => {
     e.preventDefault();
-    if (!otpVerifiedStep) {
-      if (!inputOtp || inputOtp.trim().length !== 6) {
-        showToast?.({ type: 'error', title: 'Invalid OTP', message: 'Please enter 6-digit OTP code.' });
-        return;
-      }
-
-      setVerifyingOtp(true);
-      try {
-        await api.verifyPaymentOTP({
-          session_id: otpSession.session_id,
-          otp_code: inputOtp.trim(),
-          validate_only: true,
-        });
-        setOtpVerifiedStep(true);
-        showToast?.({
-          type: 'success',
-          title: 'OTP Verified',
-          message: 'OTP verified! Please enter the Receipt Number to complete.',
-        });
-      } catch (err) {
-        showToast?.({ type: 'error', title: 'Verification Failed', message: err.message || 'Incorrect OTP code.' });
-      } finally {
-        setVerifyingOtp(false);
-      }
+    if (!inputOtp || inputOtp.trim().length !== 6) {
+      showToast?.({ type: 'error', title: 'Invalid OTP', message: 'Please enter 6-digit OTP code.' });
       return;
     }
-
-    if (!inputReceiptNumber || !inputReceiptNumber.trim()) {
-      showToast?.({ type: 'error', title: 'Receipt Number Required', message: 'Please enter the receipt number.' });
+    const { cleaned: finalReceiptNumber, error: rcpErr } = validateReceiptNumber(receiptNumber);
+    if (rcpErr) {
+      setReceiptError(rcpErr);
+      showToast?.({ type: 'error', title: 'Invalid Receipt Number', message: rcpErr });
       return;
     }
 
@@ -734,7 +795,7 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
       const res = await api.verifyPaymentOTP({
         session_id: otpSession.session_id,
         otp_code: inputOtp.trim(),
-        receipt_number: inputReceiptNumber.trim(),
+        receipt_number: finalReceiptNumber,
         operator_name: 'Fee Counter Operator',
         payment_mode: effectiveMode,
         note: effectiveMode === 'ONLINE' ? paymentNote.trim() : '',
@@ -742,12 +803,20 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
       });
 
       setShowOtpModal(false);
-      setOtpVerifiedStep(false);
-      setInputReceiptNumber('');
       setPaymentNote('');
       setReceivedDenoms(createEmptyDenomCounts());
       setReturnedDenoms(createEmptyDenomCounts());
       setVerifiedReceipt(res);
+
+      // Update header receipt number immediately to the next free auto number
+      const nextRcp = res?.next_receipt_number ?? '';
+      setAutoReceiptNumber(nextRcp);
+      setNoAutoReason(!nextRcp);
+      setReceiptNumber(nextRcp);
+      setIsCustomReceipt(false);
+      setEditingReceipt(!nextRcp);
+      setReceiptError('');
+
       showToast?.({
         type: 'success',
         title: 'Payment Verified!',
@@ -770,7 +839,17 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
         )
       );
     } catch (err) {
-      showToast?.({ type: 'error', title: 'Verification Failed', message: err.message || 'Incorrect OTP code.' });
+      const msg = err?.message || 'Incorrect OTP code.';
+      if (msg.toLowerCase().includes('already used')) {
+        await loadReceiptCounter(true);
+        showToast?.({
+          type: 'warning',
+          title: 'Receipt Number Already Used',
+          message: 'Receipt number was updated to the next available number. Please confirm and click Verify OTP & Save Receipt again.',
+        });
+      } else {
+        showToast?.({ type: 'error', title: 'Verification Failed', message: msg });
+      }
     } finally {
       setVerifyingOtp(false);
     }
@@ -880,6 +959,98 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
               ))}
             </select>
           </div>
+          {activeTab === 'counter' && (
+            <div className="w-full sm:w-auto flex flex-col gap-1">
+              <div className="flex items-center justify-between gap-2">
+                <label className="text-[11px] font-bold text-slate-700 flex items-center gap-1">
+                  <Hash className="w-3 h-3 text-emerald-600" />
+                  <span>Receipt Number</span>
+                </label>
+                {autoReceiptNumber && (
+                  <span
+                    className={`px-1.5 py-0.5 rounded-full text-[9px] font-bold uppercase ${
+                      isCustomReceipt
+                        ? 'bg-amber-100 text-amber-800 border border-amber-200'
+                        : 'bg-emerald-100 text-emerald-800 border border-emerald-200'
+                    }`}
+                  >
+                    {isCustomReceipt ? 'Custom' : 'Auto'}
+                  </span>
+                )}
+              </div>
+              <div className="flex items-center gap-1.5">
+                <input
+                  type="text"
+                  maxLength={30}
+                  value={receiptNumber}
+                  readOnly={!editingReceipt || isPaymentInProgress}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setReceiptNumber(val);
+                    setIsCustomReceipt(Boolean(autoReceiptNumber && val.trim() !== autoReceiptNumber));
+                  }}
+                  placeholder={noAutoReason ? 'Enter next receipt no.' : 'Enter first receipt no.'}
+                  className={`w-full sm:w-36 min-h-[44px] sm:min-h-0 px-2.5 py-1.5 rounded-xl border font-mono font-bold text-base sm:text-xs outline-hidden transition-all ${
+                    receiptError
+                      ? 'bg-rose-50 border-rose-400 text-rose-900'
+                      : !editingReceipt || isPaymentInProgress
+                      ? 'bg-slate-100 border-slate-200 text-slate-700 cursor-default'
+                      : 'bg-white border-emerald-500 text-slate-900'
+                  }`}
+                />
+                {!editingReceipt ? (
+                  <button
+                    type="button"
+                    disabled={isPaymentInProgress}
+                    onClick={() => setEditingReceipt(true)}
+                    className="min-h-[44px] sm:min-h-0 px-2.5 py-1.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 disabled:opacity-40 text-xs font-bold text-slate-700 flex items-center gap-1 cursor-pointer active:scale-[0.98]"
+                    title="Edit Receipt Number"
+                  >
+                    <Pencil className="w-3 h-3" />
+                    <span>Edit</span>
+                  </button>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      disabled={isPaymentInProgress}
+                      onClick={() => setEditingReceipt(false)}
+                      className="min-h-[44px] sm:min-h-0 px-2.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 text-white text-xs font-bold flex items-center gap-1 cursor-pointer active:scale-[0.98]"
+                    >
+                      <Check className="w-3 h-3" />
+                      <span>Done</span>
+                    </button>
+                    {autoReceiptNumber && isCustomReceipt && (
+                      <button
+                        type="button"
+                        disabled={isPaymentInProgress}
+                        onClick={() => {
+                          setReceiptNumber(autoReceiptNumber);
+                          setIsCustomReceipt(false);
+                          setEditingReceipt(false);
+                          setReceiptError('');
+                        }}
+                        className="text-[11px] font-semibold text-emerald-700 hover:underline whitespace-nowrap cursor-pointer"
+                      >
+                        Reset to auto
+                      </button>
+                    )}
+                  </>
+                )}
+              </div>
+              {receiptError ? (
+                <p className="text-[10px] font-semibold text-rose-600">{receiptError}</p>
+              ) : (
+                <p className="text-[10px] text-slate-500">
+                  {!receiptNumber && noAutoReason
+                    ? 'Enter the next receipt number'
+                    : !receiptNumber
+                    ? 'Enter the first receipt number'
+                    : 'Next receipt will use this number. It increases by 1 after each saved receipt.'}
+                </p>
+              )}
+            </div>
+          )}
           {activeTab === 'defaulters' && (
             <>
               <select
@@ -1724,9 +1895,14 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
                 </div>
                 )}
 
+                {!isReceiptReady && (
+                  <p className="text-[11px] font-semibold text-rose-600">
+                    {receiptError || 'Enter a receipt number to continue.'}
+                  </p>
+                )}
                 <button
                   type="submit"
-                  disabled={initiatingSession || Boolean(annualFeeError) || !cashAmount || Number(cashAmount) <= 0 || !isCashDenomValid}
+                  disabled={initiatingSession || !isReceiptReady || Boolean(annualFeeError) || !cashAmount || Number(cashAmount) <= 0 || !isCashDenomValid}
                   className={`w-full py-2.5 min-h-[44px] sm:min-h-0 disabled:opacity-50 text-white rounded-xl text-xs font-bold shadow-xs flex items-center justify-center gap-2 transition-all cursor-pointer mt-1 ${
                     paymentMode === 'ONLINE' ? 'bg-indigo-600 hover:bg-indigo-700' : 'bg-emerald-600 hover:bg-emerald-700'
                   }`}
@@ -2435,101 +2611,58 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
                 </span>
                 <span className="text-xl font-black text-slate-900 block">₹{Number(otpSession.amount).toLocaleString('en-IN')}</span>
                 <p className="text-[11px] text-slate-600 mt-1">
-                  Sent to parent: <strong>{otpSession.parent_phone_masked}</strong>
+                  Receipt No: <strong className="font-mono">{receiptNumber}</strong> &bull; Sent to parent: <strong>{otpSession.parent_phone_masked}</strong>
                 </p>
               </div>
 
-              {!otpVerifiedStep ? (
-                <>
-                  <div>
-                    <label className="block text-xs font-bold text-slate-700 text-center mb-2">
-                      Enter 6-Digit OTP Spoken by Parent:
-                    </label>
-                    <input
-                      type="text"
-                      maxLength={6}
-                      placeholder="000000"
-                      value={inputOtp}
-                      onChange={(e) => setInputOtp(e.target.value.replace(/\D/g, ''))}
-                      autoFocus
-                      required
-                      className="w-full text-center text-2xl font-mono font-black tracking-widest py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-slate-900 focus:bg-white focus:border-emerald-600 outline-hidden"
-                    />
-                  </div>
+              <div>
+                <label className="block text-xs font-bold text-slate-700 text-center mb-2">
+                  Enter 6-Digit OTP Spoken by Parent:
+                </label>
+                <input
+                  type="text"
+                  maxLength={6}
+                  placeholder="000000"
+                  value={inputOtp}
+                  onChange={(e) => setInputOtp(e.target.value.replace(/\D/g, ''))}
+                  autoFocus
+                  required
+                  className="w-full text-center text-2xl font-mono font-black tracking-widest py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-slate-900 focus:bg-white focus:border-emerald-600 outline-hidden"
+                />
+              </div>
 
-                  <div className="flex items-center justify-between text-xs text-slate-500 font-semibold px-1">
-                    <span className="flex items-center gap-1">
-                      <Clock className="w-3.5 h-3.5 text-slate-400" />
-                      Expires in: {Math.floor(countdown / 60)}:{(countdown % 60).toString().padStart(2, '0')}
-                    </span>
+              <div className="flex items-center justify-between text-xs text-slate-500 font-semibold px-1">
+                <span className="flex items-center gap-1">
+                  <Clock className="w-3.5 h-3.5 text-slate-400" />
+                  Expires in: {Math.floor(countdown / 60)}:{(countdown % 60).toString().padStart(2, '0')}
+                </span>
 
-                    <button
-                      type="button"
-                      onClick={handleInitiateCashPayment}
-                      className="text-emerald-700 hover:underline cursor-pointer flex items-center gap-1"
-                    >
-                      <RotateCcw className="w-3 h-3" />
-                      <span>Resend OTP</span>
-                    </button>
-                  </div>
+                <button
+                  type="button"
+                  onClick={handleInitiateCashPayment}
+                  className="text-emerald-700 hover:underline cursor-pointer flex items-center gap-1"
+                >
+                  <RotateCcw className="w-3 h-3" />
+                  <span>Resend OTP</span>
+                </button>
+              </div>
 
-                  <div className="pt-2">
-                    <button
-                      type="submit"
-                      disabled={verifyingOtp || inputOtp.length !== 6}
-                      className="w-full py-2.5 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white rounded-xl text-xs font-bold shadow-xs flex items-center justify-center gap-1.5 transition-all cursor-pointer"
-                    >
-                      {verifyingOtp ? (
-                        <Loader2 className="w-4 h-4 animate-spin" />
-                      ) : (
-                        <>
-                          <CheckCircle className="w-4 h-4" />
-                          <span>Verify OTP</span>
-                        </>
-                      )}
-                    </button>
-                  </div>
-                </>
-              ) : (
-                <>
-                  <div className="px-3 py-2 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-bold flex items-center justify-center gap-1.5">
-                    <CheckCircle className="w-4 h-4 text-emerald-600" />
-                    <span>OTP Verified! Enter Receipt Number to Complete</span>
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                      Receipt Number
-                    </label>
-                    <input
-                      type="text"
-                      placeholder="Enter receipt number"
-                      value={inputReceiptNumber}
-                      onChange={(e) => setInputReceiptNumber(e.target.value)}
-                      autoFocus
-                      required
-                      className="w-full px-3 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-sm font-mono font-bold text-slate-900 focus:bg-white focus:border-emerald-600 outline-hidden"
-                    />
-                  </div>
-
-                  <div className="pt-2">
-                    <button
-                      type="submit"
-                      disabled={verifyingOtp || !inputReceiptNumber.trim()}
-                      className="w-full py-2.5 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white rounded-xl text-xs font-bold shadow-xs flex items-center justify-center gap-1.5 transition-all cursor-pointer"
-                    >
-                      {verifyingOtp ? (
-                        <Loader2 className="w-4 h-4 animate-spin" />
-                      ) : (
-                        <>
-                          <CheckCircle className="w-4 h-4" />
-                          <span>Save Receipt &amp; Commit to Ledger</span>
-                        </>
-                      )}
-                    </button>
-                  </div>
-                </>
-              )}
+              <div className="pt-2">
+                <button
+                  type="submit"
+                  disabled={verifyingOtp || inputOtp.length !== 6 || !isReceiptReady}
+                  className="w-full py-2.5 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white rounded-xl text-xs font-bold shadow-xs flex items-center justify-center gap-1.5 transition-all cursor-pointer"
+                >
+                  {verifyingOtp ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <>
+                      <CheckCircle className="w-4 h-4" />
+                      <span>Verify OTP &amp; Save Receipt</span>
+                    </>
+                  )}
+                </button>
+              </div>
             </form>
           </div>
         </div>

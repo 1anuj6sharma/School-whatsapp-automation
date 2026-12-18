@@ -23,6 +23,8 @@ import { ActivityFeesPage } from './pages/ActivityFeesPage';
 import { CashDrawerPage } from './pages/CashDrawerPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { ErrorBoundary } from './components/ErrorBoundary';
+import MentorPaymentPage from './pages/mentor/MentorPaymentPage';
+import MentorPassbookPage from './pages/mentor/MentorPassbookPage';
 
 const VALID_TABS = new Set([
   'dashboard',
@@ -47,6 +49,8 @@ const VALID_TABS = new Set([
   'fee-management',
   'activity-fees',
   'post-active-fees',
+  'mentor-payment',
+  'mentor-passbook',
 ]);
 
 function parseRouteFromLocation() {
@@ -269,6 +273,10 @@ export function App() {
         return { title: 'Activity & Event Fees', subtitle: 'Extracurricular and event charges with automated ledger posting' };
       case 'post-active-fees':
         return { title: 'Post All Active Fees', subtitle: 'Automated double-entry quarterly fee billing engine' };
+      case 'mentor-payment':
+        return { title: 'Mentor Payment', subtitle: 'Record mentor payments in Cash or Online / UPI with instant receipts' };
+      case 'mentor-passbook':
+        return { title: 'Mentor Passbook', subtitle: 'Complete mentor payment history, filters & A4 receipt reprint' };
       case 'logs':
         return { title: 'Delivery Audit Logs', subtitle: 'Granular logs and WhatsApp message receipts' };
       case 'settings':
@@ -377,6 +385,8 @@ export function App() {
                 onNavigate={handleNavigate}
               />
             )}
+            {activeTab === 'mentor-payment' && <MentorPaymentPage onNavigate={handleNavigate} />}
+            {activeTab === 'mentor-passbook' && <MentorPassbookPage />}
             {activeTab === 'send-message' && (
               <SendMessagePage
                 key={`${sendWorkflow}-${(sendStudentIds || []).join(',')}-${(sendClassIds || []).join(',')}`}

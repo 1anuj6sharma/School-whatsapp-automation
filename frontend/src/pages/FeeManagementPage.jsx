@@ -34,6 +34,7 @@ import { api } from "../services/api";
 import { sortClassesAscending } from "../utils/classSort";
 import { ACADEMIC_YEARS } from "../utils/academicYears";
 import { OnlineNoteModal } from "../components/OnlineNoteModal";
+import { invalidateCoaCache } from "./AccountsPage";
 
 export function FeeManagementPage({
   showToast,
@@ -114,6 +115,7 @@ export function FeeManagementPage({
   const [importFile, setImportFile] = useState(null);
   const [importing, setImporting] = useState(false);
   const [importResult, setImportResult] = useState(null);
+  const [showImportIssues, setShowImportIssues] = useState(false);
 
   const loadFeeStudents = async () => {
     setLoadingStudents(true);
@@ -469,6 +471,7 @@ export function FeeManagementPage({
       });
       await loadFeeStudents();
       await loadData();
+      invalidateCoaCache();
       if (api.clearFeeClassesCache) api.clearFeeClassesCache();
     } catch (err) {
       showToast?.({
@@ -2580,26 +2583,59 @@ export function FeeManagementPage({
 
               {/* Result Summary */}
               {importResult && (
-                <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl text-xs text-emerald-900 space-y-1">
+                <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl text-xs text-emerald-900 space-y-2">
                   <p className="font-bold flex items-center gap-1.5">
                     <CheckCircle className="w-4 h-4 text-emerald-600" />
                     <span>Import Completed Successfully</span>
                   </p>
-                  <p className="text-[11px] text-emerald-800">
-                    Added{" "}
-                    <span className="font-bold">
-                      {importResult.created_count || 0}
-                    </span>{" "}
-                    new students, updated{" "}
-                    <span className="font-bold">
-                      {importResult.updated_count || 0}
-                    </span>{" "}
-                    existing students, and registered{" "}
-                    <span className="font-bold">
-                      {importResult.classes_created || 0}
-                    </span>{" "}
-                    class sections.
+                  <p className="text-[11px] font-semibold text-emerald-800">
+                    Created {importResult.created_count || 0} &bull; Updated {importResult.updated_count || 0} &bull; Unchanged {importResult.unchanged_count || 0} &bull; Skipped {importResult.skipped_count || 0}
                   </p>
+                  {Array.isArray(importResult.issues) && importResult.issues.length > 0 && (
+                    <div className="pt-1 border-t border-emerald-200/80 space-y-1.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setShowImportIssues((v) => !v)}
+                          className="text-[11px] font-bold text-amber-800 hover:underline cursor-pointer"
+                        >
+                          {showImportIssues ? 'Hide' : 'View'} {importResult.issues.length} skipped / duplicate / ambiguous row(s)
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const esc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+                            const csv = ['Row,Student Name,Category,Reason']
+                              .concat(importResult.issues.map((it) => [esc(it.row), esc(it.student_name), esc(it.category), esc(it.reason)].join(',')))
+                              .join('\n');
+                            const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+                            const url = URL.createObjectURL(blob);
+                            const a = document.createElement('a');
+                            a.href = url;
+                            a.download = 'import-issues.csv';
+                            a.click();
+                            URL.revokeObjectURL(url);
+                          }}
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-white border border-emerald-300 text-[10px] font-bold text-emerald-800 hover:bg-emerald-100 cursor-pointer"
+                        >
+                          <Download className="w-3 h-3" />
+                          Download CSV
+                        </button>
+                      </div>
+                      {showImportIssues && (
+                        <ul className="max-h-36 overflow-y-auto bg-white rounded-lg border border-emerald-200 p-2 space-y-1 text-[11px] text-slate-700">
+                          {importResult.issues.map((it, i) => (
+                            <li key={i} className="flex items-start gap-1.5">
+                              <span className="font-mono font-bold text-slate-900 shrink-0">Row {it.row}:</span>
+                              <span className="font-semibold shrink-0">{it.student_name || '—'}</span>
+                              <span className="px-1.5 py-0.2 rounded bg-amber-100 text-amber-800 text-[10px] font-bold shrink-0">{it.category}</span>
+                              <span className="text-slate-600">{it.reason}</span>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
+                  )}
                 </div>
               )}
 

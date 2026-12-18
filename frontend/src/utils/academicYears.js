@@ -72,3 +72,57 @@ export const getAnnualDiscountWindowMessage = (session, today = new Date()) => {
   }
   return `Closed for ${session} (was open 1 Apr – 9 May ${startYear})`;
 };
+
+const SHORT_MONTHS = {
+  jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5,
+  jul: 6, aug: 7, sep: 8, oct: 9, nov: 10, dec: 11,
+};
+
+export const formatIST = (value) => {
+  if (!value) return '';
+  let date = null;
+
+  if (value instanceof Date) {
+    date = value;
+  } else if (typeof value === 'string') {
+    const s = value.trim();
+    if (!s) return '';
+
+    // Match backend UTC strftime("%d-%b-%Y %I:%M %p"), e.g. "17-Dec-2026 11:37 AM"
+    const dmyMatch = s.match(/^(\d{1,2})-([A-Za-z]{3})-(\d{4})\s+(\d{1,2}):(\d{2})\s*(AM|PM)$/i);
+    if (dmyMatch) {
+      const day = Number(dmyMatch[1]);
+      const monthIdx = SHORT_MONTHS[dmyMatch[2].toLowerCase()];
+      const year = Number(dmyMatch[3]);
+      let hour = Number(dmyMatch[4]);
+      const minute = Number(dmyMatch[5]);
+      const meridiem = dmyMatch[6].toUpperCase();
+      if (monthIdx !== undefined) {
+        if (meridiem === 'PM' && hour < 12) hour += 12;
+        if (meridiem === 'AM' && hour === 12) hour = 0;
+        date = new Date(Date.UTC(year, monthIdx, day, hour, minute, 0));
+      }
+    } else if (/^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(:\d{2}(\.\d+)?)?$/.test(s)) {
+      // Timezone-less ISO string -> treat as UTC
+      date = new Date(`${s.replace(' ', 'T')}Z`);
+    } else {
+      // ISO with Z or explicit offset
+      date = new Date(s);
+    }
+  }
+
+  if (!date || Number.isNaN(date.getTime())) return '';
+
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'Asia/Kolkata',
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: true,
+  }).formatToParts(date);
+
+  const map = Object.fromEntries(parts.map((p) => [p.type, p.value]));
+  return `${map.day}-${map.month}-${map.year} ${map.hour}:${map.minute} ${String(map.dayPeriod || '').toUpperCase()}`;
+};

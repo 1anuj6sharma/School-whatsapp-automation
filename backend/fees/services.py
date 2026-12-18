@@ -16,8 +16,9 @@ from django.db import transaction
 from django.db.models import Sum, Count
 from .models import (
     Account, JournalEntry, JournalItem, FeeSlab, FeePaymentSession,
-    FeeStudent, FeeClass, ActivityFee, CashDrawerClosing
+    FeeStudent, FeeClass, ActivityFee, CashDrawerClosing, FeeReceiptCounter, CoaState
 )
+from .receipt_counter import validate_receipt_number, is_receipt_number_used
 # Alias dedicated models for full isolation from marketing Student/Class
 Student = FeeStudent
 Class = FeeClass
@@ -402,7 +403,7 @@ def get_activity_event_student_statuses(activity, students):
     return result
 
 
-def _extract_per_quarter_paid_penalties(student_ids, academic_year):
+def _extract_per_quarter_paid_penalties(student_ids, academic_year, baseline_by_st=None):
     """
     Returns {student_id: {"by_q": {"Q1": Dec, ...}, "untagged": Dec}}
     by inspecting Account 4030 credit items and any [PEN:Q1=...,Q2=...] tags
@@ -428,6 +429,8 @@ def _extract_per_quarter_paid_penalties(student_ids, academic_year):
     )
     for it in pen_items:
         sid = it.student_id
+        if baseline_by_st and sid in baseline_by_st and it.journal_entry and it.journal_entry.created_at < baseline_by_st[sid]:
+            continue
         cr = it.credit or Decimal("0.00")
         narration = (it.journal_entry.narration or "") if it.journal_entry else ""
         q_code = (it.journal_entry.quarter or "").upper() if it.journal_entry else ""
@@ -455,7 +458,7 @@ def _extract_per_quarter_paid_penalties(student_ids, academic_year):
     return by_student
 
 
-def _get_late_paid_quarters_by_student(student_ids, academic_year, cutoff_by_quarter, as_of_date, paid_penalties_by_student=None, exclude_waived=False):
+def _get_late_paid_quarters_by_student(student_ids, academic_year, cutoff_by_quarter, as_of_date, paid_penalties_by_student=None, exclude_waived=False, baseline_by_st=None):
     import re
     late_paid = {student_id: set() for student_id in student_ids}
     quarter_codes = list(cutoff_by_quarter)
@@ -469,8 +472,10 @@ def _get_late_paid_quarters_by_student(student_ids, academic_year, cutoff_by_qua
         journal_entry__academic_year=academic_year,
         journal_entry__reference_type__in=["CASH_RECEIPT", "BANK_RECEIPT", "ANNUAL_DISCOUNT"],
         journal_entry__date__lte=as_of_date,
-    ).values_list("student_id", "journal_entry__quarter", "journal_entry__date", "journal_entry__narration").distinct()
-    for student_id, paid_quarter, paid_date, narration in payment_rows:
+    ).values_list("student_id", "journal_entry__quarter", "journal_entry__date", "journal_entry__narration", "journal_entry__created_at").distinct()
+    for student_id, paid_quarter, paid_date, narration, created_at in payment_rows:
+        if baseline_by_st and student_id in baseline_by_st and created_at and created_at < baseline_by_st[student_id]:
+            continue
         narr_str = narration or ""
         if exclude_waived and "[Late Fee Waived" in narr_str:
             continue
@@ -550,12 +555,12 @@ def _calculate_quarter_late_penalties(
     return penalty_by_quarter, reason_by_quarter
 
 
-def _apply_already_paid_penalties(student_id, academic_year, quarters_data, total_penalty, penalty_reasons):
+def _apply_already_paid_penalties(student_id, academic_year, quarters_data, total_penalty, penalty_reasons, baseline_by_st=None):
     """Deduct any already-collected Account 4030 late fee credits strictly per quarter."""
     if total_penalty <= 0:
         return total_penalty, penalty_reasons
 
-    pen_info = _extract_per_quarter_paid_penalties([student_id], academic_year).get(student_id)
+    pen_info = _extract_per_quarter_paid_penalties([student_id], academic_year, baseline_by_st=baseline_by_st).get(student_id)
     if not pen_info:
         return total_penalty, penalty_reasons
 
@@ -588,7 +593,7 @@ def _apply_already_paid_penalties(student_id, academic_year, quarters_data, tota
     return new_total, new_reasons
 
 
-def _extract_per_quarter_tagged_fees(student_ids, academic_year):
+def _extract_per_quarter_tagged_fees(student_ids, academic_year, baseline_by_st=None):
     """
     Returns {student_id: {"Q1": Dec, "Q2": Dec, "Q3": Dec, "Q4": Dec}}
     for multi-quarter payments (OTHER / TILL_NOW / ANNUAL) that carry [FEE:Q1=...,Q2=...]
@@ -616,6 +621,8 @@ def _extract_per_quarter_tagged_fees(student_ids, academic_year):
     )
     for it in fee_items:
         sid = it.student_id
+        if baseline_by_st and sid in baseline_by_st and it.journal_entry and it.journal_entry.created_at < baseline_by_st[sid]:
+            continue
         narration = (it.journal_entry.narration or "") if it.journal_entry else ""
         m = re.search(r"\[FEE:([^\]]+)\]", narration)
         if m:
@@ -857,12 +864,18 @@ def get_student_quarterly_fee_breakdown(student_id, academic_year="2026-2027", a
     }
 
     # 1. Total TUITION paid by student in this academic year (strictly 1100 credits, excluding ACTIVITY)
-    total_paid_aggs = JournalItem.objects.filter(
+    baseline_at = getattr(student, "import_baseline_at", None) if student else None
+    baseline_by_st = {student_id: baseline_at} if baseline_at else None
+
+    total_paid_qs = JournalItem.objects.filter(
         student_id=student_id,
         account__code__startswith="1100",
         journal_entry__academic_year=academic_year,
         journal_entry__reference_type__in=["CASH_RECEIPT", "BANK_RECEIPT", "ANNUAL_DISCOUNT"],
-    ).exclude(journal_entry__quarter="ACTIVITY").aggregate(total_cr=Sum('credit'))
+    ).exclude(journal_entry__quarter="ACTIVITY")
+    if baseline_at:
+        total_paid_qs = total_paid_qs.filter(journal_entry__created_at__gte=baseline_at)
+    total_paid_aggs = total_paid_qs.aggregate(total_cr=Sum('credit'))
     total_student_credits = total_paid_aggs['total_cr'] or Decimal("0.00")
 
     quarters_data = []
@@ -912,13 +925,16 @@ def get_student_quarterly_fee_breakdown(student_id, academic_year="2026-2027", a
         total_billed += billed_amt
 
         # Check receipts specifically tagged to this quarter
-        tagged_cr_aggs = JournalItem.objects.filter(
+        tagged_cr_qs = JournalItem.objects.filter(
             student_id=student_id,
             account__code__startswith="1100",
             journal_entry__academic_year=academic_year,
             journal_entry__quarter=q,
             journal_entry__reference_type__in=["CASH_RECEIPT", "BANK_RECEIPT", "ANNUAL_DISCOUNT"]
-        ).aggregate(total_cr=Sum('credit'))
+        )
+        if baseline_at:
+            tagged_cr_qs = tagged_cr_qs.filter(journal_entry__created_at__gte=baseline_at)
+        tagged_cr_aggs = tagged_cr_qs.aggregate(total_cr=Sum('credit'))
         tagged_paid = tagged_cr_aggs['total_cr'] or Decimal("0.00")
 
         quarters_data.append({
@@ -942,7 +958,7 @@ def get_student_quarterly_fee_breakdown(student_id, academic_year="2026-2027", a
         })
 
     # Include per-quarter [FEE:Q1=...] tags from multi-quarter payments (OTHER/TILL_NOW/ANNUAL)
-    extra_tagged_fees = _extract_per_quarter_tagged_fees([student_id], academic_year).get(student_id, {})
+    extra_tagged_fees = _extract_per_quarter_tagged_fees([student_id], academic_year, baseline_by_st=baseline_by_st).get(student_id, {})
 
     # Double-Entry Tuition Payment Allocation (FIFO across active tuition quarters)
     allocated_from_tag = {}
@@ -965,7 +981,7 @@ def get_student_quarterly_fee_breakdown(student_id, academic_year="2026-2027", a
 
     cutoff_by_q = {item["quarter"]: item["cutoff"] for item in quarters_data if item.get("cutoff")}
     late_unwaived_quarters = _get_late_paid_quarters_by_student(
-        [student_id], academic_year, cutoff_by_q, check_date, exclude_waived=True
+        [student_id], academic_year, cutoff_by_q, check_date, exclude_waived=True, baseline_by_st=baseline_by_st
     ).get(student_id, set())
 
     for item in quarters_data:
@@ -1016,7 +1032,7 @@ def get_student_quarterly_fee_breakdown(student_id, academic_year="2026-2027", a
         item["penalty_reason"] for item in overdue_items if item.get("penalty_reason")
     ]
     total_penalty, penalty_reasons = _apply_already_paid_penalties(
-        student_id, academic_year, quarters_data, total_penalty, penalty_reasons
+        student_id, academic_year, quarters_data, total_penalty, penalty_reasons, baseline_by_st=baseline_by_st
     )
 
     # Clear is_overdue if both tuition due and remaining penalty are 0
@@ -1080,7 +1096,7 @@ def calculate_late_penalty(student_id, quarter="Q1", academic_year="2026-2027", 
     return breakdown["total_penalty"], breakdown["penalty_reason"]
 
 
-def get_all_students_quarterly_defaulters(academic_year="2026-2027", class_id=None, search=None, only_late=False, quarter="ALL", as_of_date=None, page=None, page_size=25, class_name=None, section=None):
+def get_all_students_quarterly_defaulters(academic_year="2026-2027", class_id=None, search=None, only_late=False, quarter="ALL", as_of_date=None, page=None, page_size=25, class_name=None, section=None, include_paid=False):
     """
     High-Performance Bulk Defaulters Query:
     Replaces N+1 query loop (which caused 504 Gateway Timeout) with exactly 3 bulk queries!
@@ -1126,13 +1142,19 @@ def get_all_students_quarterly_defaulters(academic_year="2026-2027", class_id=No
         }
 
     student_ids = [st.id for st in students]
-    paid_penalties_by_student = _extract_per_quarter_paid_penalties(student_ids, academic_year)
+    baseline_by_st = {
+        st.id: st.import_baseline_at
+        for st in students
+        if getattr(st, "import_baseline_at", None) is not None
+    }
+    paid_penalties_by_student = _extract_per_quarter_paid_penalties(student_ids, academic_year, baseline_by_st=baseline_by_st)
     late_paid_quarters_by_student = _get_late_paid_quarters_by_student(
         student_ids,
         academic_year,
         {cfg["quarter"]: cfg["cutoff"] for cfg in quarters_config},
         check_date,
         paid_penalties_by_student=paid_penalties_by_student,
+        baseline_by_st=baseline_by_st,
     )
 
     # Query 2: Fetch Fee Slabs mapping consistently
@@ -1146,7 +1168,8 @@ def get_all_students_quarterly_defaulters(academic_year="2026-2027", class_id=No
         'student_id',
         'account__code',
         'journal_entry__quarter',
-        'journal_entry__reference_type'
+        'journal_entry__reference_type',
+        'journal_entry__created_at',
     ).annotate(
         total_dr=Sum('debit'),
         total_cr=Sum('credit')
@@ -1169,6 +1192,9 @@ def get_all_students_quarterly_defaulters(academic_year="2026-2027", class_id=No
 
         if acc_code == "4030":
             if ref in ("CASH_RECEIPT", "BANK_RECEIPT", "ANNUAL_DISCOUNT"):
+                je_created = row.get('journal_entry__created_at')
+                if st_id in baseline_by_st and je_created and je_created < baseline_by_st[st_id]:
+                    continue
                 student_penalty_paid[st_id] += cr
             continue
 
@@ -1183,11 +1209,14 @@ def get_all_students_quarterly_defaulters(academic_year="2026-2027", class_id=No
             if q == "ACTIVITY":
                 student_activity_paid[st_id] += cr
             else:
+                je_created = row.get('journal_entry__created_at')
+                if st_id in baseline_by_st and je_created and je_created < baseline_by_st[st_id]:
+                    continue
                 student_total_paid[st_id] += cr
                 if q in ("Q1", "Q2", "Q3", "Q4"):
                     student_tagged_paid[st_id][q] += cr
 
-    extra_tagged_fees_by_st = _extract_per_quarter_tagged_fees(student_ids, academic_year)
+    extra_tagged_fees_by_st = _extract_per_quarter_tagged_fees(student_ids, academic_year, baseline_by_st=baseline_by_st)
     for st_id, q_map in extra_tagged_fees_by_st.items():
         for q_code, amt in q_map.items():
             if amt > 0:
@@ -1452,7 +1481,7 @@ def get_all_students_quarterly_defaulters(academic_year="2026-2027", class_id=No
         else:
             # TILL_NOW (Tuition Dues Till Current Date - All Commenced Quarters)
             is_any_overdue = o_count > 0
-            if st_due_till_now <= 0 and (not only_late or not is_any_overdue):
+            if not include_paid and st_due_till_now <= 0 and (not only_late or not is_any_overdue):
                 continue
             if only_late and not is_any_overdue:
                 continue
@@ -1789,9 +1818,16 @@ def verify_counter_payment_otp_and_commit(session_id, input_otp, operator_name="
         student = session.student
         student_rec_acc = get_or_create_student_receivable_account(student)
 
-        receipt_number = (receipt_number or "").strip()
-        if not receipt_number:
-            raise ValueError("Receipt number is required.")
+        receipt_number, receipt_err = validate_receipt_number(receipt_number)
+        if receipt_err:
+            raise ValueError(receipt_err)
+
+        counter, _ = FeeReceiptCounter.objects.select_for_update().get_or_create(
+            key="fee_receipt_counter",
+            defaults={"last_used_number": ""},
+        )
+        if is_receipt_number_used(receipt_number):
+            raise ValueError("Receipt number already used")
 
         late_fee_income_acc = accounts.get("4030")
         breakdown = get_student_quarterly_fee_breakdown(
@@ -1902,6 +1938,9 @@ def verify_counter_payment_otp_and_commit(session_id, input_otp, operator_name="
         elif isinstance(cash_denominations, dict):
             session.cash_denominations = cash_denominations
         session.save()
+
+        counter.last_used_number = receipt_number
+        counter.save(update_fields=["last_used_number", "updated_at"])
 
     return session, receipt_number
 
@@ -2607,9 +2646,205 @@ def clear_fees_section_data(section, academic_year="2026-2027", student_id=None)
             sync_students_fees_due(academic_year=academic_year)
             return {"section": sec, "deleted_count": sess_cnt + je_cnt, "message": f"Cleared passbook ledger for {student.student_name} ({academic_year}). Other students and WhatsApp data remain untouched."}
 
-        if sec in ("journal", "coa"):
+        if sec == "coa":
+            ensure_default_accounts()
+            CoaState.objects.update_or_create(
+                academic_year=academic_year,
+                defaults={"is_cleared": True, "cleared_at": timezone.now()},
+            )
+            return {
+                "section": sec,
+                "deleted_count": 0,
+                "message": f"Cleared COA ledger display for FY {academic_year}. Students, dues, and receipts remain untouched.",
+            }
+
+        if sec == "journal":
             ensure_default_accounts()
             je_cnt = _delete_journal_entries_by_ref_types(academic_year, ref_types=None)
             ActivityFee.objects.filter(academic_year=academic_year, is_posted=True).update(is_posted=False, posted_at=None)
             sync_students_fees_due(academic_year=academic_year)
             return {"section": sec, "deleted_count": je_cnt, "message": f"Cleared {je_cnt} ledger journal entry(ies) for {academic_year}. Master records (Classes, Students, Slabs, Activities) and WhatsApp data remain untouched."}
+
+
+def get_coa_summary_metrics(academic_year="2026-2027"):
+    """
+    Single source of truth for COA control accounts (1010, 1020, 1100, 4020, 4030):
+      - If CoaState.is_cleared is True for academic_year, returns 0.00 for all accounts.
+      - 1010: Verified CASH receipts of the FY after cleared_at + non-session 1010 ledger adjustments
+      - 1020: Verified ONLINE receipts of the FY after cleared_at + non-session 1020 ledger adjustments
+      - 1100: Sum over all students of (Q1 Due + Q2 Due + Q3 Due + Q4 Due), clamped >= 0 per student, excluding penalty
+      - 4020: Sum over all students of Activity Fee due (>= 0), collected, and billed
+      - 4030: Pending penalty = sum of per-student late_penalty (>= 0); Collected penalty = 4030 journal credits - debits
+    """
+    coa_state = CoaState.objects.filter(academic_year=academic_year).first()
+    if coa_state and coa_state.is_cleared:
+        return {
+            "coa_cleared": True,
+            "cleared_at": coa_state.cleared_at,
+            "cash_1010": Decimal("0.00"),
+            "cash_1010_count": 0,
+            "online_1020": Decimal("0.00"),
+            "online_1020_count": 0,
+            "receivable_1100": Decimal("0.00"),
+            "receivable_count": 0,
+            "activity_due_4020": Decimal("0.00"),
+            "activity_collected_4020": Decimal("0.00"),
+            "activity_billed_4020": Decimal("0.00"),
+            "activity_due_count": 0,
+            "pending_penalty_4030": Decimal("0.00"),
+            "collected_penalty_4030": Decimal("0.00"),
+            "penalty_count": 0,
+            "receivable_students": [],
+            "activity_items": [],
+            "penalty_students": [],
+        }
+
+    cleared_at = coa_state.cleared_at if coa_state else None
+    verified_sessions = FeePaymentSession.objects.filter(
+        academic_year=academic_year, status="VERIFIED"
+    )
+    if cleared_at:
+        verified_sessions = verified_sessions.filter(created_at__gte=cleared_at)
+    verified_sessions = verified_sessions.only("id", "amount", "payment_mode", "journal_entry_id")
+
+    session_je_ids = []
+    cash_from_sessions = Decimal("0.00")
+    online_from_sessions = Decimal("0.00")
+    cash_cnt = 0
+    online_cnt = 0
+
+    for s in verified_sessions:
+        amt = Decimal(str(s.amount or "0.00"))
+        if str(s.payment_mode or "CASH").upper() in ("ONLINE", "BANK", "UPI"):
+            online_from_sessions += amt
+            online_cnt += 1
+        else:
+            cash_from_sessions += amt
+            cash_cnt += 1
+        if s.journal_entry_id:
+            session_je_ids.append(s.journal_entry_id)
+
+    adj_1010_qs = JournalItem.objects.filter(
+        journal_entry__academic_year=academic_year,
+        account__code__startswith="1010",
+    ).exclude(journal_entry_id__in=session_je_ids)
+    adj_1020_qs = JournalItem.objects.filter(
+        journal_entry__academic_year=academic_year,
+        account__code__startswith="1020",
+    ).exclude(journal_entry_id__in=session_je_ids)
+    if cleared_at:
+        adj_1010_qs = adj_1010_qs.filter(journal_entry__created_at__gte=cleared_at)
+        adj_1020_qs = adj_1020_qs.filter(journal_entry__created_at__gte=cleared_at)
+    adj_1010 = adj_1010_qs.aggregate(dr=Sum("debit"), cr=Sum("credit"), cnt=Count("id"))
+    adj_1020 = adj_1020_qs.aggregate(dr=Sum("debit"), cr=Sum("credit"), cnt=Count("id"))
+
+    cash_1010 = cash_from_sessions + ((adj_1010["dr"] or Decimal("0.00")) - (adj_1010["cr"] or Decimal("0.00")))
+    online_1020 = online_from_sessions + ((adj_1020["dr"] or Decimal("0.00")) - (adj_1020["cr"] or Decimal("0.00")))
+
+    defaulters_data = get_all_students_quarterly_defaulters(academic_year=academic_year, only_late=False)
+    student_rows = defaulters_data.get("defaulters") or []
+
+    total_receivable_1100 = Decimal("0.00")
+    pending_penalty_4030 = Decimal("0.00")
+    receivable_students = []
+    penalty_students = []
+
+    for r in student_rows:
+        qb = r.get("quarters_breakdown") or []
+        st_q_due = sum(max(Decimal("0.00"), Decimal(str(q.get("due") or "0.00"))) for q in qb)
+        st_q_due = max(Decimal("0.00"), st_q_due)
+        total_receivable_1100 += st_q_due
+        if st_q_due > 0:
+            receivable_students.append({
+                "student_id": r["student_id"],
+                "student_name": r.get("student_name") or "",
+                "class_name": r.get("fee_class_name") or r.get("class_name") or "",
+                "section": r.get("section") or "",
+                "due": st_q_due,
+            })
+
+        st_pen = max(Decimal("0.00"), Decimal(str(r.get("late_penalty") or "0.00")))
+        pending_penalty_4030 += st_pen
+        if st_pen > 0:
+            penalty_students.append({
+                "student_id": r["student_id"],
+                "student_name": r.get("student_name") or "",
+                "class_name": r.get("fee_class_name") or r.get("class_name") or "",
+                "section": r.get("section") or "",
+                "penalty": st_pen,
+                "reason": r.get("penalty_reason") or "Overdue Late Fee",
+            })
+
+    agg_4030 = JournalItem.objects.filter(
+        journal_entry__academic_year=academic_year,
+        account__code__startswith="4030",
+    ).aggregate(dr=Sum("debit"), cr=Sum("credit"), cnt=Count("id"))
+    collected_penalty_4030 = max(
+        Decimal("0.00"),
+        (agg_4030["cr"] or Decimal("0.00")) - (agg_4030["dr"] or Decimal("0.00")),
+    )
+
+    # 4020: Activity & Event Fee Due / Collected / Billed using shared per-student helper
+    activity_due_4020 = Decimal("0.00")
+    activity_collected_4020 = Decimal("0.00")
+    activity_billed_4020 = Decimal("0.00")
+    activity_items = []
+    student_lookup = {r["student_id"]: r for r in student_rows}
+    act_student_ids = list(
+        dict.fromkeys(
+            JournalItem.objects.filter(
+                journal_entry__academic_year=academic_year,
+                journal_entry__reference_type="ACTIVITY_FEE",
+                student_id__isnull=False,
+            ).order_by().values_list("student_id", flat=True).distinct()
+        )
+    )
+    for sid in act_student_ids:
+        act_sum = get_student_activity_fees_summary(sid, academic_year=academic_year)
+        st_due = max(Decimal("0.00"), Decimal(str(act_sum.get("due") or "0.00")))
+        st_paid = max(Decimal("0.00"), Decimal(str(act_sum.get("paid") or "0.00")))
+        st_billed = max(Decimal("0.00"), Decimal(str(act_sum.get("billed") or "0.00")))
+        activity_due_4020 += st_due
+        activity_collected_4020 += st_paid
+        activity_billed_4020 += st_billed
+        if st_due > 0:
+            s_meta = student_lookup.get(sid) or {}
+            st_name = s_meta.get("student_name") or FeeStudent.objects.filter(id=sid).values_list("student_name", flat=True).first() or f"Student #{sid}"
+            cls_name = s_meta.get("fee_class_name") or s_meta.get("class_name") or ""
+            sec_name = s_meta.get("section") or ""
+            for item in (act_sum.get("items") or []):
+                item_due = Decimal(str(item.get("due") or "0.00"))
+                if item_due > 0:
+                    activity_items.append({
+                        "student_id": sid,
+                        "student_name": st_name,
+                        "class_name": cls_name,
+                        "section": sec_name,
+                        "title": item.get("title") or "Activity Fee",
+                        "date": item.get("date") or "",
+                        "entry_number": item.get("entry_number") or "",
+                        "billed": Decimal(str(item.get("billed") or "0.00")),
+                        "paid": Decimal(str(item.get("paid") or "0.00")),
+                        "due": item_due,
+                    })
+
+    return {
+        "coa_cleared": False,
+        "cleared_at": cleared_at,
+        "cash_1010": cash_1010.quantize(Decimal("0.01")),
+        "cash_1010_count": cash_cnt + (adj_1010["cnt"] or 0),
+        "online_1020": online_1020.quantize(Decimal("0.01")),
+        "online_1020_count": online_cnt + (adj_1020["cnt"] or 0),
+        "receivable_1100": total_receivable_1100.quantize(Decimal("0.01")),
+        "receivable_count": len(receivable_students),
+        "activity_due_4020": activity_due_4020.quantize(Decimal("0.01")),
+        "activity_collected_4020": activity_collected_4020.quantize(Decimal("0.01")),
+        "activity_billed_4020": activity_billed_4020.quantize(Decimal("0.01")),
+        "activity_due_count": len(activity_items),
+        "pending_penalty_4030": pending_penalty_4030.quantize(Decimal("0.01")),
+        "collected_penalty_4030": collected_penalty_4030.quantize(Decimal("0.01")),
+        "penalty_count": len(penalty_students),
+        "receivable_students": receivable_students,
+        "activity_items": activity_items,
+        "penalty_students": penalty_students,
+    }

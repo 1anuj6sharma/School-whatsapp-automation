@@ -20,6 +20,7 @@ import {
   User,
   Clock,
   Sparkles,
+  Banknote,
 } from 'lucide-react';
 
 const ACCOUNTING_TABS = [
@@ -34,6 +35,8 @@ const ACCOUNTING_TABS = [
   'fee-management',
   'activity-fees',
   'post-active-fees',
+  'mentor-payment',
+  'mentor-passbook',
 ];
 
 export const Sidebar = ({ activeTab, setActiveTab, isOpen, onClose, currentUser, onLogout }) => {
@@ -86,6 +89,11 @@ export const Sidebar = ({ activeTab, setActiveTab, isOpen, onClose, currentUser,
     { id: 'post-active-fees', label: 'Post All Active Fees', icon: Send },
   ];
 
+  const mentorNavItems = [
+    { id: 'mentor-payment', label: 'Mentor Payment', icon: Banknote },
+    { id: 'mentor-passbook', label: 'Mentor Passbook', icon: BookOpen },
+  ];
+
   // Shared System Navigation
   const systemNavItems = [
     { id: 'logs', label: 'Message Logs', icon: ScrollText },
@@ -117,40 +125,28 @@ export const Sidebar = ({ activeTab, setActiveTab, isOpen, onClose, currentUser,
           <button
             key={item.id}
             onClick={() => handleItemClick(item.id)}
-            className={`w-full flex items-center gap-3 px-3.5 py-2 rounded-xl text-xs font-medium transition-all duration-150 cursor-pointer ${
+            className={`w-full flex items-center gap-3 px-3.5 py-2 rounded-xl text-xs font-medium transition-all duration-150 cursor-pointer focus:outline-none ${
+              isAccounting ? 'focus-visible:ring-2 focus-visible:ring-slate-500' : 'focus-visible:ring-2 focus-visible:ring-emerald-500'
+            } ${
               isActive
-                ? item.highlight
-                  ? isAccounting
-                    ? 'bg-slate-900 text-white font-semibold shadow-xs'
-                    : 'bg-emerald-600 text-white font-semibold shadow-xs'
-                  : isAccounting
+                ? isAccounting
                   ? 'bg-slate-100 text-slate-900 font-bold border border-slate-300'
                   : 'bg-emerald-50 text-emerald-800 font-bold border border-emerald-200/80'
-                : item.highlight
-                ? isAccounting
-                  ? 'text-slate-800 bg-slate-100/70 hover:bg-slate-100 font-semibold'
-                  : 'text-emerald-700 bg-emerald-50/60 hover:bg-emerald-50 font-semibold'
                 : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100/80'
             }`}
           >
             <Icon
               className={`w-4 h-4 shrink-0 ${
                 isActive
-                  ? item.highlight
-                    ? 'text-white'
-                    : isAccounting
-                    ? 'text-slate-900'
-                    : 'text-emerald-600'
-                  : item.highlight
                   ? isAccounting
-                    ? 'text-slate-700'
+                    ? 'text-slate-900'
                     : 'text-emerald-600'
                   : 'text-slate-500'
               }`}
             />
             <span className="truncate">{item.label}</span>
-            {item.highlight && !isActive && (
-              <span className={`ml-auto w-1.5 h-1.5 rounded-full animate-pulse ${
+            {isActive && (
+              <span className={`ml-auto w-1.5 h-1.5 rounded-full ${
                 isAccounting ? 'bg-slate-600' : 'bg-emerald-500'
               }`}></span>
             )}
@@ -230,7 +226,7 @@ export const Sidebar = ({ activeTab, setActiveTab, isOpen, onClose, currentUser,
                   <MessageSquareShare className="w-3.5 h-3.5" />
                 </div>
                 {activeModule === 'BROADCAST' && (
-                  <span className="w-2 h-2 rounded-full bg-emerald-200 animate-pulse"></span>
+                  <span className="w-2 h-2 rounded-full bg-emerald-200"></span>
                 )}
               </div>
               <div>
@@ -266,7 +262,7 @@ export const Sidebar = ({ activeTab, setActiveTab, isOpen, onClose, currentUser,
                   <Scale className="w-3.5 h-3.5" />
                 </div>
                 {activeModule === 'ACCOUNTING' && (
-                  <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
+                  <span className="w-2 h-2 rounded-full bg-emerald-400"></span>
                 )}
               </div>
               <div>
@@ -300,6 +296,11 @@ export const Sidebar = ({ activeTab, setActiveTab, isOpen, onClose, currentUser,
               {/* Fee Management */}
               <div className="pt-2 border-t border-slate-100">
                 {renderNavGroup('Fee Management', managementNavItems)}
+              </div>
+
+              {/* Mentor */}
+              <div className="pt-2 border-t border-slate-100">
+                {renderNavGroup('Mentor', mentorNavItems)}
               </div>
             </>
           )}

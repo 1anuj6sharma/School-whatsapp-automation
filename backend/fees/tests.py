@@ -177,6 +177,159 @@ class FeeStudentImportTests(TestCase):
         self.assertEqual(resp.status_code, 400)
         self.assertEqual(FeeStudent.objects.count(), 1)
 
+    def test_upsert_matching_unchanged_ambiguous_invalid_and_payment_preservation(self):
+        from fees.models import FeePaymentSession
+        # Create a second student with same name & mobile in a DIFFERENT class, and an ambiguous pair
+        cls_2b = FeeClass.objects.create(name="2", section="B", is_active=True)
+        st_sub = FeeStudent.objects.create(
+            student_name="AARNA GARG",
+            parent_name="MR. OTHER",
+            whatsapp_number="919876543210",
+            fee_class=cls_2b,
+            q3_fee=Decimal("1200.00"),
+        )
+        # Ambiguous pair: two students with identical name, class, section, parent
+        FeeStudent.objects.create(student_name="AMBIG KID", parent_name="SAME PARENT", whatsapp_number="911111111111", fee_class=self.fee_class)
+        FeeStudent.objects.create(student_name="AMBIG KID", parent_name="SAME PARENT", whatsapp_number="912222222222", fee_class=self.fee_class)
+
+        # Record a ₹400 payment on existing (ADM-101)
+        with patch("api.services.whatsapp_service.whatsapp_service.send_template_message") as mock_wa:
+            mock_wa.return_value = {"success": True, "message_id": "wamid.ups1"}
+            s1 = self.client.post(
+                "/api/fees/operator/send-otp/",
+                {"student_id": self.existing.id, "amount": "400", "quarter": "Q3", "academic_year": "2026-2027", "payment_mode": "CASH", "payment_date": "2026-10-15"},
+                format="json",
+            )
+            sess1 = FeePaymentSession.objects.get(session_id=s1.data["session_id"])
+            self.client.post(
+                "/api/fees/operator/verify-otp/",
+                {"session_id": str(sess1.session_id), "otp_code": sess1.otp_code, "receipt_number": "UPS-1"},
+                format="json",
+            )
+
+        # Upsert batch:
+        # 1) Match by sub_ledger_code (1100-{st_sub.id}) with updated q3_fee -> Updated
+        # 2) Match self.existing by admission_number with new Q3=1500 -> Updated, preserves ₹400 payment -> due 1100
+        # 3) New student -> Created
+        # 4) Ambiguous student -> Skipped
+        # 5) Invalid negative row -> Skipped (valid rows still saved)
+        payload = {
+            "academic_year": "2026-2027",
+            "students": [
+                {"sub_ledger_code": f"1100-{st_sub.id}", "student_name": "AARNA GARG", "class": "2", "section": "B", "quarter_3_fee": "1800"},
+                {"admission_number": "ADM-101", "student_name": "AARNA GARG", "class": "1", "section": "A", "quarter_3_fee": "1500"},
+                {"student_name": "NEW LEARNER", "parent_name": "MR. NEW", "class": "1", "section": "A", "phone": "919999888877", "quarter_3_fee": "2000"},
+                {"student_name": "AMBIG KID", "parent_name": "SAME PARENT", "class": "1", "section": "A", "quarter_3_fee": "500"},
+                {"student_name": "BAD NEG", "class": "1", "section": "A", "quarter_3_fee": "-10"},
+            ],
+        }
+        r1 = self.client.post("/api/fees/management/students/import/", payload, format="json")
+        self.assertEqual(r1.status_code, 200)
+        self.assertEqual(r1.data["created_count"], 1)
+        self.assertEqual(r1.data["updated_count"], 2)
+        self.assertEqual(r1.data["skipped_count"], 2)
+
+        st_sub.refresh_from_db()
+        self.assertEqual(st_sub.q3_fee, Decimal("1800.00"))
+        self.existing.refresh_from_db()
+        self.assertEqual(self.existing.q3_fee, Decimal("1500.00"))
+        # Payment ₹400 preserved -> Q3 due is 1500 - 400 = 1100
+        self.assertEqual(FeePaymentSession.objects.filter(student=self.existing, status="VERIFIED").count(), 1)
+
+        # Re-importing the exact same valid rows -> all 3 Unchanged
+        r2 = self.client.post(
+            "/api/fees/management/students/import/",
+            {"academic_year": "2026-2027", "students": payload["students"][:3]},
+            format="json",
+        )
+        self.assertEqual(r2.status_code, 200)
+        self.assertEqual(r2.data["created_count"], 0)
+        self.assertEqual(r2.data["updated_count"], 0)
+        self.assertEqual(r2.data["unchanged_count"], 3)
+
+    def test_import_real_csv_q1_to_q4_due_headers_bom_currency_and_zero(self):
+        from django.core.files.uploadedfile import SimpleUploadedFile
+
+        csv_text = (
+            "\ufeffSub-Ledger Code,Student Name,Class & Section,Parent Name,WhatsApp Contact,Q1 Due,Q2 Due,Q3 Due,Q4 Due,Late Penalty,Ledger Outstanding\n"
+            "1100-3048,AADHYA GOYAL,3rd (GLIMPSE) (A),RAHUL GOYAL,+918791874276,0,0,\"₹7,000\",0,100,7000.0\n"
+            "1100-3076,AADI JAIN,6th (GLANCE) (B),MR.PRATYENDRA,+919267726016,0,0,7600.00,0,100,7600.0\n"
+            "1100-3020,ABHIBHAV GUPTA,B-UKG (OPAL) (C),MR.GOVIND GUPTA,+917037629301,0,3500,10500,0,600,14000.0\n"
+            "1100-3087,SIYA JAIN,7th (GLIMPSE) (A),MR. KAPIL KUMAR JAIN,+919897628223,5700,5700,11400,0,1100,22800.0\n"
+        ).encode("utf-8")
+        f = SimpleUploadedFile("real_due.csv", csv_text, content_type="text/csv")
+        resp = self.client.post("/api/fees/management/students/import/", {"file": f, "academic_year": "2026-2027"}, format="multipart")
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.data["created_count"], 4)
+
+        list_resp = self.client.get("/api/fees/management/students/?academic_year=2026-2027")
+        self.assertEqual(list_resp.status_code, 200)
+        rows = list_resp.data if isinstance(list_resp.data, list) else list_resp.data.get("results", list_resp.data.get("students", []))
+        by_name = {r["student_name"]: r for r in rows}
+
+        self.assertEqual(Decimal(str(by_name["AADHYA GOYAL"]["q3_fee"])), Decimal("7000.00"))
+        self.assertEqual(Decimal(str(by_name["AADI JAIN"]["q3_fee"])), Decimal("7600.00"))
+        self.assertEqual(Decimal(str(by_name["ABHIBHAV GUPTA"]["q2_fee"])), Decimal("3500.00"))
+        self.assertEqual(Decimal(str(by_name["ABHIBHAV GUPTA"]["q3_fee"])), Decimal("10500.00"))
+        self.assertEqual(Decimal(str(by_name["SIYA JAIN"]["q1_fee"])), Decimal("5700.00"))
+        self.assertEqual(Decimal(str(by_name["SIYA JAIN"]["q2_fee"])), Decimal("5700.00"))
+        self.assertEqual(Decimal(str(by_name["SIYA JAIN"]["q3_fee"])), Decimal("11400.00"))
+        self.assertEqual(Decimal(str(by_name["SIYA JAIN"]["q4_fee"])), Decimal("0.00"))
+
+    def test_import_baseline_ignores_prior_payments_and_applies_post_import_payments(self):
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        from fees.models import FeePaymentSession
+
+        # 1. Pre-import payment of ₹1,000 on existing student (ADM-101)
+        with patch("api.services.whatsapp_service.whatsapp_service.send_template_message") as mock_wa:
+            mock_wa.return_value = {"success": True, "message_id": "wamid.pre1"}
+            s1 = self.client.post(
+                "/api/fees/operator/send-otp/",
+                {"student_id": self.existing.id, "amount": "1000", "quarter": "Q3", "academic_year": "2026-2027", "payment_mode": "CASH", "payment_date": "2026-10-15"},
+                format="json",
+            )
+            sess1 = FeePaymentSession.objects.get(session_id=s1.data["session_id"])
+            self.client.post(
+                "/api/fees/operator/verify-otp/",
+                {"session_id": str(sess1.session_id), "otp_code": sess1.otp_code, "receipt_number": "PRE-1"},
+                format="json",
+            )
+
+        # 2. Import CSV saying Q3 Due = 7000 -> due must be 7000 (not 7000 - 1000), prior receipt preserved
+        csv_body = (
+            "Admission Number,Student Name,Class,Section,Q3 Due\n"
+            "ADM-101,AARNA GARG,1,A,7000\n"
+        ).encode("utf-8")
+        f = SimpleUploadedFile("baseline.csv", csv_body, content_type="text/csv")
+        imp = self.client.post("/api/fees/management/students/import/", {"file": f, "academic_year": "2026-2027"}, format="multipart")
+        self.assertEqual(imp.status_code, 200)
+        self.assertEqual(imp.data["updated_count"], 1)
+
+        roster1 = self.client.get("/api/fees/management/students/?academic_year=2026-2027")
+        row1 = next(r for r in roster1.data["students"] if r["id"] == self.existing.id)
+        self.assertEqual(Decimal(row1["q3_fee"]), Decimal("7000.00"))
+        self.assertEqual(FeePaymentSession.objects.filter(student=self.existing, status="VERIFIED").count(), 1)
+
+        # 3. Post-import payment of ₹1,000 -> Q3 due drops to 6000
+        with patch("api.services.whatsapp_service.whatsapp_service.send_template_message") as mock_wa:
+            mock_wa.return_value = {"success": True, "message_id": "wamid.post1"}
+            s2 = self.client.post(
+                "/api/fees/operator/send-otp/",
+                {"student_id": self.existing.id, "amount": "1000", "quarter": "Q3", "academic_year": "2026-2027", "payment_mode": "CASH", "payment_date": "2026-10-20"},
+                format="json",
+            )
+            sess2 = FeePaymentSession.objects.get(session_id=s2.data["session_id"])
+            self.client.post(
+                "/api/fees/operator/verify-otp/",
+                {"session_id": str(sess2.session_id), "otp_code": sess2.otp_code, "receipt_number": "POST-1"},
+                format="json",
+            )
+
+        roster2 = self.client.get("/api/fees/management/students/?academic_year=2026-2027")
+        row2 = next(r for r in roster2.data["students"] if r["id"] == self.existing.id)
+        self.assertEqual(Decimal(row2["q3_fee"]), Decimal("6000.00"))
+        self.assertEqual(FeePaymentSession.objects.filter(student=self.existing, status="VERIFIED").count(), 2)
+
 
 class QuarterFeeDeductionPriorityTests(TestCase):
     def setUp(self):
@@ -1055,3 +1208,440 @@ class ComplexSchoolFeeFlowTests(TestCase):
         self.assertEqual(disc_q1_paid["already_paid"], Decimal("2600.00"))
         self.assertEqual(disc_q1_paid["remaining_tuition"], Decimal("7800.00"))
         self.assertEqual(disc_q1_paid["discount_amount"], Decimal("780.00"))
+
+
+class FeeReceiptCounterTests(TestCase):
+    def setUp(self):
+        from fees.models import FeeSlab
+        self.client = APIClient()
+        ensure_default_accounts()
+        self.cls_1a, _ = FeeClass.objects.get_or_create(name="1", section="a")
+        slab, _ = FeeSlab.objects.get_or_create(
+            name="Counter Test Slab",
+            academic_year="2026-2027",
+            defaults={"quarterly_fee": Decimal("2600")},
+        )
+        slab.classes.add(self.cls_1a)
+        self.st = FeeStudent.objects.create(
+            student_name="Receipt Counter Student",
+            whatsapp_number="919800000099",
+            fee_class=self.cls_1a,
+        )
+
+    def test_increment_rules_and_validation(self):
+        from fees.receipt_counter import get_next_receipt_number, validate_receipt_number
+
+        self.assertEqual(get_next_receipt_number("101"), "102")
+        self.assertEqual(get_next_receipt_number("99"), "100")
+        self.assertEqual(get_next_receipt_number("i9"), "i10")
+        self.assertEqual(get_next_receipt_number("R-0099"), "R-0100")
+        self.assertEqual(get_next_receipt_number("2026/045"), "2026/046")
+        self.assertEqual(get_next_receipt_number("d"), "")
+        self.assertEqual(get_next_receipt_number(""), "")
+
+        _, err_space = validate_receipt_number("101 A")
+        self.assertIsNotNone(err_space)
+        _, err_len = validate_receipt_number("A" * 31)
+        self.assertIsNotNone(err_len)
+        cleaned, err_ok = validate_receipt_number("  R-0099  ")
+        self.assertEqual(cleaned, "R-0099")
+        self.assertIsNone(err_ok)
+
+    def test_counter_lifecycle_duplicate_rejection_and_clear_preservation(self):
+        from fees.models import FeeReceiptCounter, FeePaymentSession
+
+        # Initially empty
+        r0 = self.client.get("/api/fees/operator/receipt-counter/")
+        self.assertEqual(r0.status_code, 200)
+        self.assertEqual(r0.data["next_number"], "")
+
+        with patch("api.services.whatsapp_service.whatsapp_service.send_template_message") as mock_wa:
+            mock_wa.return_value = {"success": True, "message_id": "wamid.rcp1"}
+            s1 = self.client.post(
+                "/api/fees/operator/send-otp/",
+                {"student_id": self.st.id, "amount": "500", "quarter": "Q3", "academic_year": "2026-2027", "payment_mode": "CASH", "payment_date": "2026-10-15"},
+                format="json",
+            )
+            self.assertEqual(s1.status_code, 201)
+            sess1 = FeePaymentSession.objects.get(session_id=s1.data["session_id"])
+
+            # Wrong OTP must NOT consume receipt number
+            bad_otp = self.client.post(
+                "/api/fees/operator/verify-otp/",
+                {"session_id": str(sess1.session_id), "otp_code": "000000", "receipt_number": "101"},
+                format="json",
+            )
+            self.assertEqual(bad_otp.status_code, 400)
+            self.assertFalse(FeeReceiptCounter.objects.filter(key="fee_receipt_counter", last_used_number="101").exists())
+
+            # Valid OTP consumes 101 -> next is 102
+            ok1 = self.client.post(
+                "/api/fees/operator/verify-otp/",
+                {"session_id": str(sess1.session_id), "otp_code": sess1.otp_code, "receipt_number": "101"},
+                format="json",
+            )
+            self.assertEqual(ok1.status_code, 200)
+            self.assertEqual(ok1.data["receipt_number"], "101")
+            self.assertEqual(ok1.data["next_receipt_number"], "102")
+
+            # Duplicate check & second OTP trying to reuse 101 -> rejected
+            chk = self.client.get("/api/fees/operator/receipt-counter/check/?receipt_number=101")
+            self.assertTrue(chk.data["used"])
+
+            s2 = self.client.post(
+                "/api/fees/operator/send-otp/",
+                {"student_id": self.st.id, "amount": "500", "quarter": "Q3", "academic_year": "2026-2027", "payment_mode": "CASH", "payment_date": "2026-10-15"},
+                format="json",
+            )
+            sess2 = FeePaymentSession.objects.get(session_id=s2.data["session_id"])
+            dup_try = self.client.post(
+                "/api/fees/operator/verify-otp/",
+                {"session_id": str(sess2.session_id), "otp_code": sess2.otp_code, "receipt_number": "101"},
+                format="json",
+            )
+            self.assertEqual(dup_try.status_code, 400)
+            self.assertEqual(dup_try.data.get("code"), "RECEIPT_ALREADY_USED")
+            self.assertEqual(dup_try.data.get("next_receipt_number"), "102")
+
+            # Clear Counter Receipts must NOT reset the counter
+            clr = self.client.post(
+                "/api/fees/management/clear-section/",
+                {"section": "counter", "academic_year": "2026-2027"},
+                format="json",
+            )
+            self.assertEqual(clr.status_code, 200)
+            r_after_clr = self.client.get("/api/fees/operator/receipt-counter/")
+            self.assertEqual(r_after_clr.data["next_number"], "102")
+
+
+class COACalculationConsistencyTests(TestCase):
+    def setUp(self):
+        from fees.models import FeeSlab
+        self.client = APIClient()
+        ensure_default_accounts()
+        self.cls_1a, _ = FeeClass.objects.get_or_create(name="1", section="a")
+        slab, _ = FeeSlab.objects.get_or_create(
+            name="COA Consistency Slab",
+            academic_year="2026-2027",
+            defaults={"quarterly_fee": Decimal("2600")},
+        )
+        slab.classes.add(self.cls_1a)
+        self.st1 = FeeStudent.objects.create(
+            student_name="COA Student One",
+            whatsapp_number="919800000101",
+            fee_class=self.cls_1a,
+        )
+        self.st2 = FeeStudent.objects.create(
+            student_name="COA Student Two",
+            whatsapp_number="919800000102",
+            fee_class=self.cls_1a,
+        )
+
+    def _get_coa_map(self):
+        res = self.client.get("/api/fees/management/accounts/?academic_year=2026-2027&standard_only=true")
+        self.assertEqual(res.status_code, 200)
+        rows = res.data if isinstance(res.data, list) else res.data.get("results", [])
+        return {r["code"]: r for r in rows}
+
+    def test_coa_1010_1020_1100_4030_consistency(self):
+        from fees.models import FeePaymentSession
+        from fees.services import get_all_students_quarterly_defaulters
+
+        # 1. Baseline: no payments -> 1010=0, 1020=0, 1100 = sum(Q1..Q4 due), 4030 = sum(late_penalty)
+        coa0 = self._get_coa_map()
+        def0 = get_all_students_quarterly_defaulters(academic_year="2026-2027")
+        expected_1100 = sum(
+            max(Decimal("0.00"), sum(max(Decimal("0.00"), Decimal(str(q["due"]))) for q in r["quarters_breakdown"]))
+            for r in def0["defaulters"]
+        )
+        expected_4030 = sum(max(Decimal("0.00"), Decimal(str(r["late_penalty"]))) for r in def0["defaulters"])
+
+        self.assertEqual(Decimal(coa0["1010"]["net_balance"]), Decimal("0.00"))
+        self.assertEqual(Decimal(coa0["1020"]["net_balance"]), Decimal("0.00"))
+        self.assertEqual(Decimal(coa0["1100"]["net_balance"]), expected_1100)
+        self.assertEqual(Decimal(coa0["4030"]["net_balance"]), expected_4030)
+
+        # 2. Cash payment of ₹1,000 for st1 -> 1010 += 1000, 1100 -= 1000
+        with patch("api.services.whatsapp_service.whatsapp_service.send_template_message") as mock_wa:
+            mock_wa.return_value = {"success": True, "message_id": "wamid.coa1"}
+            s1 = self.client.post(
+                "/api/fees/operator/send-otp/",
+                {"student_id": self.st1.id, "amount": "1000", "quarter": "Q3", "academic_year": "2026-2027", "payment_mode": "CASH", "payment_date": "2026-11-15"},
+                format="json",
+            )
+            sess1 = FeePaymentSession.objects.get(session_id=s1.data["session_id"])
+            self.client.post(
+                "/api/fees/operator/verify-otp/",
+                {"session_id": str(sess1.session_id), "otp_code": sess1.otp_code, "receipt_number": "COA-1"},
+                format="json",
+            )
+
+        coa1 = self._get_coa_map()
+        self.assertEqual(Decimal(coa1["1010"]["net_balance"]), Decimal("1000.00"))
+        self.assertEqual(Decimal(coa1["1020"]["net_balance"]), Decimal("0.00"))
+        self.assertEqual(Decimal(coa1["1100"]["net_balance"]), expected_1100 - Decimal("1000.00"))
+
+        # 3. Online payment of ₹500 for st2 -> 1020 += 500, 1100 -= 500
+        with patch("api.services.whatsapp_service.whatsapp_service.send_template_message") as mock_wa:
+            mock_wa.return_value = {"success": True, "message_id": "wamid.coa2"}
+            s2 = self.client.post(
+                "/api/fees/operator/send-otp/",
+                {"student_id": self.st2.id, "amount": "500", "quarter": "Q3", "academic_year": "2026-2027", "payment_mode": "ONLINE", "payment_date": "2026-11-15"},
+                format="json",
+            )
+            sess2 = FeePaymentSession.objects.get(session_id=s2.data["session_id"])
+            self.client.post(
+                "/api/fees/operator/verify-otp/",
+                {"session_id": str(sess2.session_id), "otp_code": sess2.otp_code, "receipt_number": "COA-2"},
+                format="json",
+            )
+
+        coa2 = self._get_coa_map()
+        self.assertEqual(Decimal(coa2["1010"]["net_balance"]), Decimal("1000.00"))
+        self.assertEqual(Decimal(coa2["1020"]["net_balance"]), Decimal("500.00"))
+        self.assertEqual(Decimal(coa2["1100"]["net_balance"]), expected_1100 - Decimal("1500.00"))
+
+        # 4. View Details for 1100 and 4030 match displayed net_balance
+        det_4030 = self.client.get(f"/api/fees/management/accounts/{coa2['4030']['id']}/?academic_year=2026-2027")
+        self.assertEqual(det_4030.status_code, 200)
+        self.assertEqual(Decimal(det_4030.data["account"]["net_balance"]), Decimal(coa2["4030"]["net_balance"]))
+
+    def test_import_class_and_section_separates_same_name_students(self):
+        csv_body = (
+            "Student Name,Class & Section,Parent Name,WhatsApp Contact,Q3 Fee\n"
+            "ANSH YADAV,5th (GLANCE) (B),MR SUDHEER YADAV,+918630671700,7000\n"
+            "ANSH YADAV,4th (C),MR.RAHUL YADAV,+918630671700,7000\n"
+        ).encode("utf-8")
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        f = SimpleUploadedFile("class_sec.csv", csv_body, content_type="text/csv")
+        resp = self.client.post("/api/fees/management/students/import/", {"file": f}, format="multipart")
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.data["created_count"], 2)
+        self.assertEqual(FeeStudent.objects.filter(student_name="ANSH YADAV").count(), 2)
+
+    def test_4020_activity_due_and_clear_coa_ledger(self):
+        from fees.models import ActivityFee, FeePaymentSession, FeeReceiptCounter, JournalEntry
+        from fees.services import post_activity_fee_to_classes
+
+        coa_before = self._get_coa_map()
+        base_1100 = Decimal(coa_before["1100"]["net_balance"])
+
+        # 1. Two activity fees (500 and 300) posted to st1 -> 4020 Due = 800, Collected = 0; 1100 unchanged
+        act1 = ActivityFee.objects.create(title="Sports Day", amount=Decimal("500.00"), academic_year="2026-2027")
+        act1.students.add(self.st1)
+        post_activity_fee_to_classes(act1.id)
+
+        act2 = ActivityFee.objects.create(title="Science Fair", amount=Decimal("300.00"), academic_year="2026-2027")
+        act2.students.add(self.st1)
+        post_activity_fee_to_classes(act2.id)
+
+        coa_act = self._get_coa_map()
+        self.assertEqual(Decimal(coa_act["4020"]["net_balance"]), Decimal("800.00"))
+        self.assertEqual(Decimal(coa_act["4020"]["collected_amount"]), Decimal("0.00"))
+        self.assertEqual(Decimal(coa_act["1100"]["net_balance"]), base_1100)
+
+        # 2. Pay 500 activity fee -> Due 300, Collected 500
+        with patch("api.services.whatsapp_service.whatsapp_service.send_template_message") as mock_wa:
+            mock_wa.return_value = {"success": True, "message_id": "wamid.act1"}
+            sa = self.client.post(
+                "/api/fees/operator/send-otp/",
+                {"student_id": self.st1.id, "amount": "500", "quarter": "ACTIVITY", "activity_fee_id": act1.id, "academic_year": "2026-2027", "payment_mode": "CASH", "payment_date": "2026-11-15"},
+                format="json",
+            )
+            sessa = FeePaymentSession.objects.get(session_id=sa.data["session_id"])
+            self.client.post(
+                "/api/fees/operator/verify-otp/",
+                {"session_id": str(sessa.session_id), "otp_code": sessa.otp_code, "receipt_number": "ACT-RCP-1"},
+                format="json",
+            )
+
+        coa_act2 = self._get_coa_map()
+        self.assertEqual(Decimal(coa_act2["4020"]["net_balance"]), Decimal("300.00"))
+        self.assertEqual(Decimal(coa_act2["4020"]["collected_amount"]), Decimal("500.00"))
+
+        # View Details on 4020 adds up to 300.00
+        det_4020 = self.client.get(f"/api/fees/management/accounts/{coa_act2['4020']['id']}/?academic_year=2026-2027")
+        self.assertEqual(det_4020.status_code, 200)
+        self.assertEqual(Decimal(det_4020.data["account"]["net_balance"]), Decimal("300.00"))
+
+        # 3. Clear COA Ledger rejects non-admin, succeeds for admin, resets all COA to 0, preserves receipts & counter
+        bad_clr = self.client.post(
+            "/api/fees/management/clear-section/",
+            {"section": "coa", "academic_year": "2026-2027", "user_role": "OPERATOR"},
+            format="json",
+        )
+        self.assertEqual(bad_clr.status_code, 403)
+
+        ok_clr = self.client.post(
+            "/api/fees/management/clear-section/",
+            {"section": "coa", "academic_year": "2026-2027"},
+            format="json",
+        )
+        self.assertEqual(ok_clr.status_code, 200)
+        # Option 1: JournalEntry & FeePaymentSession & FeeReceiptCounter preserved; COA display + Journal tab = 0
+        self.assertGreater(JournalEntry.objects.filter(academic_year="2026-2027").count(), 0)
+        self.assertEqual(FeePaymentSession.objects.filter(academic_year="2026-2027", status="VERIFIED").count(), 1)
+        self.assertEqual(FeeReceiptCounter.objects.get(key="fee_receipt_counter").last_used_number, "ACT-RCP-1")
+
+        coa_zero = self._get_coa_map()
+        for code in ("1010", "1020", "1100", "4010", "4020", "4030", "4090"):
+            self.assertEqual(Decimal(coa_zero[code]["net_balance"]), Decimal("0.00"))
+        je_tab = self.client.get("/api/fees/management/journal-entries/?academic_year=2026-2027")
+        self.assertEqual(je_tab.data, [])
+
+        # Failed import does NOT lift cleared state
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        bad_csv = SimpleUploadedFile("bad.csv", b"Student Name,Q3 Fee\n,500\n", content_type="text/csv")
+        bad_imp = self.client.post("/api/fees/management/students/import/", {"file": bad_csv}, format="multipart")
+        self.assertEqual(bad_imp.status_code, 400)
+        self.assertEqual(Decimal(self._get_coa_map()["1100"]["net_balance"]), Decimal("0.00"))
+
+        # Successful import lifts cleared state -> COA shows real 1100/4030/4020 and 1010/1020 = 0
+        good_csv = SimpleUploadedFile(
+            "ok.csv",
+            b"Student Name,Class & Section,WhatsApp Contact,Q3 Fee\nCOA Student One,1 (a),+919800000101,2600\n",
+            content_type="text/csv",
+        )
+        ok_imp = self.client.post("/api/fees/management/students/import/", {"file": good_csv}, format="multipart")
+        self.assertEqual(ok_imp.status_code, 200)
+        coa_restored = self._get_coa_map()
+        self.assertEqual(Decimal(coa_restored["1010"]["net_balance"]), Decimal("0.00"))
+        self.assertEqual(Decimal(coa_restored["1020"]["net_balance"]), Decimal("0.00"))
+        self.assertEqual(Decimal(coa_restored["1100"]["net_balance"]), base_1100)
+        self.assertEqual(Decimal(coa_restored["4020"]["net_balance"]), Decimal("300.00"))
+
+    def test_1100_view_details_receivable_by_student_and_payment_journal(self):
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        from fees.models import FeePaymentSession, Account
+
+        # Student 1: Q3 due 7000 (+100 penalty), pays full 7100 -> balance_due = 0.00, is_paid = True
+        # Student 2: Q3 due 1800 (+100 penalty), pays part 1000 -> balance_due = 800.00, penalty = 100.00 (excluded)
+        # Student 3: Q3 due 1800 (+100 penalty), unpaid -> balance_due = 1800.00, penalty = 100.00 (excluded)
+        self.st1.q3_fee = Decimal("7000.00")
+        self.st1.save(update_fields=["q3_fee"])
+        self.st2.q3_fee = Decimal("1800.00")
+        self.st2.save(update_fields=["q3_fee"])
+        st3 = FeeStudent.objects.create(
+            student_name="COA Student Three",
+            whatsapp_number="919800000103",
+            fee_class=self.cls_1a,
+            q3_fee=Decimal("1800.00"),
+        )
+
+        with patch("api.services.whatsapp_service.whatsapp_service.send_template_message") as mock_wa:
+            mock_wa.return_value = {"success": True, "message_id": "wamid.1100a"}
+            s1_req = self.client.post(
+                "/api/fees/operator/send-otp/",
+                {"student_id": self.st1.id, "amount": "7100", "quarter": "Q3", "academic_year": "2026-2027", "payment_mode": "CASH", "payment_date": "2026-11-15"},
+                format="json",
+            )
+            self.assertEqual(s1_req.status_code, 201)
+            sess1 = FeePaymentSession.objects.get(session_id=s1_req.data["session_id"])
+            v1 = self.client.post(
+                "/api/fees/operator/verify-otp/",
+                {"session_id": str(sess1.session_id), "otp_code": sess1.otp_code, "receipt_number": "RCP-1100-1"},
+                format="json",
+            )
+            self.assertEqual(v1.status_code, 200)
+
+            s2_req = self.client.post(
+                "/api/fees/operator/send-otp/",
+                {"student_id": self.st2.id, "amount": "1000", "quarter": "Q3", "academic_year": "2026-2027", "payment_mode": "ONLINE", "payment_date": "2026-11-16"},
+                format="json",
+            )
+            self.assertEqual(s2_req.status_code, 201)
+            sess2 = FeePaymentSession.objects.get(session_id=s2_req.data["session_id"])
+            v2 = self.client.post(
+                "/api/fees/operator/verify-otp/",
+                {"session_id": str(sess2.session_id), "otp_code": sess2.otp_code, "receipt_number": "RCP-1100-2"},
+                format="json",
+            )
+            self.assertEqual(v2.status_code, 200)
+
+            # Create, post, and pay an Activity Fee (500) -> must NOT appear in 1100 View Details
+            act_res = self.client.post(
+                "/api/fees/management/activities/",
+                {"title": "Picnic Fee", "amount": "500.00", "academic_year": "2026-2027", "student_ids": [self.st1.id], "class_ids": []},
+                format="json",
+            )
+            self.assertEqual(act_res.status_code, 201)
+            act_id = act_res.data["id"]
+            self.assertEqual(self.client.post(f"/api/fees/management/activities/{act_id}/post/", {}, format="json").status_code, 200)
+            s_act = self.client.post(
+                "/api/fees/operator/send-otp/",
+                {"student_id": self.st1.id, "amount": "500", "quarter": "ACTIVITY", "activity_fee_id": act_id, "academic_year": "2026-2027", "payment_mode": "CASH", "payment_date": "2026-11-17"},
+                format="json",
+            )
+            self.assertEqual(s_act.status_code, 201)
+            sess_act = FeePaymentSession.objects.get(session_id=s_act.data["session_id"])
+            v_act = self.client.post(
+                "/api/fees/operator/verify-otp/",
+                {"session_id": str(sess_act.session_id), "otp_code": sess_act.otp_code, "receipt_number": "RCP-ACT-1100"},
+                format="json",
+            )
+            self.assertEqual(v_act.status_code, 200)
+
+        coa = self._get_coa_map()
+        acc_1100 = Account.objects.get(code="1100")
+        det_resp = self.client.get(
+            f"/api/fees/management/accounts/{acc_1100.id}/?academic_year=2026-2027&page=1&page_size=25"
+        )
+        self.assertEqual(det_resp.status_code, 200)
+        data = det_resp.data
+
+        # Tab 1 summary & student rows match COA 1100 (800 + 1800 = 2600.00)
+        summary = data["receivable_summary"]
+        self.assertEqual(Decimal(summary["net_balance"]), Decimal("2600.00"))
+        self.assertEqual(Decimal(summary["coa_receivable_1100"]), Decimal(coa["1100"]["net_balance"]))
+        self.assertEqual(summary["students_with_due_count"], 2)
+
+        by_id = {row["student_id"]: row for row in data["receivable_students"]}
+        self.assertEqual(Decimal(by_id[self.st1.id]["balance_due"]), Decimal("0.00"))
+        self.assertTrue(by_id[self.st1.id]["is_paid"])
+        self.assertEqual(Decimal(by_id[self.st2.id]["balance_due"]), Decimal("800.00"))
+        self.assertEqual(Decimal(by_id[self.st2.id]["late_penalty"]), Decimal("100.00"))
+        self.assertEqual(Decimal(by_id[st3.id]["balance_due"]), Decimal("1800.00"))
+        self.assertEqual(Decimal(by_id[st3.id]["q3_due"]), Decimal("1800.00"))
+
+        row_sum = sum(Decimal(r["balance_due"]) for r in data["receivable_students"])
+        self.assertEqual(row_sum, Decimal(summary["net_balance"]))
+
+        # Tab 2: Opening dues at top, tuition/penalty split, NO activity entries, ends at same NET BALANCE as Tab 1
+        entries = data["entries"]
+        self.assertEqual(entries[0]["reference_type"], "OPENING_DUES")
+        self.assertEqual(entries[0]["narration"], "Opening dues (imported)")
+        self.assertEqual(len(entries), data["pagination"]["total_count"])
+        self.assertFalse(any(e["reference_type"] == "ACTIVITY_FEE" or "Activity Fee" in e["narration"] for e in entries))
+        self.assertEqual(Decimal(entries[-1]["running_balance"]), Decimal(summary["net_balance"]))
+        self.assertEqual(Decimal(data["account"]["net_balance"]), Decimal(summary["net_balance"]))
+
+        s1_entry = next(e for e in entries if e["student_id"] == self.st1.id)
+        self.assertEqual(Decimal(s1_entry["tuition_amount"]), Decimal("7000.00"))
+        self.assertEqual(Decimal(s1_entry["penalty_amount"]), Decimal("100.00"))
+
+        # Clear COA -> empty state and 0.00; Import -> restored
+        clr = self.client.post(
+            "/api/fees/management/clear-section/",
+            {"section": "coa", "academic_year": "2026-2027"},
+            format="json",
+        )
+        self.assertEqual(clr.status_code, 200)
+        cleared_det = self.client.get(f"/api/fees/management/accounts/{acc_1100.id}/?academic_year=2026-2027")
+        self.assertTrue(cleared_det.data["coa_cleared"])
+        self.assertEqual(Decimal(cleared_det.data["receivable_summary"]["net_balance"]), Decimal("0.00"))
+        self.assertEqual(cleared_det.data["receivable_students"], [])
+        self.assertEqual(cleared_det.data["entries"], [])
+
+        good_csv = SimpleUploadedFile(
+            "restore.csv",
+            b"Student Name,Class & Section,WhatsApp Contact,Q3 Fee\nCOA Student Three,1 (a),+919800000103,1800\n",
+            content_type="text/csv",
+        )
+        imp = self.client.post("/api/fees/management/students/import/", {"file": good_csv}, format="multipart")
+        self.assertEqual(imp.status_code, 200)
+        restored_det = self.client.get(f"/api/fees/management/accounts/{acc_1100.id}/?academic_year=2026-2027")
+        self.assertFalse(restored_det.data["coa_cleared"])
+        self.assertEqual(
+            Decimal(restored_det.data["receivable_summary"]["net_balance"]),
+            Decimal(self._get_coa_map()["1100"]["net_balance"]),
+        )

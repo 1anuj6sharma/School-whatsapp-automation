@@ -735,6 +735,17 @@ export const api = {
     return handleResponse(res);
   },
 
+  async getFeeReceiptCounter() {
+    const res = await fetch(`${API_BASE}/api/fees/operator/receipt-counter/`);
+    return handleResponse(res);
+  },
+
+  async checkFeeReceiptNumber(receiptNumber) {
+    const q = encodeURIComponent(receiptNumber || '');
+    const res = await fetch(`${API_BASE}/api/fees/operator/receipt-counter/check/?receipt_number=${q}`);
+    return handleResponse(res);
+  },
+
   async recordOfflinePayment(data) {
     const res = await fetch(`${API_BASE}/api/fees/operator/record-offline-payment/`, {
       method: 'POST',

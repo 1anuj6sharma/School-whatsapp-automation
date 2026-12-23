@@ -544,7 +544,12 @@ def _calculate_quarter_late_penalties(
             for other in quarters_data
         )
         later_paid_after_cutoff = bool(later_quarters & late_paid_quarters)
-        carried_forward = later_still_overdue or later_paid_after_cutoff
+        use_flat_2026_penalty = (
+            as_of_date is not None
+            and as_of_date < date(2027, 4, 1)
+            and (academic_year == "2026-2027" or str(academic_year).startswith("2026"))
+        )
+        carried_forward = False if use_flat_2026_penalty else (later_still_overdue or later_paid_after_cutoff)
         amount = Decimal("500.00") if carried_forward else Decimal("100.00")
         penalty_by_quarter[quarter] = amount
         if carried_forward:
@@ -1569,7 +1574,10 @@ def sync_students_fees_due(academic_year="2026-2027"):
             {"quarter": "Q4", "start_date": date(base_year + 1, 1, 1)},
         ]
 
-        students = list(Student.objects.only("id", "fee_class_id", "fees_due"))
+        students = list(Student.objects.only(
+            "id", "fee_class_id", "fees_due",
+            "q1_fee", "q2_fee", "q3_fee", "q4_fee", "import_baseline_at",
+        ))
         if not students:
             return
 
@@ -1608,16 +1616,29 @@ def sync_students_fees_due(academic_year="2026-2027"):
                     student_tagged_paid[st_id][q] += cr
 
         to_update = []
+        baseline_by_st = {
+            st.id: st.import_baseline_at
+            for st in students
+            if getattr(st, "import_baseline_at", None) is not None
+        }
+        extra_tagged = _extract_per_quarter_tagged_fees([st.id for st in students], academic_year, baseline_by_st=baseline_by_st)
+        for st_id, q_map in extra_tagged.items():
+            for q_code, amt in q_map.items():
+                if amt > 0:
+                    student_tagged_paid[st_id][q_code] += amt
+
         for st in students:
             quarterly_slab_fee = class_to_slab_fee.get(st.fee_class_id, Decimal("0.00"))
             total_st_credits = student_total_paid[st.id]
+            st_q_fees = {"Q1": st.q1_fee, "Q2": st.q2_fee, "Q3": st.q3_fee, "Q4": st.q4_fee}
 
             allocated_from_tag = {}
             for cfg in quarters_config:
                 q = cfg["quarter"]
-                if is_transition_year and q in ("Q1", "Q2"):
+                explicit_q = st_q_fees.get(q)
+                if is_transition_year and q in ("Q1", "Q2") and explicit_q is None:
                     continue
-                b_amt = student_billed[st.id].get(q, None)
+                b_amt = explicit_q if explicit_q is not None else student_billed[st.id].get(q, None)
                 if b_amt is None:
                     b_amt = quarterly_slab_fee
                 t_cr = student_tagged_paid[st.id].get(q, Decimal("0.00"))
@@ -1628,9 +1649,10 @@ def sync_students_fees_due(academic_year="2026-2027"):
             st_due_till_now = Decimal("0.00")
             for cfg in quarters_config:
                 q = cfg["quarter"]
-                if is_transition_year and q in ("Q1", "Q2"):
+                explicit_q = st_q_fees.get(q)
+                if is_transition_year and q in ("Q1", "Q2") and explicit_q is None:
                     continue
-                billed_amt = student_billed[st.id].get(q, None)
+                billed_amt = explicit_q if explicit_q is not None else student_billed[st.id].get(q, None)
                 if billed_amt is None:
                     billed_amt = quarterly_slab_fee
 
@@ -1654,6 +1676,413 @@ def sync_students_fees_due(academic_year="2026-2027"):
     except Exception as e:
         import logging
         logging.getLogger("school_whatsapp").error(f"[sync_students_fees_due] Error: {e}")
+
+
+def compute_excel_quarterly_plan(applied_fee, received_fee, discount_fee, q1_due, q2_due, q3_due, q4_due):
+    """
+    Given Applied, Received, Discounts, and Q1..Q4 remaining due values from the school Excel sheet:
+    - Always bills exact Applied (so COA 4010 == sum(Applied)).
+    - Always records exact Received (1020) + Discounts (4090) so COA 1020 == sum(Received) & 4090 == sum(Discounts).
+    - For rows where Applied - Received - Discounts == Q1+Q2+Q3+Q4, preserves exact sheet quarter dues.
+    - For mismatched sheet rows, bills Applied/4 per quarter and allocates Received + Discounts FIFO Q1..Q4
+      so every student's balance strictly obeys Received + Discount + Balance = Applied.
+    """
+    app = Decimal(str(applied_fee or 0)).quantize(Decimal("0.01"))
+    rec = Decimal(str(received_fee or 0)).quantize(Decimal("0.01"))
+    disc = Decimal(str(discount_fee or 0)).quantize(Decimal("0.01"))
+    ex_q = {
+        "Q1": Decimal(str(q1_due or 0)).quantize(Decimal("0.01")),
+        "Q2": Decimal(str(q2_due or 0)).quantize(Decimal("0.01")),
+        "Q3": Decimal(str(q3_due or 0)).quantize(Decimal("0.01")),
+        "Q4": Decimal(str(q4_due or 0)).quantize(Decimal("0.01")),
+    }
+    qs = ("Q1", "Q2", "Q3", "Q4")
+    if app <= 0:
+        app = rec + disc + sum(ex_q.values())
+    q_div4 = (app / Decimal("4")).quantize(Decimal("0.01"))
+    net_due_target = app - rec - disc
+    q_sum = sum(ex_q.values())
+
+    if net_due_target == q_sum and net_due_target >= Decimal("0.00"):
+        rem_top = app
+        if disc > 0 and q_sum == Decimal("0.00"):
+            billed = {}
+            for idx, q in enumerate(qs):
+                amt = rem_top if idx == 3 else q_div4
+                billed[q] = amt
+                rem_top -= amt
+            return {
+                "applied_fee": app,
+                "discount_amount": disc,
+                "billed": billed,
+                "paid": dict(billed),
+                "due": {q: Decimal("0.00") for q in qs},
+                "bank_used": rec,
+                "disc_used": disc,
+                "is_annual_discount_full": True,
+            }
+
+        billed = {}
+        paid = {}
+        for q in qs:
+            due_v = ex_q[q]
+            if due_v > Decimal("0.00"):
+                if due_v >= q_div4:
+                    billed[q] = due_v
+                    paid[q] = Decimal("0.00")
+                else:
+                    billed[q] = q_div4
+                    paid[q] = q_div4 - due_v
+            else:
+                billed[q] = Decimal("0.00")
+                paid[q] = Decimal("0.00")
+
+        zero_qs = [q for q in qs if ex_q[q] == Decimal("0.00")]
+        total_settled_target = rec + disc
+        partial_paid_sum = sum(paid.values())
+        rem_pool = max(Decimal("0.00"), total_settled_target - partial_paid_sum)
+
+        if zero_qs:
+            each_z = (rem_pool / Decimal(len(zero_qs))).quantize(Decimal("0.01"))
+            rem_left = rem_pool
+            for idx, q in enumerate(zero_qs):
+                amt = rem_left if idx == len(zero_qs) - 1 else each_z
+                billed[q] = amt
+                paid[q] = amt
+                rem_left -= amt
+
+        return {
+            "applied_fee": app,
+            "discount_amount": disc,
+            "billed": billed,
+            "paid": paid,
+            "due": {q: max(Decimal("0.00"), billed[q] - paid[q]) for q in qs},
+            "bank_used": rec,
+            "disc_used": disc,
+            "is_annual_discount_full": False,
+        }
+
+    # Mismatched sheet rows: bill exact Applied / 4 per quarter and credit exact Received + Discounts FIFO
+    rem_top = app
+    billed = {}
+    for idx, q in enumerate(qs):
+        amt = rem_top if idx == 3 else q_div4
+        billed[q] = amt
+        rem_top -= amt
+    paid_pool = rec + disc
+    paid = {}
+    for q in qs:
+        amt = min(billed[q], paid_pool)
+        paid[q] = amt
+        paid_pool -= amt
+
+    return {
+        "applied_fee": app,
+        "discount_amount": disc,
+        "billed": billed,
+        "paid": paid,
+        "due": {q: max(Decimal("0.00"), billed[q] - paid[q]) for q in qs},
+        "bank_used": rec,
+        "disc_used": disc,
+        "is_annual_discount_full": (disc > 0 and net_due_target <= Decimal("0.00")),
+    }
+
+
+def bulk_apply_excel_ledger_accounting(student_plan_rows, academic_year="2026-2027"):
+    """
+    Bulk-creates double-entry FEE_BILLING (4010) and settled BANK_RECEIPT / ANNUAL_DISCOUNT
+    (1020 / 4090) JournalEntries and FeePaymentSessions for imported Excel students.
+    Idempotent via `IMP-` entry/receipt prefixes; leaves Today's Cash Drawer (1010) untouched.
+    """
+    if not student_plan_rows:
+        return
+    # Deduplicate by student.id (keep latest plan if duplicate rows existed in batch)
+    deduped_map = {}
+    for row in student_plan_rows:
+        deduped_map[row["student"].id] = row
+    student_plan_rows = list(deduped_map.values())
+
+    ensure_default_accounts()
+    acc_1020 = Account.objects.get(code="1020")
+    acc_4010 = Account.objects.get(code="4010")
+    acc_4090 = Account.objects.get(code="4090")
+    master_1100 = Account.objects.get(code="1100")
+
+    student_ids = [row["student"].id for row in student_plan_rows]
+    base_year = int(academic_year[:4]) if academic_year and academic_year[:4].isdigit() else timezone.now().year
+    yr_tag = str(base_year)
+
+    # Clear prior IMP-* entries & sessions for these students in this academic year (preserving live counter receipts)
+    prior_je_ids = list(
+        JournalEntry.objects.filter(
+            academic_year=academic_year,
+            entry_number__startswith="IMP-",
+            items__student_id__in=student_ids,
+        ).values_list("id", flat=True).distinct()
+    )
+    if prior_je_ids:
+        FeePaymentSession.objects.filter(
+            student_id__in=student_ids,
+            academic_year=academic_year,
+            receipt_number__startswith="IMP-",
+        ).delete()
+        JournalEntry.objects.filter(id__in=prior_je_ids).delete()
+    else:
+        FeePaymentSession.objects.filter(
+            student_id__in=student_ids,
+            academic_year=academic_year,
+            receipt_number__startswith="IMP-",
+        ).delete()
+
+    # Ensure 1100-{id} accounts exist in bulk
+    expected_codes = {f"1100-{row['student'].id}": row["student"] for row in student_plan_rows}
+    existing_accs = {a.code: a for a in Account.objects.filter(code__in=list(expected_codes.keys()))}
+    missing_accs = [
+        Account(
+            code=code,
+            name=f"Receivable - {st_obj.student_name}",
+            account_type="ASSET",
+            student=st_obj,
+        )
+        for code, st_obj in expected_codes.items()
+        if code not in existing_accs
+    ]
+    if missing_accs:
+        Account.objects.bulk_create(missing_accs, batch_size=500, ignore_conflicts=True)
+        existing_accs = {a.code: a for a in Account.objects.filter(code__in=list(expected_codes.keys()))}
+
+    tz = timezone.get_current_timezone()
+    q_dates = {
+        "Q1": date(base_year, 4, 1),
+        "Q2": date(base_year, 7, 1),
+        "Q3": date(base_year, 10, 1),
+        "Q4": date(base_year + 1, 1, 1),
+    }
+    q_dts = {
+        q: timezone.datetime(d.year, d.month, d.day, 9, 5, tzinfo=tz)
+        for q, d in q_dates.items()
+    }
+
+    je_to_create = []
+    # Keep track of item/session payloads keyed by unique entry_number
+    item_specs = {}
+    session_specs = []
+
+    for row in student_plan_rows:
+        st = row["student"]
+        plan = row["plan"]
+        sub_acc = existing_accs.get(f"1100-{st.id}") or master_1100
+        billed = plan["billed"]
+        paid = plan["paid"]
+        bank_used = plan["bank_used"]
+        disc_used = plan["disc_used"]
+
+        # 1. Quarterly FEE_BILLING (1100-{id} Dr, 4010 Cr)
+        for q_code in ("Q1", "Q2", "Q3", "Q4"):
+            b_amt = billed[q_code]
+            if b_amt <= Decimal("0.00"):
+                continue
+            eno = f"IMP-BILL-{yr_tag}-{st.id}-{q_code}"
+            je_to_create.append(JournalEntry(
+                entry_number=eno,
+                date=q_dates[q_code],
+                narration=f"Tuition Fee Billed ({q_code}) for {st.student_name} [Sheet Applied/4]",
+                reference_type="FEE_BILLING",
+                quarter=q_code,
+                academic_year=academic_year,
+                created_by="Import Migration",
+            ))
+            item_specs[eno] = [
+                (sub_acc, st, b_amt, Decimal("0.00")),
+                (acc_4010, None, Decimal("0.00"), b_amt),
+            ]
+
+        # 2. Settlements & Discounts (1020 Bank + 4090 Discount vs 1100-{id})
+        total_paid_amt = bank_used + disc_used
+        if total_paid_amt <= Decimal("0.00"):
+            continue
+
+        if plan["is_annual_discount_full"]:
+            eno = f"IMP-ANN-{yr_tag}-{st.id}"
+            fee_tags = ",".join(f"{q}={billed[q]}" for q in ("Q1", "Q2", "Q3", "Q4") if billed[q] > 0)
+            ref_type = "BANK_RECEIPT" if bank_used > Decimal("0.00") else "ANNUAL_DISCOUNT"
+            je_to_create.append(JournalEntry(
+                entry_number=eno,
+                date=q_dates["Q1"],
+                narration=f"Annual Fee Settlement (Applied ₹{plan['applied_fee']}, Discount ₹{disc_used}) for {st.student_name} [FEE:{fee_tags}]",
+                reference_type=ref_type,
+                quarter="ANNUAL",
+                academic_year=academic_year,
+                receipt_number=eno,
+                created_by="Import Migration",
+            ))
+            rows_items = []
+            if bank_used > Decimal("0.00"):
+                rows_items.append((acc_1020, None, bank_used, Decimal("0.00")))
+            if disc_used > Decimal("0.00"):
+                rows_items.append((acc_4090, st, disc_used, Decimal("0.00")))
+            rows_items.append((sub_acc, st, Decimal("0.00"), total_paid_amt))
+            item_specs[eno] = rows_items
+            session_specs.append({
+                "eno": eno,
+                "student": st,
+                "amount": bank_used,
+                "gross_amount": total_paid_amt,
+                "discount_amount": disc_used,
+                "is_annual_advance": True,
+                "quarter": "ANNUAL",
+                "created_at": q_dts["Q1"],
+            })
+        elif disc_used > Decimal("0.00"):
+            eno = f"IMP-SET-{yr_tag}-{st.id}"
+            fee_tags = ",".join(f"{q}={paid[q]}" for q in ("Q1", "Q2", "Q3", "Q4") if paid[q] > 0)
+            ref_type = "BANK_RECEIPT" if bank_used > Decimal("0.00") else "ANNUAL_DISCOUNT"
+            je_to_create.append(JournalEntry(
+                entry_number=eno,
+                date=q_dates["Q1"],
+                narration=f"Settled Paid Quarters & Concession (Discount ₹{disc_used}) for {st.student_name} [FEE:{fee_tags}]",
+                reference_type=ref_type,
+                quarter="OTHER",
+                academic_year=academic_year,
+                receipt_number=eno,
+                created_by="Import Migration",
+            ))
+            rows_items = []
+            if bank_used > Decimal("0.00"):
+                rows_items.append((acc_1020, None, bank_used, Decimal("0.00")))
+            if disc_used > Decimal("0.00"):
+                rows_items.append((acc_4090, st, disc_used, Decimal("0.00")))
+            rows_items.append((sub_acc, st, Decimal("0.00"), total_paid_amt))
+            item_specs[eno] = rows_items
+            session_specs.append({
+                "eno": eno,
+                "student": st,
+                "amount": bank_used,
+                "gross_amount": total_paid_amt,
+                "discount_amount": disc_used,
+                "is_annual_advance": False,
+                "quarter": "OTHER",
+                "created_at": q_dts["Q1"],
+            })
+        else:
+            for q_code in ("Q1", "Q2", "Q3", "Q4"):
+                p_amt = paid[q_code]
+                if p_amt <= Decimal("0.00"):
+                    continue
+                eno = f"IMP-PAY-{yr_tag}-{st.id}-{q_code}"
+                je_to_create.append(JournalEntry(
+                    entry_number=eno,
+                    date=q_dates[q_code],
+                    narration=f"Settled {q_code} Tuition Fee for {st.student_name} via Sheet Import",
+                    reference_type="BANK_RECEIPT",
+                    quarter=q_code,
+                    academic_year=academic_year,
+                    receipt_number=eno,
+                    created_by="Import Migration",
+                ))
+                item_specs[eno] = [
+                    (acc_1020, None, p_amt, Decimal("0.00")),
+                    (sub_acc, st, Decimal("0.00"), p_amt),
+                ]
+                session_specs.append({
+                    "eno": eno,
+                    "student": st,
+                    "amount": p_amt,
+                    "gross_amount": p_amt,
+                    "discount_amount": Decimal("0.00"),
+                    "is_annual_advance": False,
+                    "quarter": q_code,
+                    "created_at": q_dts[q_code],
+                })
+
+    if je_to_create:
+        JournalEntry.objects.bulk_create(je_to_create, batch_size=500)
+        enos = list(item_specs.keys())
+        je_by_eno = {
+            je.entry_number: je.id
+            for je in JournalEntry.objects.filter(entry_number__in=enos).only("id", "entry_number")
+        }
+        items_bulk = []
+        for eno, rows_list in item_specs.items():
+            je_id = je_by_eno.get(eno)
+            if not je_id:
+                continue
+            for acc, stu, dr, cr in rows_list:
+                items_bulk.append(JournalItem(
+                    journal_entry_id=je_id,
+                    account=acc,
+                    student=stu,
+                    debit=dr,
+                    credit=cr,
+                ))
+        if items_bulk:
+            JournalItem.objects.bulk_create(items_bulk, batch_size=1000)
+
+        sessions_bulk = []
+        for sp in session_specs:
+            je_id = je_by_eno.get(sp["eno"])
+            if not je_id:
+                continue
+            sessions_bulk.append(FeePaymentSession(
+                student=sp["student"],
+                amount=sp["amount"],
+                gross_amount=sp["gross_amount"],
+                discount_amount=sp["discount_amount"],
+                is_annual_advance=sp["is_annual_advance"],
+                otp_code="000000",
+                parent_phone=(sp["student"].whatsapp_number or "")[:20],
+                quarter=sp["quarter"],
+                academic_year=academic_year,
+                status="VERIFIED",
+                receipt_number=sp["eno"],
+                otp_expires_at=sp["created_at"],
+                payment_mode="ONLINE",
+                collected_by="School ERP Migration",
+                note="Imported & Settled from Fees Summary Sheet",
+                journal_entry_id=je_id,
+                created_at=sp["created_at"],
+            ))
+        if sessions_bulk:
+            FeePaymentSession.objects.bulk_create(sessions_bulk, batch_size=500)
+
+
+def ensure_slabs_for_imported_classes(class_rate_pairs, academic_year="2026-2027"):
+    """
+    Auto-associates any un-slabbed imported FeeClass with a matching FeeSlab
+    for its modal quarterly fee so Fee Slabs & revenue reporting stay in sync.
+    """
+    from collections import Counter, defaultdict
+    if not class_rate_pairs:
+        return
+    cls_rates = defaultdict(Counter)
+    for cls_id, q_rate in class_rate_pairs:
+        if cls_id and q_rate and q_rate > Decimal("0.00"):
+            cls_rates[cls_id][q_rate] += 1
+
+    existing_slabs = list(FeeSlab.objects.filter(academic_year=academic_year, is_active=True).prefetch_related("classes"))
+    assigned_cls_ids = set()
+    rate_to_slab = {}
+    for slab in existing_slabs:
+        rate_to_slab.setdefault(slab.quarterly_fee, slab)
+        for c in slab.classes.all():
+            assigned_cls_ids.add(c.id)
+
+    for cls_id, counts in cls_rates.items():
+        if cls_id in assigned_cls_ids:
+            continue
+        modal_rate = counts.most_common(1)[0][0]
+        slab = rate_to_slab.get(modal_rate)
+        if not slab:
+            slab = FeeSlab.objects.create(
+                name=f"Tuition Slab ₹{int(modal_rate)}/qtr",
+                description=f"Auto-configured from Excel Applied Fees ({academic_year})",
+                academic_year=academic_year,
+                quarterly_fee=modal_rate,
+                is_active=True,
+            )
+            rate_to_slab[modal_rate] = slab
+        slab.classes.add(cls_id)
+        assigned_cls_ids.add(cls_id)
 
 
 # ─── Cash Counter OTP Verification Engine ─────────────────────────────────────
@@ -2741,7 +3170,7 @@ def get_coa_summary_metrics(academic_year="2026-2027"):
     cash_1010 = cash_from_sessions + ((adj_1010["dr"] or Decimal("0.00")) - (adj_1010["cr"] or Decimal("0.00")))
     online_1020 = online_from_sessions + ((adj_1020["dr"] or Decimal("0.00")) - (adj_1020["cr"] or Decimal("0.00")))
 
-    defaulters_data = get_all_students_quarterly_defaulters(academic_year=academic_year, only_late=False)
+    defaulters_data = get_all_students_quarterly_defaulters(academic_year=academic_year, only_late=False, include_paid=True)
     student_rows = defaulters_data.get("defaulters") or []
 
     total_receivable_1100 = Decimal("0.00")

@@ -43,23 +43,23 @@ class FeeStudentsEditAndDisplayTests(TestCase):
         self.assertEqual(self.student.q1_fee, Decimal("1500.00"))
         self.assertEqual(self.student.q4_fee, Decimal("2200.00"))
 
-        # Reload roster on Dec 12, 2026: Q4 hasn't started (starts Jan 1, 2027) -> q4_fee due = 0.00, q4_billed = 2200.00
+        # Reload roster on Dec 12, 2026: Q4 due is shown on Fee Students (2200.00), while fees_due excludes unstarted Q4 (4500.00)
         with patch("django.utils.timezone.now") as mock_now:
             mock_now.return_value.date.return_value = date(2026, 12, 12)
             roster_resp = self.client.get("/api/fees/management/students?academic_year=2026-2027")
         self.assertEqual(roster_resp.status_code, 200)
         row = next(r for r in roster_resp.data["students"] if r["id"] == self.student.id)
         self.assertEqual(Decimal(row["q1_fee"]), Decimal("1500.00"))
-        self.assertEqual(Decimal(row["q4_fee"]), Decimal("0.00"))
+        self.assertEqual(Decimal(row["q4_fee"]), Decimal("2200.00"))
         self.assertEqual(Decimal(row["q4_billed"]), Decimal("2200.00"))
         # Future Q4 must not be included in current dues (Q1+Q2+Q3 = 4500)
         self.assertEqual(Decimal(row["fees_due"]), Decimal("4500.00"))
 
     def test_paid_quarter_shows_zero_and_penalties_match_without_double_counting(self):
-        # Pay Q1 penalty (500) + Q1 fee (1500) = 2000 on Dec 12, 2026
+        # In 2026-2027 transition year (< Apr 1, 2027), flat ₹100 penalty per overdue quarter: Q1 penalty (100) + Q1 fee (1500) = 1600
         record_offline_direct_payment(
             student_id=self.student.id,
-            amount=Decimal("2000.00"),
+            amount=Decimal("1600.00"),
             quarter="OTHER",
             academic_year="2026-2027",
             payment_date=date(2026, 12, 12),
@@ -77,14 +77,14 @@ class FeeStudentsEditAndDisplayTests(TestCase):
             )
 
         row = next(r for r in roster_resp.data["students"] if r["id"] == self.student.id)
-        # Q1 is fully paid -> 0.00; Q2 & Q3 remain 1500.00 each; Q4 not started -> 0.00
+        # Q1 is fully paid -> 0.00; Q2 & Q3 remain 1500.00 each; Q4 shows 1500.00 on Fee Students
         self.assertEqual(Decimal(row["q1_fee"]), Decimal("0.00"))
         self.assertEqual(Decimal(row["q2_fee"]), Decimal("1500.00"))
         self.assertEqual(Decimal(row["q3_fee"]), Decimal("1500.00"))
-        self.assertEqual(Decimal(row["q4_fee"]), Decimal("0.00"))
+        self.assertEqual(Decimal(row["q4_fee"]), Decimal("1500.00"))
         self.assertEqual(Decimal(row["fees_due"]), Decimal("3000.00"))
-        # Remaining overdue quarters: Q2 (500) + Q3 (100) = 600 (Q1's 500 paid penalty must not wipe out Q2/Q3)
-        self.assertEqual(Decimal(row["late_penalty"]), Decimal("600.00"))
+        # Remaining overdue quarters in 2026-2027: Q2 (100) + Q3 (100) = 200
+        self.assertEqual(Decimal(row["late_penalty"]), Decimal("200.00"))
         self.assertEqual(Decimal(row["late_penalty"]), bd["total_penalty"])
         self.assertEqual(
             Decimal(passbook_resp.data["summary"]["net_outstanding_due"]),
@@ -388,10 +388,10 @@ class QuarterFeeDeductionPriorityTests(TestCase):
         self.assertEqual(pen_map, {"Q1": Decimal("200.00"), "Q2": Decimal("300.00")})
 
     def test_after_payment_dues_and_penalties_maintain_properly(self):
-        # On Dec 12, 2026: Q1 (500 pen + 2000 fee), Q2 (500 pen + 2500 fee), Q3 (100 pen + 3000 fee)
+        # On Dec 12, 2026 (< Apr 1, 2027): flat ₹100 penalty per overdue quarter -> Q1 (100 pen + 2000 fee = 2100)
         record_offline_direct_payment(
             student_id=self.student.id,
-            amount=Decimal("2500.00"),
+            amount=Decimal("2100.00"),
             quarter="OTHER",
             academic_year="2026-2027",
             payment_date=date(2026, 12, 12),
@@ -402,14 +402,14 @@ class QuarterFeeDeductionPriorityTests(TestCase):
             self.student.id, academic_year="2026-2027", as_of_date=date(2026, 12, 12)
         )
         q_map = {q["quarter"]: q for q in bd["quarters"]}
-        # 2500 -> Q1 fee 2000 + Q1 penalty 500 -> Q1 is PAID (0 due, 0 pen); Q2 = 2500 due / 500 pen; Q3 = 3000 due / 100 pen
+        # 2100 -> Q1 fee 2000 + Q1 penalty 100 -> Q1 is PAID; Q2 = 2500 due / 100 pen; Q3 = 3000 due / 100 pen
         self.assertEqual(q_map["Q1"]["due"], Decimal("0.00"))
         self.assertEqual(q_map["Q1"]["penalty"], Decimal("0.00"))
         self.assertEqual(q_map["Q2"]["due"], Decimal("2500.00"))
-        self.assertEqual(q_map["Q2"]["penalty"], Decimal("500.00"))
+        self.assertEqual(q_map["Q2"]["penalty"], Decimal("100.00"))
         self.assertEqual(q_map["Q3"]["due"], Decimal("3000.00"))
         self.assertEqual(q_map["Q3"]["penalty"], Decimal("100.00"))
-        self.assertEqual(bd["total_penalty"], Decimal("600.00"))
+        self.assertEqual(bd["total_penalty"], Decimal("200.00"))
 
     def test_editing_zero_and_nonzero_quarters_never_shifts_to_other_quarters(self):
         client = APIClient()
@@ -463,10 +463,10 @@ class QuarterFeeDeductionPriorityTests(TestCase):
             q4_fee=Decimal("0.00"),
             total_fee=Decimal("3000.00"),
         )
-        # Pay Q2 (1500 fee + 500 penalty = 2000) via OTHER
+        # Pay Q2 (1500 fee + 100 flat penalty in 2026-27 = 1600) via OTHER
         record_offline_direct_payment(
             student_id=st.id,
-            amount=Decimal("2000.00"),
+            amount=Decimal("1600.00"),
             quarter="OTHER",
             academic_year="2026-2027",
             payment_date=date(2026, 12, 12),
@@ -654,6 +654,7 @@ class ComplexSchoolFeeFlowTests(TestCase):
         self.assertEqual(act_resp.data["students_summary"][0]["id"], st1.id)
 
     def test_settling_q3_preserves_q2_carried_forward_penalty(self):
+        # Test automatic ₹500 carried-forward penalty rule in next session (2027-2028 on/after 1 Apr 2027)
         st = FeeStudent.objects.create(
             student_name="CARRY FORWARD TEST",
             whatsapp_number="919800000010",
@@ -664,17 +665,17 @@ class ComplexSchoolFeeFlowTests(TestCase):
             q4_fee=Decimal("0.00"),
             total_fee=Decimal("4500.00"),
         )
-        # Pay Q3 specifically (1500 Q3 fee + 100 Q3 penalty = 1600) on Dec 12, 2026
+        # Pay Q3 specifically (1500 Q3 fee + 100 Q3 penalty = 1600) on Dec 12, 2027
         record_offline_direct_payment(
             student_id=st.id,
             amount=Decimal("1600.00"),
             quarter="Q3",
-            academic_year="2026-2027",
-            payment_date=date(2026, 12, 12),
+            academic_year="2027-2028",
+            payment_date=date(2027, 12, 12),
             payment_mode="CASH",
         )
         bd = get_student_quarterly_fee_breakdown(
-            st.id, academic_year="2026-2027", as_of_date=date(2026, 12, 12)
+            st.id, academic_year="2027-2028", as_of_date=date(2027, 12, 12)
         )
         q_map = {q["quarter"]: q for q in bd["quarters"]}
         self.assertEqual(q_map["Q3"]["due"], Decimal("0.00"))
@@ -1645,3 +1646,149 @@ class COACalculationConsistencyTests(TestCase):
             Decimal(restored_det.data["receivable_summary"]["net_balance"]),
             Decimal(self._get_coa_map()["1100"]["net_balance"]),
         )
+
+
+class ExcelAppliedAccountingAndQ4PassbookTests(TestCase):
+    def setUp(self):
+        self.client = APIClient()
+        ensure_default_accounts()
+
+    def test_excel_applied_div4_discounts_zero_quarters_q4_display_and_jan1_passbook_billing(self):
+        import io
+        import openpyxl
+        from django.utils import timezone
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        wb = openpyxl.Workbook()
+        ws = wb.active
+        ws.append(["FEES SUMMARY QUARTERWISE TILL 22-12-2026"])
+        ws.append([None])
+        ws.append(["Reg I.d", "Student Name", "Class", "Applied", "Received", "Discounts", "Q1", "Q2", "Q3", "Q4", "Balance", "Mobile"])
+        # 1) Standard student: Applied=28000, Paid Q1..Q3 (0), Q4=7000 pending, blank Mobile
+        ws.append(["SR 1669", "ADVIK BHATEJA", "B PLAYWAY A", 28000, 21000, None, "0", "0", "0", "7000", 7000, ""])
+        # 2) 10% Annual Discount student: Discounts=2800 -> All 4 quarters paid without late fee
+        ws.append(["SR 1548", "DARSH AGARWAL", "B PLAYWAY A", 28000, 25200, 2800, "0", "0", "0", "0", "0", "9897000001"])
+        # 3) 100% HW Concession student: Applied=30400, Received=0, Discounts=30400 -> Paid without late fee
+        ws.append(["SR 021 H.W", "AADHYA AGRAWAL", "6th A (GLIIMPSE)", 30400, 0, 30400, "0", "0", "0", "0", "0", ""])
+        # 4) Partial discount + Q4 due (ATHARV YADAV pattern): Applied=22000, Rec=14000, Disc=1000, Q=(0,0,0,7000)
+        ws.append(["SR 1798", "ATHARV YADAV", "B PLAYWAY A", 22000, 14000, 1000, "0", "0", "0", "7000", 7000, ""])
+        # 5) Q3 overdue partial (VRINDA BASLAS pattern): Applied=28000, Rec=20900, Disc=0, Q=(0,0,100,7000)
+        ws.append(["SR 1363", "VRINDA BASLAS", "B-UKG C (OPAL)", 28000, 20900, None, "0", "0", "100", "7000", 7100, "9568310333"])
+        # 6) Q2+Q3+Q4 overdue (RADHVI GUPTA pattern): Applied=28000, Rec=7000, Disc=0, Q=(0,7000,7000,7000)
+        ws.append(["SR 1574", "RADHVI GUPTA", "B PLAYWAY A", 28000, 7000, None, "0", "7000", "7000", "7000", 21000, ""])
+        # 7) Mismatched sheet row (AVIRAL YADAV pattern): Applied=28000, Rec=21000, Q=(0,0,0,0) -> bills Applied/4=7000/q, Q4=7000 due
+        ws.append(["SR 1642", "AVIRAL YADAV", "B-UKG C (OPAL)", 28000, 21000, None, "0", "0", "0", "0", 7000, ""])
+        # Summary footer row must be ignored cleanly
+        ws.append(["Totals", None, None, 192400, 109100, 34200, None, None, None, None, 49100, None])
+
+        buf = io.BytesIO()
+        wb.save(buf)
+        buf.seek(0)
+        upload = SimpleUploadedFile(
+            "due_list.xlsx",
+            buf.read(),
+            content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        )
+
+        resp = self.client.post(
+            "/api/fees/management/students/import/",
+            {"file": upload, "academic_year": "2026-2027"},
+            format="multipart",
+        )
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.data["created_count"], 7)
+        self.assertEqual(FeeStudent.objects.count(), 7)
+
+        advik = FeeStudent.objects.get(admission_number="SR 1669")
+        darsh = FeeStudent.objects.get(admission_number="SR 1548")
+        hw = FeeStudent.objects.get(admission_number="SR 021 H.W")
+        atharv = FeeStudent.objects.get(admission_number="SR 1798")
+        vrinda = FeeStudent.objects.get(admission_number="SR 1363")
+        radhvi = FeeStudent.objects.get(admission_number="SR 1574")
+        aviral = FeeStudent.objects.get(admission_number="SR 1642")
+
+        # Today (Dec 23, 2026): Fee Students shows Q4 due on Advik/Atharv/Vrinda/Radhvi/Aviral & 0 on Darsh/HW
+        with patch("django.utils.timezone.now") as mock_now:
+            mock_now.return_value = timezone.datetime(2026, 12, 23, 12, 0, tzinfo=timezone.get_current_timezone())
+            roster = self.client.get("/api/fees/management/students?academic_year=2026-2027")
+            self.assertEqual(roster.status_code, 200)
+            by_id = {r["id"]: r for r in roster.data["students"]}
+
+            self.assertEqual(Decimal(by_id[advik.id]["q3_fee"]), Decimal("0.00"))
+            self.assertEqual(Decimal(by_id[advik.id]["q4_fee"]), Decimal("7000.00"))
+            self.assertEqual(Decimal(by_id[advik.id]["late_penalty"]), Decimal("0.00"))
+            self.assertEqual(Decimal(by_id[advik.id]["fees_due"]), Decimal("0.00"))
+
+            self.assertEqual(Decimal(by_id[darsh.id]["q4_fee"]), Decimal("0.00"))
+            self.assertEqual(Decimal(by_id[darsh.id]["late_penalty"]), Decimal("0.00"))
+            self.assertEqual(Decimal(by_id[hw.id]["q4_fee"]), Decimal("0.00"))
+            self.assertEqual(Decimal(by_id[hw.id]["late_penalty"]), Decimal("0.00"))
+
+            self.assertEqual(Decimal(by_id[atharv.id]["q3_fee"]), Decimal("0.00"))
+            self.assertEqual(Decimal(by_id[atharv.id]["q4_fee"]), Decimal("7000.00"))
+            self.assertEqual(Decimal(by_id[atharv.id]["late_penalty"]), Decimal("0.00"))
+
+            self.assertEqual(Decimal(by_id[aviral.id]["q3_fee"]), Decimal("0.00"))
+            self.assertEqual(Decimal(by_id[aviral.id]["q4_fee"]), Decimal("7000.00"))
+            self.assertEqual(Decimal(by_id[aviral.id]["late_penalty"]), Decimal("0.00"))
+
+            self.assertEqual(Decimal(by_id[vrinda.id]["q3_fee"]), Decimal("100.00"))
+            self.assertEqual(Decimal(by_id[vrinda.id]["q4_fee"]), Decimal("7000.00"))
+            self.assertEqual(Decimal(by_id[vrinda.id]["late_penalty"]), Decimal("100.00"))
+
+            self.assertEqual(Decimal(by_id[radhvi.id]["q2_fee"]), Decimal("7000.00"))
+            self.assertEqual(Decimal(by_id[radhvi.id]["q3_fee"]), Decimal("7000.00"))
+            self.assertEqual(Decimal(by_id[radhvi.id]["q4_fee"]), Decimal("7000.00"))
+            # Transition year (< Apr 1, 2027) -> ₹100/overdue quarter (Q2=100 + Q3=100 = 200)
+            self.assertEqual(Decimal(by_id[radhvi.id]["late_penalty"]), Decimal("200.00"))
+
+            # Passbook BEFORE Jan 1: Advik must NOT have Q4 BILLING entry yet; Darsh HAS all 4 settled at 0.00 balance
+            pb_advik_dec = self.client.get(f"/api/fees/operator/student-passbook/{advik.id}/?academic_year=2026-2027")
+            self.assertFalse(any(e["quarter"] == "Q4" and e["type"] == "BILLING" for e in pb_advik_dec.data["passbook_entries"]))
+            self.assertEqual(Decimal(pb_advik_dec.data["summary"]["total_billed"]), Decimal("21000.00"))
+
+            pb_darsh_dec = self.client.get(f"/api/fees/operator/student-passbook/{darsh.id}/?academic_year=2026-2027")
+            self.assertTrue(any(e["quarter"] == "Q4" and e["type"] == "BILLING" for e in pb_darsh_dec.data["passbook_entries"]))
+            self.assertEqual(Decimal(pb_darsh_dec.data["passbook_entries"][-1]["running_balance"]), Decimal("0.00"))
+
+            # Today's Cash Drawer (1010) must be completely unaffected (₹0)
+            drawer_dec = self.client.get("/api/fees/cash-drawer/summary/?academic_year=2026-2027&date=2026-12-23")
+            self.assertEqual(drawer_dec.status_code, 200)
+            self.assertEqual(Decimal(drawer_dec.data["system_cash_collected"]), Decimal("0.00"))
+
+        # Passbook ON Jan 1, 2027: Advik Q4 BILLING activates cleanly
+        with patch("django.utils.timezone.now") as mock_jan:
+            mock_jan.return_value = timezone.datetime(2027, 1, 1, 10, 0, tzinfo=timezone.get_current_timezone())
+            pb_advik_jan = self.client.get(f"/api/fees/operator/student-passbook/{advik.id}/?academic_year=2026-2027")
+            q4_bills = [e for e in pb_advik_jan.data["passbook_entries"] if e["quarter"] == "Q4" and e["type"] == "BILLING"]
+            self.assertEqual(len(q4_bills), 1)
+            self.assertEqual(q4_bills[0]["date"], "01-Jan-2027")
+            self.assertEqual(Decimal(q4_bills[0]["debit"]), Decimal("7000.00"))
+            self.assertEqual(Decimal(pb_advik_jan.data["summary"]["net_outstanding_due"]), Decimal("7000.00"))
+
+        # COA verification: 4010 == sum Applied (192400), 1020 == sum Received (109100), 4090 == sum Discounts (34200), 1100 == Applied - Received - Discounts (49100)
+        coa_resp = self.client.get("/api/fees/management/accounts/?academic_year=2026-2027&standard_only=true")
+        coa_map = {a["code"]: a for a in coa_resp.data}
+        self.assertEqual(Decimal(coa_map["4010"]["net_balance"]), Decimal("192400.00"))
+        self.assertEqual(Decimal(coa_map["1020"]["net_balance"]), Decimal("109100.00"))
+        self.assertEqual(Decimal(coa_map["4090"]["net_balance"]), Decimal("34200.00"))
+        self.assertEqual(Decimal(coa_map["1100"]["net_balance"]), Decimal("49100.00"))
+
+        # UI Edit test: Add mobile number to blank-mobile student (Advik) and clear mobile cleanly
+        ed_resp = self.client.patch(
+            f"/api/fees/management/students/{advik.id}/",
+            {"whatsapp_number": "9876543210", "student_name": "ADVIK BHATEJA EDITED", "academic_year": "2026-2027"},
+            format="json",
+        )
+        self.assertEqual(ed_resp.status_code, 200)
+        advik.refresh_from_db()
+        self.assertEqual(advik.whatsapp_number, "919876543210")
+        self.assertEqual(advik.student_name, "ADVIK BHATEJA EDITED")
+
+        ed_blank = self.client.patch(
+            f"/api/fees/management/students/{advik.id}/",
+            {"whatsapp_number": "", "academic_year": "2026-2027"},
+            format="json",
+        )
+        self.assertEqual(ed_blank.status_code, 200)
+        advik.refresh_from_db()
+        self.assertEqual(advik.whatsapp_number, "")

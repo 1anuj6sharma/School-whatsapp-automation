@@ -1,5 +1,6 @@
 from django.db import models
 from django.utils import timezone
+from decimal import Decimal
 import uuid
 
 # ─── 1. ISOLATED FEE CLASSES ──────────────────────────────────────────────────
@@ -35,7 +36,7 @@ class FeeStudent(models.Model):
     """
     student_name = models.CharField(max_length=200, db_index=True)
     parent_name = models.CharField(max_length=200, blank=True, default="")
-    whatsapp_number = models.CharField(max_length=30, db_index=True)
+    whatsapp_number = models.CharField(max_length=30, db_index=True, blank=True, default="")
     fee_class = models.ForeignKey(
         FeeClass, on_delete=models.SET_NULL, null=True, blank=True,
         related_name="students", db_column="class_id"
@@ -43,6 +44,14 @@ class FeeStudent(models.Model):
     fees_due = models.DecimalField(
         max_digits=10, decimal_places=2, default=0.00,
         help_text="Double-entry ledger calculated balance for this student"
+    )
+    applied_fee = models.DecimalField(
+        max_digits=10, decimal_places=2, null=True, blank=True,
+        help_text="Annual applied tuition fee from slab/import sheet"
+    )
+    discount_amount = models.DecimalField(
+        max_digits=10, decimal_places=2, default=Decimal("0.00"),
+        help_text="Total fee concession / discount applied"
     )
     q1_fee = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)
     q2_fee = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)

@@ -3048,7 +3048,7 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
           {/* Header (full width, centred) */}
           <div className="text-center pb-2" style={{ pageBreakInside: 'avoid', breakInside: 'avoid' }}>
             <div className="text-base font-black uppercase tracking-wide text-black pb-1 border-b border-slate-400">
-              WORLD WONDER ENGLISH SCHOOL
+              Wonder World School, Firozabad
             </div>
             <div className="text-[9px] font-bold uppercase tracking-wider text-slate-600 mt-1">
               OFFICIAL FEE RECEIPT (OTP VERIFIED)
@@ -3187,7 +3187,7 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
         >
           <div className="flex items-start justify-between border-b border-slate-400 pb-2 mb-2">
             <div>
-              <h2 className="text-sm font-black uppercase">World Wonder English School — Student Fee Passbook</h2>
+              <h2 className="text-sm font-black uppercase">Wonder World School, Firozabad — Student Fee Passbook</h2>
               <p className="text-[10px] text-slate-700 mt-0.5">
                 Student: <strong>{passbookData.student.student_name}</strong> ({passbookData.student.class_name}) &bull; Parent: {passbookData.student.parent_name} &bull; Academic Year: {passbookData.summary.academic_year}
               </p>

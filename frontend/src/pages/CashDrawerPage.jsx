@@ -996,7 +996,7 @@ export function CashDrawerPage({ showToast }) {
             <div className="p-6 overflow-y-auto space-y-4 text-slate-900 font-sans">
               {/* Slip Header */}
               <div className="text-center pb-3 border-b border-dashed border-slate-300">
-                <h2 className="text-base font-black uppercase tracking-wide">World Wonder English School</h2>
+                <h2 className="text-base font-black uppercase tracking-wide">Wonder World School, Firozabad</h2>
                 <p className="text-xs text-slate-500 mt-0.5">Fee Counter Cash Drawer Closing Slip</p>
                 <p className="text-xs font-bold font-mono mt-1 text-slate-800">
                   Date: {summaryData.date_display} ({summaryData.academic_year})
@@ -1104,7 +1104,7 @@ export function CashDrawerPage({ showToast }) {
           {/* Part 1: School & Closing Slip Header */}
           <div className="text-center pb-1.5 border-b border-slate-300">
             <div className="text-[11px] font-black uppercase tracking-wide leading-tight">
-              World Wonder English School
+              Wonder World School, Firozabad
             </div>
             <div className="text-[8px] font-bold uppercase tracking-wider text-slate-500">
               Day-End Cash Drawer Closing Slip

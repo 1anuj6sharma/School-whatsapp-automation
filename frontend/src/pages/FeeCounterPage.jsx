@@ -2019,7 +2019,7 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
               >
                 <option value="TILL_NOW">Till Now Due (Commenced to Date) &bull; Default</option>
                 <option value="ANNUAL">
-                  {isTransitionYear ? 'Annual Fee (2026-27 Remaining: Q3 & Q4)' : 'Annual Fee (Full Year: All 4 Quarters)'}
+                  Full Year Due (All Quarters Q1–Q4)
                 </option>
                 {isTransitionYear ? (
                   <>

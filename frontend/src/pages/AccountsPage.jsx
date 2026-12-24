@@ -94,14 +94,16 @@ export const AccountsPage = ({ showToast, initialSubTab = 'COA', standaloneMode 
   const studentsPageSize = 20;
 
   // Fetch Accounts (SWR: silent background refresh if cache exists)
-  const loadAccounts = async () => {
+  const loadAccounts = async (onlyStandard = showOnlyStandard) => {
     try {
       if (!coaMemoryCache.accounts || coaMemoryCache.accounts.length === 0) {
         setLoading(true);
       } else {
         setIsRefreshing(true);
       }
-      const res = await api.getFeeAccounts({ academic_year: academicYear });
+      const params = { academic_year: academicYear };
+      if (onlyStandard) params.standard_only = true;
+      const res = await api.getFeeAccounts(params);
       const rawAccounts = Array.isArray(res) ? res : (res?.results || []);
 
       coaMemoryCache.accounts = rawAccounts;
@@ -159,18 +161,21 @@ export const AccountsPage = ({ showToast, initialSubTab = 'COA', standaloneMode 
   };
 
   useEffect(() => {
-    loadAccounts();
-    loadJournalEntries();
-    loadFeeStudents();
-    loadFeeClasses(true);
-  }, [academicYear]);
+    if (activeSubTab === 'COA' || !standaloneMode) {
+      loadAccounts(showOnlyStandard);
+    }
+  }, [academicYear, showOnlyStandard]);
 
-  // Always refresh classes when opening Classes tab or standalone mode
+  // Lazy-load heavy sub-tabs only when opened
   useEffect(() => {
-    if (activeSubTab === 'CLASSES' || standaloneMode === 'fee-classes') {
+    if (activeSubTab === 'JOURNAL') {
+      loadJournalEntries();
+    } else if (activeSubTab === 'STUDENTS') {
+      loadFeeStudents();
+    } else if (activeSubTab === 'CLASSES' || standaloneMode === 'fee-classes') {
       loadFeeClasses(true);
     }
-  }, [activeSubTab, standaloneMode]);
+  }, [activeSubTab, standaloneMode, academicYear]);
 
   // Reset pagination on filter change
   useEffect(() => {

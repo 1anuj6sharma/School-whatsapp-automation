@@ -53,7 +53,10 @@ class FeeSlabSerializer(serializers.ModelSerializer):
         ]
 
     def get_student_count(self, obj):
-        class_ids = obj.classes.values_list("id", flat=True)
+        prefetched = list(obj.classes.all())
+        if prefetched and all(hasattr(c, "student_count_annotated") for c in prefetched):
+            return sum(c.student_count_annotated for c in prefetched)
+        class_ids = [c.id for c in prefetched]
         return FeeStudent.objects.filter(fee_class_id__in=class_ids).count()
 
     def to_representation(self, instance):

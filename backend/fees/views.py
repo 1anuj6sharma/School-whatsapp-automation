@@ -8,7 +8,7 @@ from rest_framework.response import Response
 from rest_framework import status
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
-from django.db.models import Sum, Count, Q
+from django.db.models import Sum, Count, Q, Prefetch
 from django.db import transaction
 from decimal import Decimal
 
@@ -159,20 +159,41 @@ class ManagementFeeStudentsView(APIView):
         class_id = request.query_params.get("class_id")
         search = request.query_params.get("search")
         academic_year = request.query_params.get("academic_year", "2026-2027")
+        page_param = request.query_params.get("page")
+        page_size_param = request.query_params.get("page_size")
 
-        qs = FeeStudent.objects.select_related("fee_class").order_by("student_name")
+        qs = FeeStudent.objects.select_related("fee_class").order_by("student_name", "id")
         if class_id:
             qs = qs.filter(fee_class_id=class_id)
         if search:
             s_term = search.strip()
-            qs = qs.filter(
+            q_filter = (
                 Q(student_name__icontains=s_term) |
                 Q(parent_name__icontains=s_term) |
                 Q(whatsapp_number__icontains=s_term) |
-                Q(admission_number__icontains=s_term)
+                Q(admission_number__icontains=s_term) |
+                Q(fee_class__name__icontains=s_term)
             )
+            cleaned_id = s_term.replace("1100-", "").strip()
+            if cleaned_id.isdigit():
+                q_filter = q_filter | Q(id=int(cleaned_id))
+            qs = qs.filter(q_filter)
 
-        students = list(qs)
+        if page_param and str(page_param).lower() != "all":
+            import math
+            total_count = qs.count()
+            p = max(1, int(page_param))
+            ps = max(1, min(200, int(page_size_param or 25)))
+            total_pages = max(1, math.ceil(total_count / ps))
+            if p > total_pages:
+                p = total_pages
+            students = list(qs[(p - 1) * ps : p * ps])
+        else:
+            students = list(qs)
+            total_count = len(students)
+            p = None
+            ps = None
+            total_pages = None
         slabs = FeeSlab.objects.filter(academic_year=academic_year, is_active=True).prefetch_related("classes")
         class_to_slab = {}
         for s in slabs:
@@ -272,7 +293,7 @@ class ManagementFeeStudentsView(APIView):
             q_default_billed = {}
             for cfg in quarters_cfg:
                 q_code = cfg["quarter"]
-                is_commenced = (check_date >= cfg["start_date"])
+                is_commenced = True
                 exp_q = st_q_map.get(q_code)
                 dr_q = tuition_billed_map.get(st.id, {}).get(q_code)
                 if is_transition_year and q_code in ("Q1", "Q2"):
@@ -281,8 +302,6 @@ class ManagementFeeStudentsView(APIView):
                     q_default_billed[q_code] = dr_q if dr_q is not None else q_slab
                 if exp_q is not None:
                     q_billed[q_code] = exp_q
-                elif not is_commenced:
-                    q_billed[q_code] = Decimal("0.00")
                 else:
                     q_billed[q_code] = q_default_billed[q_code]
 
@@ -304,7 +323,6 @@ class ManagementFeeStudentsView(APIView):
             overdue_q_codes = []
             for cfg in quarters_cfg:
                 q_code = cfg["quarter"]
-                is_commenced = (check_date >= cfg["start_date"])
                 b_amt = q_billed[q_code]
                 paid_q = alloc_tag[q_code]
                 if paid_q < b_amt and unalloc > 0:
@@ -314,13 +332,10 @@ class ManagementFeeStudentsView(APIView):
                 due_q = max(Decimal("0.00"), b_amt - paid_q)
                 q_due[q_code] = due_q
                 q_paid[q_code] = paid_q
-                # Show Q4 due on Fee Students when student has Q4 fees pending,
-                # while keeping fees_due / Passbook Q4 billing strictly on Jan 1.
-                q_due_display[q_code] = due_q if (is_commenced or q_code == "Q4") else Decimal("0.00")
+                q_due_display[q_code] = due_q
                 total_base_due += due_q
-                if is_commenced:
-                    due_till_now += due_q
-                if due_q > 0 and is_commenced and check_date > cfg["cutoff"]:
+                due_till_now += due_q
+                if due_q > 0 and check_date > cfg["cutoff"]:
                     overdue_q_codes.append(q_code)
 
             # Keep carry-forward penalties after a later overdue quarter has
@@ -404,10 +419,15 @@ class ManagementFeeStudentsView(APIView):
                 "created_at": st.created_at.strftime("%d-%b-%Y"),
             })
 
-        return Response({
-            "total_count": len(results),
-            "students": results
-        })
+        payload = {
+            "total_count": total_count,
+            "students": results,
+        }
+        if p is not None:
+            payload["page"] = p
+            payload["page_size"] = ps
+            payload["total_pages"] = total_pages
+        return Response(payload)
 
     def post(self, request):
         name = request.data.get("student_name", "").strip()
@@ -1856,7 +1876,9 @@ class ManagementFeeSlabListCreateView(APIView):
     """
     def get(self, request):
         academic_year = request.query_params.get("academic_year", "2026-2027")
-        slabs = FeeSlab.objects.filter(academic_year=academic_year).prefetch_related("classes")
+        slabs = FeeSlab.objects.filter(academic_year=academic_year).prefetch_related(
+            Prefetch("classes", queryset=FeeClass.objects.annotate(student_count_annotated=Count("students")))
+        )
         serializer = FeeSlabSerializer(slabs, many=True)
         return Response(serializer.data)
 
@@ -1997,9 +2019,14 @@ class ManagementJournalEntriesListView(APIView):
         academic_year = request.query_params.get("academic_year", "2026-2027")
         ref_type = request.query_params.get("reference_type")
         student_id = request.query_params.get("student_id")
+        search = request.query_params.get("search", "").strip()
+        page_param = request.query_params.get("page")
+        page_size_param = request.query_params.get("page_size")
 
         coa_state = CoaState.objects.filter(academic_year=academic_year).first()
         if coa_state and coa_state.is_cleared:
+            if page_param and str(page_param).lower() != "all":
+                return Response({"count": 0, "page": 1, "page_size": int(page_size_param or 25), "total_pages": 1, "results": []})
             return Response([])
 
         qs = JournalEntry.objects.filter(academic_year=academic_year).prefetch_related("items", "items__account", "items__student")
@@ -2009,6 +2036,31 @@ class ManagementJournalEntriesListView(APIView):
             qs = qs.filter(reference_type=ref_type)
         if student_id:
             qs = qs.filter(items__student_id=student_id).distinct()
+        if search:
+            qs = qs.filter(
+                Q(entry_number__icontains=search) |
+                Q(narration__icontains=search) |
+                Q(receipt_number__icontains=search) |
+                Q(items__student__student_name__icontains=search)
+            ).distinct()
+
+        if page_param and str(page_param).lower() != "all":
+            import math
+            total_count = qs.count()
+            p = max(1, int(page_param))
+            ps = max(1, min(200, int(page_size_param or 25)))
+            total_pages = max(1, math.ceil(total_count / ps))
+            if p > total_pages:
+                p = total_pages
+            entries = list(qs[(p - 1) * ps : p * ps])
+            serializer = JournalEntrySerializer(entries, many=True)
+            return Response({
+                "count": total_count,
+                "page": p,
+                "page_size": ps,
+                "total_pages": total_pages,
+                "results": serializer.data,
+            })
 
         serializer = JournalEntrySerializer(qs[:150], many=True)
         return Response(serializer.data)

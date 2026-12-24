@@ -52,8 +52,8 @@ class FeeStudentsEditAndDisplayTests(TestCase):
         self.assertEqual(Decimal(row["q1_fee"]), Decimal("1500.00"))
         self.assertEqual(Decimal(row["q4_fee"]), Decimal("2200.00"))
         self.assertEqual(Decimal(row["q4_billed"]), Decimal("2200.00"))
-        # Future Q4 must not be included in current dues (Q1+Q2+Q3 = 4500)
-        self.assertEqual(Decimal(row["fees_due"]), Decimal("4500.00"))
+        # Q4 is billed together with all quarters (Q1..Q3 4500 + Q4 2200 = 6700)
+        self.assertEqual(Decimal(row["fees_due"]), Decimal("6700.00"))
 
     def test_paid_quarter_shows_zero_and_penalties_match_without_double_counting(self):
         # In 2026-2027 transition year (< Apr 1, 2027), flat ₹100 penalty per overdue quarter: Q1 penalty (100) + Q1 fee (1500) = 1600
@@ -77,12 +77,12 @@ class FeeStudentsEditAndDisplayTests(TestCase):
             )
 
         row = next(r for r in roster_resp.data["students"] if r["id"] == self.student.id)
-        # Q1 is fully paid -> 0.00; Q2 & Q3 remain 1500.00 each; Q4 shows 1500.00 on Fee Students
+        # Q1 is fully paid -> 0.00; Q2, Q3, Q4 remain 1500.00 each (4500.00 total)
         self.assertEqual(Decimal(row["q1_fee"]), Decimal("0.00"))
         self.assertEqual(Decimal(row["q2_fee"]), Decimal("1500.00"))
         self.assertEqual(Decimal(row["q3_fee"]), Decimal("1500.00"))
         self.assertEqual(Decimal(row["q4_fee"]), Decimal("1500.00"))
-        self.assertEqual(Decimal(row["fees_due"]), Decimal("3000.00"))
+        self.assertEqual(Decimal(row["fees_due"]), Decimal("4500.00"))
         # Remaining overdue quarters in 2026-2027: Q2 (100) + Q3 (100) = 200
         self.assertEqual(Decimal(row["late_penalty"]), Decimal("200.00"))
         self.assertEqual(Decimal(row["late_penalty"]), bd["total_penalty"])
@@ -698,7 +698,8 @@ class ComplexSchoolFeeFlowTests(TestCase):
         bd_dec = get_student_quarterly_fee_breakdown(
             st.id, academic_year="2026-2027", as_of_date=date(2026, 12, 12)
         )
-        self.assertEqual(bd_dec["due_till_now"], Decimal("4500.00"))
+        # Q4 is billed together with all quarters (Q2 1500 + Q3 3000 + Q4 2200 = 6700)
+        self.assertEqual(bd_dec["due_till_now"], Decimal("6700.00"))
 
         bd_jan = get_student_quarterly_fee_breakdown(
             st.id, academic_year="2026-2027", as_of_date=date(2027, 1, 1)
@@ -788,12 +789,12 @@ class ComplexSchoolFeeFlowTests(TestCase):
         # 2. Running quarter (Q3): Billed matches slab fee (2500)
         self.assertEqual(Decimal(q_map_slab["Q3"]["billed"]), Decimal("2500.00"))
         self.assertEqual(Decimal(q_map_slab["Q3"]["due"]), Decimal("2500.00"))
-        # 1. Future quarter (Q4 before Jan 1): Billed 0, Due 0, Penalty 0, NOT_STARTED, excluded from totals
-        self.assertEqual(Decimal(q_map_slab["Q4"]["billed"]), Decimal("0.00"))
-        self.assertEqual(Decimal(q_map_slab["Q4"]["due"]), Decimal("0.00"))
+        # Q4 is billed together with all active quarters (DUE, 0 penalty before Feb 10 cutoff)
+        self.assertEqual(Decimal(q_map_slab["Q4"]["billed"]), Decimal("2500.00"))
+        self.assertEqual(Decimal(q_map_slab["Q4"]["due"]), Decimal("2500.00"))
         self.assertEqual(Decimal(q_map_slab["Q4"]["penalty"]), Decimal("0.00"))
-        self.assertEqual(q_map_slab["Q4"]["status"], "NOT_STARTED")
-        self.assertEqual(Decimal(resp_slab.data["total_ledger_due"]), Decimal("2500.00"))
+        self.assertEqual(q_map_slab["Q4"]["status"], "DUE")
+        self.assertEqual(Decimal(resp_slab.data["total_ledger_due"]), Decimal("5000.00"))
 
         # 4. Edit student's Q2 (past) and Q3 (running) + Q4 (future) via Fee Students PATCH
         patch_resp = self.client.patch(
@@ -818,12 +819,12 @@ class ComplexSchoolFeeFlowTests(TestCase):
         self.assertEqual(Decimal(q_map_ed["Q2"]["due"]), Decimal("1800.00"))
         self.assertEqual(Decimal(q_map_ed["Q3"]["billed"]), Decimal("2100.00"))
         self.assertEqual(Decimal(q_map_ed["Q3"]["due"]), Decimal("2100.00"))
-        # Future Q4 still Billed 0, Due 0, Penalty 0, NOT_STARTED even though q4_fee=3000 is saved
-        self.assertEqual(Decimal(q_map_ed["Q4"]["billed"]), Decimal("0.00"))
-        self.assertEqual(Decimal(q_map_ed["Q4"]["due"]), Decimal("0.00"))
+        # Q4 is billed together with Q2 & Q3 (due=3000, penalty=0 before Feb 10 cutoff)
+        self.assertEqual(Decimal(q_map_ed["Q4"]["billed"]), Decimal("3000.00"))
+        self.assertEqual(Decimal(q_map_ed["Q4"]["due"]), Decimal("3000.00"))
         self.assertEqual(Decimal(q_map_ed["Q4"]["penalty"]), Decimal("0.00"))
-        self.assertEqual(q_map_ed["Q4"]["status"], "NOT_STARTED")
-        self.assertEqual(Decimal(resp_edited.data["total_ledger_due"]), Decimal("3900.00"))
+        self.assertEqual(q_map_ed["Q4"]["status"], "DUE")
+        self.assertEqual(Decimal(resp_edited.data["total_ledger_due"]), Decimal("6900.00"))
 
         # 3. Past quarter in non-transition academic year (2025-2026) retains slab fee & due
         slab_25 = FeeSlab.objects.create(
@@ -1025,8 +1026,8 @@ class ComplexSchoolFeeFlowTests(TestCase):
             self.assertEqual(Decimal(sum_resp.data["quarter_base_due"]), Decimal("3600.00"))
             self.assertEqual(Decimal(sum_resp.data["total_payable_now"]), Decimal("3700.00"))
             q4_row = next(q for q in sum_resp.data["quarterly_breakdown"] if q["quarter"] == "Q4")
-            self.assertEqual(Decimal(q4_row["billed"]), Decimal("0.00"))
-            self.assertEqual(q4_row["status"], "NOT_STARTED")
+            self.assertEqual(Decimal(q4_row["billed"]), Decimal("1800.00"))
+            self.assertEqual(q4_row["status"], "DUE")
 
         # Pay 2500 via ANNUAL -> Q3 Tuition 1800 + Q3 Penalty 100 + Q4 Tuition 600
         with patch("api.services.whatsapp_service.whatsapp_service.send_template_message") as mock_wa:
@@ -1590,18 +1591,18 @@ class COACalculationConsistencyTests(TestCase):
         self.assertEqual(det_resp.status_code, 200)
         data = det_resp.data
 
-        # Tab 1 summary & student rows match COA 1100 (800 + 1800 = 2600.00)
+        # Tab 1 summary & student rows match COA 1100 (st1 Q4=2600 + st2 3400 + st3 4400 = 10400.00)
         summary = data["receivable_summary"]
-        self.assertEqual(Decimal(summary["net_balance"]), Decimal("2600.00"))
+        self.assertEqual(Decimal(summary["net_balance"]), Decimal("10400.00"))
         self.assertEqual(Decimal(summary["coa_receivable_1100"]), Decimal(coa["1100"]["net_balance"]))
-        self.assertEqual(summary["students_with_due_count"], 2)
+        self.assertEqual(summary["students_with_due_count"], 3)
 
         by_id = {row["student_id"]: row for row in data["receivable_students"]}
-        self.assertEqual(Decimal(by_id[self.st1.id]["balance_due"]), Decimal("0.00"))
-        self.assertTrue(by_id[self.st1.id]["is_paid"])
-        self.assertEqual(Decimal(by_id[self.st2.id]["balance_due"]), Decimal("800.00"))
+        self.assertEqual(Decimal(by_id[self.st1.id]["balance_due"]), Decimal("2600.00"))
+        self.assertFalse(by_id[self.st1.id]["is_paid"])
+        self.assertEqual(Decimal(by_id[self.st2.id]["balance_due"]), Decimal("3400.00"))
         self.assertEqual(Decimal(by_id[self.st2.id]["late_penalty"]), Decimal("100.00"))
-        self.assertEqual(Decimal(by_id[st3.id]["balance_due"]), Decimal("1800.00"))
+        self.assertEqual(Decimal(by_id[st3.id]["balance_due"]), Decimal("4400.00"))
         self.assertEqual(Decimal(by_id[st3.id]["q3_due"]), Decimal("1800.00"))
 
         row_sum = sum(Decimal(r["balance_due"]) for r in data["receivable_students"])
@@ -1716,7 +1717,7 @@ class ExcelAppliedAccountingAndQ4PassbookTests(TestCase):
             self.assertEqual(Decimal(by_id[advik.id]["q3_fee"]), Decimal("0.00"))
             self.assertEqual(Decimal(by_id[advik.id]["q4_fee"]), Decimal("7000.00"))
             self.assertEqual(Decimal(by_id[advik.id]["late_penalty"]), Decimal("0.00"))
-            self.assertEqual(Decimal(by_id[advik.id]["fees_due"]), Decimal("0.00"))
+            self.assertEqual(Decimal(by_id[advik.id]["fees_due"]), Decimal("7000.00"))
 
             self.assertEqual(Decimal(by_id[darsh.id]["q4_fee"]), Decimal("0.00"))
             self.assertEqual(Decimal(by_id[darsh.id]["late_penalty"]), Decimal("0.00"))
@@ -1741,10 +1742,11 @@ class ExcelAppliedAccountingAndQ4PassbookTests(TestCase):
             # Transition year (< Apr 1, 2027) -> ₹100/overdue quarter (Q2=100 + Q3=100 = 200)
             self.assertEqual(Decimal(by_id[radhvi.id]["late_penalty"]), Decimal("200.00"))
 
-            # Passbook BEFORE Jan 1: Advik must NOT have Q4 BILLING entry yet; Darsh HAS all 4 settled at 0.00 balance
+            # Passbook in Dec: Q4 is already billed together with Q1..Q3 so parents can pay Q3+Q4 together
             pb_advik_dec = self.client.get(f"/api/fees/operator/student-passbook/{advik.id}/?academic_year=2026-2027")
-            self.assertFalse(any(e["quarter"] == "Q4" and e["type"] == "BILLING" for e in pb_advik_dec.data["passbook_entries"]))
-            self.assertEqual(Decimal(pb_advik_dec.data["summary"]["total_billed"]), Decimal("21000.00"))
+            self.assertTrue(any(e["quarter"] == "Q4" and e["type"] == "BILLING" for e in pb_advik_dec.data["passbook_entries"]))
+            self.assertEqual(Decimal(pb_advik_dec.data["summary"]["total_billed"]), Decimal("28000.00"))
+            self.assertEqual(Decimal(pb_advik_dec.data["summary"]["net_outstanding_due"]), Decimal("7000.00"))
 
             pb_darsh_dec = self.client.get(f"/api/fees/operator/student-passbook/{darsh.id}/?academic_year=2026-2027")
             self.assertTrue(any(e["quarter"] == "Q4" and e["type"] == "BILLING" for e in pb_darsh_dec.data["passbook_entries"]))

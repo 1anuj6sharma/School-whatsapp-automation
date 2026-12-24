@@ -71,8 +71,11 @@ export function FeeManagementPage({
 
   // Fee Students State (Accounts Roster)
   const [feeStudents, setFeeStudents] = useState([]);
+  const [studentTotalCount, setStudentTotalCount] = useState(0);
+  const [studentTotalPages, setStudentTotalPages] = useState(1);
   const [loadingStudents, setLoadingStudents] = useState(true);
   const [studentSearch, setStudentSearch] = useState("");
+  const [debouncedStudentSearch, setDebouncedStudentSearch] = useState("");
   const [studentClassId, setStudentClassId] = useState("");
   const [studentPage, setStudentPage] = useState(1);
   const studentPageSize = 25;
@@ -118,14 +121,36 @@ export function FeeManagementPage({
   const [importResult, setImportResult] = useState(null);
   const [showImportIssues, setShowImportIssues] = useState(false);
 
-  const loadFeeStudents = async () => {
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedStudentSearch(studentSearch.trim());
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [studentSearch]);
+
+  const loadFeeStudents = async (
+    targetPage = studentPage,
+    targetSearch = debouncedStudentSearch,
+    targetClassId = studentClassId,
+  ) => {
     setLoadingStudents(true);
     try {
-      const res = await api.getFeeStudents({ academic_year: academicYear });
+      const params = {
+        academic_year: academicYear,
+        page: targetPage,
+        page_size: studentPageSize,
+      };
+      if (targetSearch) params.search = targetSearch;
+      if (targetClassId) params.class_id = targetClassId;
+      const res = await api.getFeeStudents(params);
       const list = Array.isArray(res)
         ? res
         : res?.students || res?.results || [];
       setFeeStudents(list);
+      setStudentTotalCount(res?.total_count ?? list.length);
+      setStudentTotalPages(
+        res?.total_pages ?? Math.max(1, Math.ceil((res?.total_count ?? list.length) / studentPageSize)),
+      );
     } catch (err) {
       console.error("Failed to load fee students:", err);
     } finally {
@@ -135,8 +160,13 @@ export function FeeManagementPage({
 
   useEffect(() => {
     loadData();
-    loadFeeStudents();
   }, [academicYear]);
+
+  useEffect(() => {
+    if (activeTab === "students" || standaloneMode) {
+      loadFeeStudents(studentPage, debouncedStudentSearch, studentClassId);
+    }
+  }, [academicYear, activeTab, standaloneMode, studentPage, debouncedStudentSearch, studentClassId]);
 
   const handleViewStudentPassbook = async (student) => {
     setSelectedStudentPassbook(student);
@@ -216,30 +246,8 @@ export function FeeManagementPage({
     }
   };
 
-  const filteredFeeStudents = feeStudents.filter((st) => {
-    if (studentClassId && String(st.class_id) !== String(studentClassId)) {
-      return false;
-    }
-    if (!studentSearch.trim()) return true;
-    const q = studentSearch.toLowerCase();
-    return (
-      st.student_name?.toLowerCase().includes(q) ||
-      st.parent_name?.toLowerCase().includes(q) ||
-      st.whatsapp_number?.includes(q) ||
-      st.admission_number?.toLowerCase().includes(q) ||
-      st.class_name?.toLowerCase().includes(q) ||
-      String(st.id).includes(q)
-    );
-  });
-
-  const studentTotalPages = Math.max(
-    1,
-    Math.ceil(filteredFeeStudents.length / studentPageSize),
-  );
-  const paginatedStudents = filteredFeeStudents.slice(
-    (studentPage - 1) * studentPageSize,
-    studentPage * studentPageSize,
-  );
+  const filteredFeeStudents = feeStudents;
+  const paginatedStudents = feeStudents;
 
   const currentPageStudentIds = paginatedStudents.map((s) => s.id);
   const allCurrentPageSelected =
@@ -1266,7 +1274,7 @@ export function FeeManagementPage({
               <span className="text-xs text-slate-500 font-semibold mr-1">
                 Found{" "}
                 <span className="font-bold text-slate-900">
-                  {filteredFeeStudents.length}
+                  {studentTotalCount}
                 </span>{" "}
                 students
               </span>
@@ -1497,7 +1505,7 @@ export function FeeManagementPage({
                 <div className="text-xs text-slate-500 font-medium">
                   Showing{" "}
                   <span className="font-bold text-slate-800">
-                    {filteredFeeStudents.length === 0
+                    {studentTotalCount === 0
                       ? 0
                       : (studentPage - 1) * studentPageSize + 1}
                   </span>{" "}
@@ -1505,12 +1513,12 @@ export function FeeManagementPage({
                   <span className="font-bold text-slate-800">
                     {Math.min(
                       studentPage * studentPageSize,
-                      filteredFeeStudents.length,
+                      studentTotalCount,
                     )}
                   </span>{" "}
                   of{" "}
                   <span className="font-bold text-slate-800">
-                    {filteredFeeStudents.length}
+                    {studentTotalCount}
                   </span>{" "}
                   students
                 </div>
@@ -2175,9 +2183,7 @@ export function FeeManagementPage({
                                   }
                                 >
                                   <td className="py-2 px-3 font-mono text-[10px] text-slate-600 whitespace-nowrap">
-                                    {entry.date
-                                      ? String(entry.date).substring(0, 10)
-                                      : "—"}
+                                    {entry.date || "—"}
                                   </td>
                                   <td className="py-2 px-3">
                                     <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-slate-100 text-slate-700">
@@ -2777,7 +2783,7 @@ export function FeeManagementPage({
                 </span>
                 <p className="text-[10px] text-slate-500">
                   Values match the remaining due shown in the student roster.
-                  Unstarted Q4 due is visible above and billed in Passbook starting Jan 1.
+                  All quarters (Q1–Q4) are billed together so Q4 can be collected anytime.
                 </p>
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
                   <div>

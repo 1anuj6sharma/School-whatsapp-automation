@@ -13,7 +13,7 @@ from decimal import Decimal
 from datetime import date
 from django.utils import timezone
 from django.db import transaction
-from django.db.models import Sum, Count
+from django.db.models import Sum, Count, Q
 from .models import (
     Account, JournalEntry, JournalItem, FeeSlab, FeePaymentSession,
     FeeStudent, FeeClass, ActivityFee, CashDrawerClosing, FeeReceiptCounter, CoaState
@@ -818,23 +818,18 @@ def _get_class_to_slab_fee_map(academic_year="2026-2027"):
     academic_year and falls back to the latest active slab per class if a
     new academic year has not cloned slabs yet.
     """
-    class_to_slab_fee = {}
-    fallback_slabs = (
-        FeeSlab.objects.filter(is_active=True)
-        .prefetch_related("classes")
+    rows = list(
+        FeeSlab.objects.filter(is_active=True, classes__id__isnull=False)
+        .values_list("classes__id", "academic_year", "quarterly_fee", "id")
         .order_by("academic_year", "id")
     )
-    for slab in fallback_slabs:
-        for cls in slab.classes.all():
-            class_to_slab_fee[cls.id] = slab.quarterly_fee
-
-    year_slabs = FeeSlab.objects.filter(
-        academic_year=academic_year, is_active=True
-    ).prefetch_related("classes")
-    for slab in year_slabs:
-        for cls in slab.classes.all():
-            class_to_slab_fee[cls.id] = slab.quarterly_fee
-
+    class_to_slab_fee = {}
+    for cls_id, yr, q_fee, _ in rows:
+        if yr != academic_year:
+            class_to_slab_fee[cls_id] = q_fee
+    for cls_id, yr, q_fee, _ in rows:
+        if yr == academic_year:
+            class_to_slab_fee[cls_id] = q_fee
     return class_to_slab_fee
 
 
@@ -890,9 +885,19 @@ def get_student_quarterly_fee_breakdown(student_id, academic_year="2026-2027", a
 
     for cfg in quarters_config:
         q = cfg["quarter"]
-        is_commenced = (check_date >= cfg["start_date"])
+        is_commenced = True
         explicit_q_fee = student_q_fees.get(q)
         if is_transition_year and q in ("Q1", "Q2") and explicit_q_fee is None:
+            pre_tagged_qs = JournalItem.objects.filter(
+                student_id=student_id,
+                account__code__startswith="1100",
+                journal_entry__academic_year=academic_year,
+                journal_entry__quarter=q,
+                journal_entry__reference_type__in=["CASH_RECEIPT", "BANK_RECEIPT", "ANNUAL_DISCOUNT"],
+            )
+            if baseline_at:
+                pre_tagged_qs = pre_tagged_qs.filter(journal_entry__created_at__gte=baseline_at)
+            pre_tagged_paid = pre_tagged_qs.aggregate(total_cr=Sum("credit"))["total_cr"] or Decimal("0.00")
             quarters_data.append({
                 "quarter": q,
                 "name": cfg["name"],
@@ -901,7 +906,7 @@ def get_student_quarterly_fee_breakdown(student_id, academic_year="2026-2027", a
                 "start_date": cfg["start_date"],
                 "is_commenced": is_commenced,
                 "billed": Decimal("0.00"),
-                "tagged_paid": Decimal("0.00"),
+                "tagged_paid": pre_tagged_paid,
                 "paid": Decimal("0.00"),
                 "due": Decimal("0.00"),
                 "is_overdue": False,
@@ -970,6 +975,8 @@ def get_student_quarterly_fee_breakdown(student_id, academic_year="2026-2027", a
     reserved_future_tagged = Decimal("0.00")
     for item in quarters_data:
         if item.get("status") == "PRE_PORTAL":
+            q = item["quarter"]
+            reserved_future_tagged += item.get("tagged_paid", Decimal("0.00")) + extra_tagged_fees.get(q, Decimal("0.00"))
             continue
         q = item["quarter"]
         billed = item["billed"]
@@ -991,6 +998,8 @@ def get_student_quarterly_fee_breakdown(student_id, academic_year="2026-2027", a
 
     for item in quarters_data:
         if item.get("status") == "PRE_PORTAL":
+            q = item["quarter"]
+            reserved_future_tagged += item.get("tagged_paid", Decimal("0.00")) + extra_tagged_fees.get(q, Decimal("0.00"))
             continue
         q = item["quarter"]
         billed = item["billed"]
@@ -1283,11 +1292,9 @@ def get_all_students_quarterly_defaulters(academic_year="2026-2027", class_id=No
                 })
                 continue
 
-            is_commenced = (check_date >= cfg["start_date"])
+            is_commenced = True
             if explicit_q_fee is not None:
                 billed_amt = explicit_q_fee
-            elif not is_commenced:
-                billed_amt = Decimal("0.00")
             else:
                 billed_amt = student_billed[st.id].get(q, None)
                 if billed_amt is None:
@@ -1663,9 +1670,7 @@ def sync_students_fees_due(academic_year="2026-2027"):
                     unallocated_pool -= extra
 
                 due_for_q = max(Decimal("0.00"), billed_amt - paid_for_q)
-                is_commenced = (check_date >= cfg["start_date"])
-                if is_commenced:
-                    st_due_till_now += due_for_q
+                st_due_till_now += due_for_q
 
             if st.fees_due != st_due_till_now:
                 st.fees_due = st_due_till_now
@@ -2725,51 +2730,28 @@ def get_cash_drawer_day_summary(date_val=None, academic_year="2026-2027"):
     prior_closed_total = prior_closed_aggs["total_closed"] or Decimal("0.00")
     prior_closings_count = prior_closed_aggs["total_days"] or 0
 
-    cumulative_cash_aggs = JournalItem.objects.filter(
-        account__code="1010",
+    # 2-4. Single conditional SQL aggregation for cumulative & today's cash/online/discounts
+    receipt_refs = ["CASH_RECEIPT", "BANK_RECEIPT", "ANNUAL_DISCOUNT"]
+    ji_aggs = JournalItem.objects.filter(
+        account__code__in=["1010", "1020", "4090"],
         journal_entry__date__lte=check_date,
         journal_entry__academic_year=academic_year,
-        journal_entry__reference_type__in=["CASH_RECEIPT", "BANK_RECEIPT", "ANNUAL_DISCOUNT"]
-    ).aggregate(total_cash=Sum("debit"))
-    cumulative_cash_total = cumulative_cash_aggs["total_cash"] or Decimal("0.00")
-
-    cumulative_online_aggs = JournalItem.objects.filter(
-        account__code="1020",
-        journal_entry__date__lte=check_date,
-        journal_entry__academic_year=academic_year,
-        journal_entry__reference_type__in=["CASH_RECEIPT", "BANK_RECEIPT", "ANNUAL_DISCOUNT"]
-    ).aggregate(total_online=Sum("debit"))
-    cumulative_online_total = cumulative_online_aggs["total_online"] or Decimal("0.00")
+    ).aggregate(
+        cum_cash=Sum("debit", filter=Q(account__code="1010", journal_entry__reference_type__in=receipt_refs)),
+        cum_online=Sum("debit", filter=Q(account__code="1020", journal_entry__reference_type__in=receipt_refs)),
+        today_cash=Sum("debit", filter=Q(account__code="1010", journal_entry__date=check_date, journal_entry__reference_type__in=receipt_refs)),
+        today_online=Sum("debit", filter=Q(account__code="1020", journal_entry__date=check_date, journal_entry__reference_type__in=receipt_refs)),
+        today_disc=Sum("debit", filter=Q(account__code="4090", journal_entry__date=check_date)),
+    )
+    cumulative_cash_total = ji_aggs["cum_cash"] or Decimal("0.00")
+    cumulative_online_total = ji_aggs["cum_online"] or Decimal("0.00")
+    system_cash = ji_aggs["today_cash"] or Decimal("0.00")
+    system_online = ji_aggs["today_online"] or Decimal("0.00")
+    total_discounts = ji_aggs["today_disc"] or Decimal("0.00")
 
     previous_closing_cash = prior_closing.physical_cash_counted if prior_closing else Decimal("0.00")
     previous_closing_date = prior_closing.date.strftime("%d-%b-%Y") if prior_closing else None
     opening_balance = Decimal("0.00")
-
-    # 2. System cash collected today (Account 1010 debits)
-    cash_aggs = JournalItem.objects.filter(
-        account__code="1010",
-        journal_entry__date=check_date,
-        journal_entry__academic_year=academic_year,
-        journal_entry__reference_type__in=["CASH_RECEIPT", "BANK_RECEIPT", "ANNUAL_DISCOUNT"]
-    ).aggregate(total_cash=Sum('debit'))
-    system_cash = cash_aggs['total_cash'] or Decimal("0.00")
-
-    # 3. System online/bank collected today (Account 1020 debits)
-    online_aggs = JournalItem.objects.filter(
-        account__code="1020",
-        journal_entry__date=check_date,
-        journal_entry__academic_year=academic_year,
-        journal_entry__reference_type__in=["CASH_RECEIPT", "BANK_RECEIPT", "ANNUAL_DISCOUNT"]
-    ).aggregate(total_online=Sum('debit'))
-    system_online = online_aggs['total_online'] or Decimal("0.00")
-
-    # 4. Total Concessions / Discounts granted today (Account 4090 debits)
-    discount_aggs = JournalItem.objects.filter(
-        account__code="4090",
-        journal_entry__date=check_date,
-        journal_entry__academic_year=academic_year
-    ).aggregate(total_disc=Sum('debit'))
-    total_discounts = discount_aggs['total_disc'] or Decimal("0.00")
 
     # 5. Verified payment receipts for the day
     sessions = list(

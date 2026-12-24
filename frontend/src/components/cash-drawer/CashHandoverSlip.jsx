@@ -68,7 +68,7 @@ export function CashHandoverSlip({
       {/* 1. Header */}
       <div className="text-center pb-2.5" style={{ pageBreakInside: 'avoid', breakInside: 'avoid' }}>
         <div className="text-base font-black uppercase tracking-wide text-black pb-1 border-b border-slate-400">
-          WORLD WONDER ENGLISH SCHOOL
+          Wonder World School, Firozabad
         </div>
         <div className="text-[10px] font-bold uppercase tracking-wider text-slate-700 mt-1">
           CASH HANDOVER SLIP

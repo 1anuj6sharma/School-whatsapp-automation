@@ -76,7 +76,7 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
 
   // Cash/Online Payment Form (Transition year starts Oct / Q3)
   const [cashAmount, setCashAmount] = useState('');
-  const [selectedQuarter, setSelectedQuarter] = useState('Q3');
+  const [selectedQuarter, setSelectedQuarter] = useState('OTHER');
   const [paymentMode, setPaymentMode] = useState('CASH');
   const [paymentNote, setPaymentNote] = useState('');
   const [waiveLatePenalty, setWaiveLatePenalty] = useState(false);
@@ -1695,73 +1695,59 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
                   )}
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-[11px] font-semibold text-slate-700 mb-1">Fee Category / Quarter:</label>
-                    <select
-                      value={selectedQuarter}
-                      onChange={(e) => {
-                        const newQ = e.target.value;
-                        setSelectedQuarter(newQ);
-                        if (newQ !== 'ACTIVITY') {
-                          setSelectedActivityFeeId('');
-                        }
+                {(Number(feeSummary?.activity_fee_due || 0) > 0 || selectedQuarter === 'ACTIVITY') && (
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedQuarter('OTHER');
+                        setSelectedActivityFeeId('');
                         if (selectedStudent) {
-                          handleSelectStudent(selectedStudent, newQ, waiveLatePenalty, newQ === 'ACTIVITY' ? selectedActivityFeeId : '');
+                          handleSelectStudent(selectedStudent, 'OTHER', waiveLatePenalty, '');
                         }
                       }}
-                      className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-bold text-slate-800 outline-hidden cursor-pointer"
+                      className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition-all cursor-pointer ${
+                        selectedQuarter !== 'ACTIVITY'
+                          ? 'bg-emerald-600 text-white border-emerald-600 shadow-xs'
+                          : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                      }`}
                     >
-                      {isTransitionYear ? (
-                        <>
-                          <option value="Q3">Q3 Tuition (Oct - Dec) &bull; Active Quarter</option>
-                          <option value="TILL_NOW">Till Now Tuition Due (Remaining Quarters: Q3+)</option>
-                          <option value="ANNUAL">Pay Annually (2026-27 Remaining: Q3 &amp; Q4)</option>
-                          {(Number(feeSummary?.activity_fee_due || 0) > 0 || (feeSummary?.activity_fees?.items?.length || 0) > 0) && (
-                            <option value="ACTIVITY">
-                              Activity &amp; Event Fees Only (₹{Number(feeSummary?.activity_fee_due || 0).toLocaleString('en-IN')} Due)
-                            </option>
-                          )}
-                          <option value="Q4">Q4 Tuition (Jan - Mar)</option>
-                          <option value="Q1">Q1 Tuition (Apr - Jun) &bull; Pre-Portal Legacy</option>
-                          <option value="Q2">Q2 Tuition (Jul - Sep) &bull; Pre-Portal Legacy</option>
-                          <option value="OTHER">Other (Custom Amount &bull; Q1→Q4 Sequential)</option>
-                        </>
-                      ) : (
-                        <>
-                          <option value="Q1">Q1 Tuition (Apr - Jun) &bull; Cutoff 10-May</option>
-                          <option value="Q2">Q2 Tuition (Jul - Sep) &bull; Cutoff 10-Aug</option>
-                          <option value="Q3">Q3 Tuition (Oct - Dec) &bull; Cutoff 10-Nov</option>
-                          <option value="Q4">Q4 Tuition (Jan - Mar) &bull; Cutoff 10-Feb</option>
-                          <option value="TILL_NOW">Till Now Tuition Due (Commenced Quarters Only)</option>
-                          <option value="ANNUAL">Pay Annually (All 4 Quarters: Q1 to Q4)</option>
-                          {(Number(feeSummary?.activity_fee_due || 0) > 0 || (feeSummary?.activity_fees?.items?.length || 0) > 0) && (
-                            <option value="ACTIVITY">
-                              Activity &amp; Event Fees Only (₹{Number(feeSummary?.activity_fee_due || 0).toLocaleString('en-IN')} Due)
-                            </option>
-                          )}
-                          <option value="OTHER">Other (Custom Amount &bull; Q1→Q4 Sequential)</option>
-                        </>
-                      )}
-                    </select>
+                      Tuition Fee (Auto Q1→Q4)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedQuarter('ACTIVITY');
+                        if (selectedStudent) {
+                          handleSelectStudent(selectedStudent, 'ACTIVITY', waiveLatePenalty, selectedActivityFeeId);
+                        }
+                      }}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition-all cursor-pointer ${
+                        selectedQuarter === 'ACTIVITY'
+                          ? 'bg-purple-600 text-white border-purple-600 shadow-xs'
+                          : 'bg-white text-purple-800 border-purple-200 hover:bg-purple-50'
+                      }`}
+                    >
+                      Activity Fee (₹{Number(feeSummary?.activity_fee_due || 0).toLocaleString('en-IN')} Due)
+                    </button>
                   </div>
+                )}
 
-                  <div>
-                    <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                      {paymentMode === 'ONLINE' ? 'Online Amount Received (₹):' : 'Cash Received (₹):'}
-                    </label>
-                    <div className="relative">
-                      <IndianRupee className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                      <input
-                        type="number"
-                        step="0.01"
-                        placeholder="Amount"
-                        value={cashAmount}
-                        onChange={(e) => setCashAmount(e.target.value)}
-                        required
-                        className="w-full pl-9 pr-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-bold text-slate-900 outline-hidden"
-                      />
-                    </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                    {paymentMode === 'ONLINE' ? 'Online Amount Received (₹):' : 'Cash Received (₹):'}
+                  </label>
+                  <div className="relative">
+                    <IndianRupee className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="number"
+                      step="0.01"
+                      placeholder="Amount"
+                      value={cashAmount}
+                      onChange={(e) => setCashAmount(e.target.value)}
+                      required
+                      className="w-full pl-9 pr-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-bold text-slate-900 outline-hidden"
+                    />
                   </div>
                 </div>
                 {livePaymentSplitText && (

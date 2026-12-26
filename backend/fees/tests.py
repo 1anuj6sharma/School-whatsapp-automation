@@ -1794,3 +1794,45 @@ class ExcelAppliedAccountingAndQ4PassbookTests(TestCase):
         self.assertEqual(ed_blank.status_code, 200)
         advik.refresh_from_db()
         self.assertEqual(advik.whatsapp_number, "")
+
+    def test_q4_payment_tagged_q3_does_not_trigger_false_q3_late_penalty(self):
+        # Student has Q1..Q3 settled before cutoff (like TANAY KUMAR SR 0462), Q4=7000 due.
+        # Paying 7000 on Dec 26 even with quarter='Q3' must settle Q4 cleanly with 0 penalty on Q3.
+        from datetime import date
+        from fees.services import record_offline_direct_payment, get_student_quarterly_fee_breakdown
+        cls_3a = FeeClass.objects.create(name="3rd", section="A", is_active=True)
+        st = FeeStudent.objects.create(
+            student_name="TANAY TEST",
+            admission_number="SR 0462",
+            whatsapp_number="917500657182",
+            fee_class=cls_3a,
+            q1_fee=Decimal("7000.00"),
+            q2_fee=Decimal("7000.00"),
+            q3_fee=Decimal("7000.00"),
+            q4_fee=Decimal("7000.00"),
+            total_fee=Decimal("28000.00"),
+        )
+        for q_code, dt in (("Q1", date(2026, 4, 1)), ("Q2", date(2026, 7, 1)), ("Q3", date(2026, 10, 1))):
+            record_offline_direct_payment(
+                student_id=st.id,
+                amount=Decimal("7000.00"),
+                quarter=q_code,
+                academic_year="2026-2027",
+                payment_date=dt,
+                payment_mode="ONLINE",
+            )
+        # Pay Q4 on Dec 26 (after Q3 cutoff Nov 10) even if form sent quarter='Q3'
+        record_offline_direct_payment(
+            student_id=st.id,
+            amount=Decimal("7000.00"),
+            quarter="Q3",
+            academic_year="2026-2027",
+            payment_date=date(2026, 12, 26),
+            payment_mode="CASH",
+        )
+        bd = get_student_quarterly_fee_breakdown(st.id, academic_year="2026-2027", as_of_date=date(2026, 12, 26))
+        self.assertEqual(bd["total_base_due"], Decimal("0.00"))
+        self.assertEqual(bd["total_penalty"], Decimal("0.00"))
+        q3 = next(q for q in bd["quarters"] if q["quarter"] == "Q3")
+        self.assertEqual(q3["status"], "PAID")
+        self.assertEqual(q3["penalty"], Decimal("0.00"))

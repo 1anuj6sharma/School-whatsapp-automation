@@ -465,34 +465,84 @@ def _get_late_paid_quarters_by_student(student_ids, academic_year, cutoff_by_qua
     if not student_ids or not quarter_codes:
         return late_paid
 
-    payment_rows = JournalItem.objects.filter(
-        student_id__in=student_ids,
-        account__code__startswith="1100",
-        credit__gt=0,
-        journal_entry__academic_year=academic_year,
-        journal_entry__reference_type__in=["CASH_RECEIPT", "BANK_RECEIPT", "ANNUAL_DISCOUNT"],
-        journal_entry__date__lte=as_of_date,
-    ).values_list("student_id", "journal_entry__quarter", "journal_entry__date", "journal_entry__narration", "journal_entry__created_at").distinct()
-    for student_id, paid_quarter, paid_date, narration, created_at in payment_rows:
+    payment_rows = list(
+        JournalItem.objects.filter(
+            student_id__in=student_ids,
+            account__code__startswith="1100",
+            credit__gt=0,
+            journal_entry__academic_year=academic_year,
+            journal_entry__reference_type__in=["CASH_RECEIPT", "BANK_RECEIPT", "ANNUAL_DISCOUNT"],
+            journal_entry__date__lte=as_of_date,
+        ).values_list(
+            "student_id", "journal_entry_id", "journal_entry__quarter",
+            "journal_entry__date", "journal_entry__narration", "journal_entry__created_at", "credit"
+        )
+    )
+    candidate_pairs = set()
+    paid_on_or_before_cutoff = {}
+    for student_id, je_id, paid_quarter, paid_date, narration, created_at, cr_amt in payment_rows:
         if baseline_by_st and student_id in baseline_by_st and created_at and created_at < baseline_by_st[student_id]:
             continue
         narr_str = narration or ""
         if exclude_waived and "[Late Fee Waived" in narr_str:
             continue
-        touched_quarters = set()
-        if paid_quarter in cutoff_by_quarter:
-            touched_quarters.add(paid_quarter)
+        cr_val = cr_amt or Decimal("0.00")
+        touched_map = {}
         m = re.search(r"\[FEE:([^\]]+)\]", narr_str)
         if m:
             for part in m.group(1).split(","):
                 if "=" in part:
-                    qk = part.split("=", 1)[0].strip().upper()
+                    qk, qv = part.split("=", 1)
+                    qk = qk.strip().upper()
                     if qk in cutoff_by_quarter:
-                        touched_quarters.add(qk)
-        for qk in touched_quarters:
+                        try:
+                            touched_map[qk] = touched_map.get(qk, Decimal("0.00")) + Decimal(qv.strip())
+                        except Exception:
+                            touched_map[qk] = touched_map.get(qk, Decimal("0.00")) + cr_val
+        elif paid_quarter in cutoff_by_quarter:
+            touched_map[paid_quarter] = cr_val
+
+        for qk, q_amt in touched_map.items():
             cutoff = cutoff_by_quarter.get(qk)
-            if cutoff and paid_date > cutoff:
-                late_paid[student_id].add(qk)
+            if not cutoff:
+                continue
+            if paid_date <= cutoff:
+                paid_on_or_before_cutoff[(student_id, qk)] = paid_on_or_before_cutoff.get((student_id, qk), Decimal("0.00")) + q_amt
+            else:
+                candidate_pairs.add((student_id, qk))
+
+    if candidate_pairs:
+        cand_sids = list({sid for sid, _ in candidate_pairs})
+        st_rows = {
+            st.id: st
+            for st in Student.objects.filter(id__in=cand_sids).only("id", "fee_class_id", "q1_fee", "q2_fee", "q3_fee", "q4_fee")
+        }
+        class_to_slab_fee = _get_class_to_slab_fee_map(academic_year)
+        bill_map = {}
+        for b_sid, b_q, b_dr in (
+            JournalItem.objects.filter(
+                student_id__in=cand_sids,
+                account__code__startswith="1100",
+                journal_entry__academic_year=academic_year,
+                journal_entry__reference_type="FEE_BILLING",
+                journal_entry__quarter__in=quarter_codes,
+            )
+            .values_list("student_id", "journal_entry__quarter")
+            .annotate(total_dr=Sum("debit"))
+        ):
+            bill_map[(b_sid, b_q)] = b_dr or Decimal("0.00")
+
+        for sid, qk in candidate_pairs:
+            st_obj = st_rows.get(sid)
+            exp_fee = getattr(st_obj, f"{qk.lower()}_fee", None) if st_obj else None
+            if exp_fee is not None:
+                q_billed_amt = exp_fee
+            elif (sid, qk) in bill_map:
+                q_billed_amt = bill_map[(sid, qk)]
+            else:
+                q_billed_amt = class_to_slab_fee.get(st_obj.fee_class_id, Decimal("0.00")) if st_obj else Decimal("0.00")
+            if paid_on_or_before_cutoff.get((sid, qk), Decimal("0.00")) < q_billed_amt:
+                late_paid[sid].add(qk)
 
     if not exclude_waived:
         paid_penalties = paid_penalties_by_student

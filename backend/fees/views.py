@@ -99,19 +99,69 @@ class ManagementFeeClassesView(APIView):
         return Response(serializer.data)
 
     def post(self, request):
-        name = request.data.get("name", "").strip()
-        section = request.data.get("section", "A").strip()
-        desc = request.data.get("description", "").strip()
+        import re
+        from django.db import IntegrityError
+
+        raw_name = request.data.get("name") or ""
+        raw_section = request.data.get("section") or ""
+        raw_desc = request.data.get("description") or ""
+
+        name = " ".join(str(raw_name).strip().split())
+        section = " ".join(str(raw_section).strip().split()).upper()
+        desc = str(raw_desc).strip()
 
         if not name:
-            return Response({"error": "Class name is required."}, status=status.HTTP_400_BAD_REQUEST)
+            return Response({"error": "Class is required."}, status=status.HTTP_400_BAD_REQUEST)
+        if len(name) > 30:
+            return Response({"error": "Class must be at most 30 characters."}, status=status.HTTP_400_BAD_REQUEST)
+        if not re.match(r"^[A-Za-z0-9\s\-\(\)\.]+$", name):
+            return Response(
+                {"error": "Class can only contain letters, digits, spaces, hyphens, brackets, and dots."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
 
-        fc, created = FeeClass.objects.get_or_create(
-            name=name,
-            section=section,
-            defaults={"description": desc}
-        )
-        return Response(FeeClassSerializer(fc).data, status=status.HTTP_201_CREATED if created else status.HTTP_200_OK)
+        if not section:
+            return Response({"error": "Section is required."}, status=status.HTTP_400_BAD_REQUEST)
+        if len(section) > 10:
+            return Response({"error": "Section must be at most 10 characters."}, status=status.HTTP_400_BAD_REQUEST)
+        if not re.match(r"^[A-Za-z0-9]+$", section):
+            return Response(
+                {"error": "Section can only contain letters and digits."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        if not desc:
+            if name.isdigit():
+                n = int(name)
+                suffix = "th" if 11 <= (n % 100) <= 13 else {1: "st", 2: "nd", 3: "rd"}.get(n % 10, "th")
+                desc = f"Fee Class {n}{suffix}"
+            else:
+                desc = f"Fee Class {name}"
+
+        try:
+            with transaction.atomic():
+                # Case-insensitive & whitespace-normalized duplicate check
+                norm_target = name.lower()
+                for existing in FeeClass.objects.select_for_update().filter(section__iexact=section):
+                    if " ".join((existing.name or "").strip().split()).lower() == norm_target:
+                        return Response(
+                            {"error": f"Class {name} section {section} already exists"},
+                            status=status.HTTP_400_BAD_REQUEST,
+                        )
+
+                fc = FeeClass.objects.create(
+                    name=name,
+                    section=section,
+                    description=desc,
+                    is_active=True,
+                )
+        except IntegrityError:
+            return Response(
+                {"error": f"Class {name} section {section} already exists"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        return Response(FeeClassSerializer(fc).data, status=status.HTTP_201_CREATED)
 
 
 class ManagementFeeClassesSyncView(APIView):

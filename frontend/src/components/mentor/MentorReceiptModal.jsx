@@ -2,6 +2,7 @@ import React from 'react';
 import { createPortal } from 'react-dom';
 import { CheckCircle, IndianRupee, Printer, BookOpen, X } from 'lucide-react';
 import { CashDetailsTables, CashDetailsSummary } from '../CashDetailsTables';
+import { PrintQuarterSheet } from '../PrintQuarterSheet';
 import { getPrintPortalContainer, triggerPortalPrint } from '../../utils/printHelper';
 
 export function MentorReceiptModal({ receipt, onClose, onOpenPassbook }) {
@@ -107,6 +108,9 @@ export function MentorReceiptModal({ receipt, onClose, onOpenPassbook }) {
                 />
               </div>
             )}
+            <p className="text-[10px] text-slate-400 text-center">
+              Print tip: Set Margins to None &amp; Scale 100% for quarter-A4 fit.
+            </p>
           </div>
 
           <div className="px-4 sm:px-5 py-3 border-t border-slate-100 bg-slate-50/70 flex flex-wrap items-center gap-2 shrink-0">
@@ -141,119 +145,81 @@ export function MentorReceiptModal({ receipt, onClose, onOpenPassbook }) {
 
       {getPrintPortalContainer() &&
         createPortal(
-          <div
+          <PrintQuarterSheet
             id="printable-receipt"
-            className="mx-auto text-slate-900 font-sans border border-slate-400 rounded-md p-4 bg-white"
-            style={{
-              width: hasCashDetails ? '180mm' : '115mm',
-              maxWidth: '100%',
-              pageBreakInside: 'avoid',
-              breakInside: 'avoid',
-            }}
+            subtitle="MENTOR PAYMENT RECEIPT"
+            metaLeft={`Receipt No: ${receipt.receipt_number}`}
+            metaRight={`Date: ${receipt.date || receipt.payment_date}`}
           >
-            <div className="text-center pb-2" style={{ pageBreakInside: 'avoid', breakInside: 'avoid' }}>
-              <div className="text-base font-black uppercase tracking-wide text-black pb-1 border-b border-slate-400">
-                Wonder World School, Firozabad
+            <div className="border-t border-slate-300 pt-[1.5mm] space-y-[0.8mm] text-[7pt] leading-[1.25]">
+              <div className="text-[7.5pt] font-bold uppercase text-slate-800 border-b border-slate-300 pb-[0.5mm]">
+                MENTOR &amp; PAYMENT
               </div>
-              <div className="text-[9px] font-bold uppercase tracking-wider text-slate-600 mt-1">
-                MENTOR PAYMENT RECEIPT
+              <div className="flex justify-between gap-2">
+                <span className="text-slate-600">Mentor Name</span>
+                <span className="font-bold text-black text-right">{receipt.mentor_name}</span>
               </div>
-              <div className="flex justify-between items-center mt-2 text-[10px] font-mono font-bold text-black bg-slate-100 border border-slate-300 px-2.5 py-1 rounded">
-                <span>Receipt No: {receipt.receipt_number}</span>
-                <span>Date: {receipt.date || receipt.payment_date}</span>
-              </div>
-            </div>
-
-            <div
-              className={
-                hasCashDetails && !hasCashReturned
-                  ? 'flex items-start border-y border-slate-300 py-2.5 my-2'
-                  : 'border-y border-slate-300 py-2.5 my-2 space-y-3'
-              }
-              style={{ pageBreakInside: 'avoid', breakInside: 'avoid' }}
-            >
-              <div
-                className={
-                  hasCashDetails && !hasCashReturned
-                    ? 'w-[46%] pr-3.5 border-r border-slate-300 text-[10px] space-y-1.5'
-                    : 'w-full text-[10px] space-y-1.5'
-                }
-              >
-                <div className="text-[10px] font-bold uppercase tracking-wider text-slate-800 border-b border-slate-300 pb-0.5">
-                  MENTOR &amp; PAYMENT
-                </div>
+              {receipt.mobile_number && (
                 <div className="flex justify-between gap-2">
-                  <span className="text-slate-600">Mentor Name</span>
-                  <span className="font-bold text-black text-right">{receipt.mentor_name}</span>
+                  <span className="text-slate-600">Mobile</span>
+                  <span className="font-semibold text-black text-right">{receipt.mobile_number}</span>
                 </div>
-                {receipt.mobile_number && (
-                  <div className="flex justify-between gap-2">
-                    <span className="text-slate-600">Mobile</span>
-                    <span className="font-semibold text-black text-right">{receipt.mobile_number}</span>
-                  </div>
-                )}
-                <div className="flex justify-between gap-2">
-                  <span className="text-slate-600">Payment Mode</span>
-                  <span className="font-bold text-black text-right">
-                    {receipt.payment_mode === 'ONLINE' ? 'Online / UPI / Bank' : 'Cash'}
-                  </span>
-                </div>
-                {receipt.reference_number && (
-                  <div className="flex justify-between gap-2">
-                    <span className="text-slate-600">Reference No</span>
-                    <span className="font-mono font-bold text-black text-right">{receipt.reference_number}</span>
-                  </div>
-                )}
-                <div className="mt-2 p-2 bg-slate-100 border-2 border-slate-700 rounded flex items-center justify-between">
-                  <span className="text-[10px] font-bold uppercase tracking-wide text-black">AMOUNT PAID</span>
-                  <span className="text-sm font-black font-mono text-black">
-                    ₹{Number(receipt.amount || 0).toLocaleString('en-IN')}
-                  </span>
-                </div>
-                {receipt.note && (
-                  <div className="text-[9px] text-black bg-slate-50 border border-slate-300 rounded px-2 py-1 break-words">
-                    <span className="font-bold">Note:</span> {receipt.note}
-                  </div>
-                )}
+              )}
+              <div className="flex justify-between gap-2">
+                <span className="text-slate-600">Payment Mode</span>
+                <span className="font-bold text-black text-right">
+                  {receipt.payment_mode === 'ONLINE' ? 'Online / UPI / Bank' : 'Cash'}
+                </span>
               </div>
-
-              {hasCashDetails && (
-                <div
-                  className={
-                    hasCashDetails && !hasCashReturned
-                      ? 'w-[54%] pl-3.5'
-                      : 'w-full pt-2 border-t border-slate-200'
-                  }
-                >
-                  <CashDetailsTables
-                    receipt={{ ...receipt, amount_paid: receipt.amount }}
-                    variant="print"
-                    showSummary={false}
-                  />
+              {receipt.reference_number && (
+                <div className="flex justify-between gap-2">
+                  <span className="text-slate-600">Reference No</span>
+                  <span className="font-mono font-bold text-black text-right">{receipt.reference_number}</span>
+                </div>
+              )}
+              <div className="my-[1.2mm] px-[2mm] py-[1.2mm] bg-slate-100 border border-slate-700 rounded-xs flex items-center justify-between">
+                <span className="text-[7.5pt] font-bold uppercase text-black">AMOUNT PAID</span>
+                <span className="text-[9.5pt] font-black font-mono text-black">
+                  ₹{Number(receipt.amount || 0).toLocaleString('en-IN')}
+                </span>
+              </div>
+              {receipt.note && (
+                <div className="text-[6.5pt] text-black bg-slate-50 border border-slate-300 rounded-xs px-[1.5mm] py-[0.8mm] break-words">
+                  <span className="font-bold">Note:</span> {receipt.note}
                 </div>
               )}
             </div>
 
-            <div className="space-y-2 text-[9px]" style={{ pageBreakInside: 'avoid', breakInside: 'avoid' }}>
+            {hasCashDetails && (
+              <div className="pt-[1.5mm] mt-[1.5mm] border-t border-slate-300">
+                <CashDetailsTables
+                  receipt={{ ...receipt, amount_paid: receipt.amount }}
+                  variant="print"
+                  showSummary={false}
+                />
+              </div>
+            )}
+
+            <div className="pt-[1.5mm] mt-[1.5mm] space-y-[1.2mm] text-[6.5pt] leading-[1.2]" style={{ pageBreakInside: 'avoid', breakInside: 'avoid' }}>
               {hasCashDetails && (
                 <CashDetailsSummary
                   receipt={{ ...receipt, amount_paid: receipt.amount }}
                   variant="print"
                 />
               )}
-              <div className="pt-6 flex justify-between items-end text-[9px] text-black">
-                <div className="border-t border-slate-500 pt-1 w-32 text-center font-semibold">
+              <div className="pt-[4mm] flex justify-between items-end text-[6.5pt] text-black">
+                <div className="border-t border-slate-500 pt-[0.8mm] w-[26mm] text-center font-semibold">
                   Mentor / Payer
                 </div>
-                <div className="border-t border-slate-500 pt-1 w-36 text-center font-semibold">
+                <div className="border-t border-slate-500 pt-[0.8mm] w-[28mm] text-center font-semibold">
                   Authorised Cashier
                 </div>
               </div>
-              <div className="text-center text-[8px] text-slate-500 pt-1">
+              <div className="text-center text-[6pt] text-slate-500">
                 This is a computer-generated receipt.
               </div>
             </div>
-          </div>,
+          </PrintQuarterSheet>,
           getPrintPortalContainer()
         )}
     </>

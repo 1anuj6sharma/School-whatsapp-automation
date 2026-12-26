@@ -79,6 +79,29 @@ export const api = {
     return data;
   },
 
+  async verify2FA(challengeToken, otpCode) {
+    const res = await fetch(`${API_BASE}/api/auth/verify-2fa`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ challenge_token: challengeToken, otp_code: otpCode }),
+    });
+    const data = await handleResponse(res);
+    if (data.token) {
+      authStorage.setToken(data.token);
+      authStorage.setUser(data.user);
+    }
+    return data;
+  },
+
+  async resend2FA(challengeToken) {
+    const res = await fetch(`${API_BASE}/api/auth/resend-2fa`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ challenge_token: challengeToken }),
+    });
+    return handleResponse(res);
+  },
+
   async getMe() {
     const res = await fetch(`${API_BASE}/api/auth/me`, {
       headers: getAuthHeaders(),

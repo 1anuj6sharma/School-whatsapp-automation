@@ -2640,12 +2640,63 @@ class WhatsAppMediaProxyView(APIView):
         )
 
 
+def _mask_email(email_addr):
+    if not email_addr or "@" not in email_addr:
+        return "***"
+    local, domain = email_addr.split("@", 1)
+    if len(local) <= 2:
+        masked_local = local[0] + "*" * max(1, len(local) - 1)
+    else:
+        masked_local = local[:2] + "*" * min(5, len(local) - 2)
+    return f"{masked_local}@{domain}"
+
+
+def _build_admin_auth_token(configured_email, configured_password):
+    import hashlib
+    token_seed = f"{configured_email}:{configured_password}:{getattr(settings, 'SECRET_KEY', 'default_secret')}"
+    return f"auth_{hashlib.sha256(token_seed.encode()).hexdigest()[:32]}"
+
+
+def _issue_and_send_2fa_challenge(admin_email, target_email):
+    import hashlib
+    import secrets
+    from django.core import signing
+    from django.core.mail import send_mail
+
+    otp_code = f"{secrets.randbelow(1000000):06d}"
+    nonce = secrets.token_hex(12)
+    secret_key = getattr(settings, "SECRET_KEY", "default_secret")
+    otp_hash = hashlib.sha256(f"{nonce}:{otp_code}:{secret_key}".encode()).hexdigest()
+
+    ttl_sec = int(getattr(settings, "ADMIN_2FA_OTP_TTL_SECONDS", 300))
+    ttl_mins = max(1, ttl_sec // 60)
+
+    send_mail(
+        subject="Wonder World School, Firozabad — Admin Login Verification Code",
+        message=(
+            f"Your 6-digit login verification code is: {otp_code}\n\n"
+            f"This code is valid for {ttl_mins} minute(s). Do not share it with anyone.\n"
+            f"If you did not attempt to sign in, please ignore this email and change your admin password."
+        ),
+        from_email=getattr(settings, "DEFAULT_FROM_EMAIL", admin_email),
+        recipient_list=[target_email],
+        fail_silently=False,
+    )
+
+    payload = {
+        "email": admin_email,
+        "to": target_email,
+        "nonce": nonce,
+        "otp_hash": otp_hash,
+    }
+    return signing.dumps(payload, salt="admin-email-2fa")
+
+
 class AuthLoginView(APIView):
     authentication_classes = []
     permission_classes = []
 
     def post(self, request):
-        import hashlib
         email = str(request.data.get("email", "")).strip()
         password = str(request.data.get("password", "")).strip()
 
@@ -2659,9 +2710,26 @@ class AuthLoginView(APIView):
             )
 
         if email.lower() == configured_email.lower() and password == configured_password:
-            token_seed = f"{configured_email}:{configured_password}:{getattr(settings, 'SECRET_KEY', 'default_secret')}"
-            token = f"auth_{hashlib.sha256(token_seed.encode()).hexdigest()[:32]}"
+            if getattr(settings, "ADMIN_2FA_ENABLED", False):
+                target_email = (getattr(settings, "ADMIN_2FA_EMAIL", "") or configured_email).strip()
+                try:
+                    challenge_token = _issue_and_send_2fa_challenge(configured_email, target_email)
+                except Exception as mail_err:
+                    logger.error(f"[2FA Email Error] Failed to send OTP to {target_email}: {mail_err}", exc_info=True)
+                    return Response(
+                        {"detail": "Could not send 2FA verification email. Please verify SMTP settings (EMAIL_HOST_USER / EMAIL_HOST_PASSWORD)."},
+                        status=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    )
+                return Response({
+                    "success": True,
+                    "requires_2fa": True,
+                    "challenge_token": challenge_token,
+                    "masked_email": _mask_email(target_email),
+                    "expires_in_seconds": int(getattr(settings, "ADMIN_2FA_OTP_TTL_SECONDS", 300)),
+                    "message": f"A 6-digit verification code has been sent to {_mask_email(target_email)}.",
+                })
 
+            token = _build_admin_auth_token(configured_email, configured_password)
             return Response({
                 "success": True,
                 "token": token,
@@ -2677,6 +2745,137 @@ class AuthLoginView(APIView):
             {"detail": "Invalid credentials. Please verify the email and password configured in your .env file."},
             status=status.HTTP_401_UNAUTHORIZED,
         )
+
+
+class AuthVerify2FAView(APIView):
+    authentication_classes = []
+    permission_classes = []
+
+    def post(self, request):
+        import hashlib
+        import hmac
+        from django.core import signing
+        from django.core.cache import cache
+
+        challenge_token = str(request.data.get("challenge_token", "")).strip()
+        otp_code = str(request.data.get("otp_code", "")).strip()
+
+        if not challenge_token or not otp_code:
+            return Response(
+                {"detail": "Verification code and challenge token are required."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        ttl_sec = int(getattr(settings, "ADMIN_2FA_OTP_TTL_SECONDS", 300))
+        try:
+            payload = signing.loads(challenge_token, salt="admin-email-2fa", max_age=ttl_sec)
+        except signing.SignatureExpired:
+            return Response(
+                {"detail": "Verification code has expired. Please sign in again or click Resend Code."},
+                status=status.HTTP_401_UNAUTHORIZED,
+            )
+        except signing.BadSignature:
+            return Response(
+                {"detail": "Invalid verification session. Please sign in again."},
+                status=status.HTTP_401_UNAUTHORIZED,
+            )
+
+        nonce = payload.get("nonce", "")
+        used_key = f"admin_2fa_used:{nonce}"
+        tries_key = f"admin_2fa_tries:{nonce}"
+
+        if cache.get(used_key):
+            return Response(
+                {"detail": "This verification code has already been used. Please sign in again."},
+                status=status.HTTP_401_UNAUTHORIZED,
+            )
+
+        tries = int(cache.get(tries_key) or 0)
+        if tries >= 5:
+            return Response(
+                {"detail": "Too many invalid attempts. Please sign in again."},
+                status=status.HTTP_401_UNAUTHORIZED,
+            )
+
+        secret_key = getattr(settings, "SECRET_KEY", "default_secret")
+        actual_hash = hashlib.sha256(f"{nonce}:{otp_code}:{secret_key}".encode()).hexdigest()
+        if not hmac.compare_digest(actual_hash, str(payload.get("otp_hash", ""))):
+            cache.set(tries_key, tries + 1, timeout=ttl_sec)
+            remaining = max(0, 4 - tries)
+            return Response(
+                {"detail": f"Invalid verification code. {remaining} attempt(s) remaining."},
+                status=status.HTTP_401_UNAUTHORIZED,
+            )
+
+        cache.set(used_key, True, timeout=ttl_sec)
+        configured_email = getattr(settings, "ADMIN_EMAIL", "admin@school.com").strip()
+        configured_password = getattr(settings, "ADMIN_PASSWORD", "admin123").strip()
+        token = _build_admin_auth_token(configured_email, configured_password)
+
+        return Response({
+            "success": True,
+            "token": token,
+            "user": {
+                "email": configured_email,
+                "name": "School Administrator",
+                "role": "admin",
+            },
+            "message": "2FA verified. Login successful.",
+        })
+
+
+class AuthResend2FAView(APIView):
+    authentication_classes = []
+    permission_classes = []
+
+    def post(self, request):
+        from django.core import signing
+        from django.core.cache import cache
+
+        challenge_token = str(request.data.get("challenge_token", "")).strip()
+        if not challenge_token:
+            return Response(
+                {"detail": "Challenge token is required."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        ttl_sec = int(getattr(settings, "ADMIN_2FA_OTP_TTL_SECONDS", 300))
+        try:
+            payload = signing.loads(challenge_token, salt="admin-email-2fa", max_age=ttl_sec * 2)
+        except signing.SignatureExpired:
+            return Response(
+                {"detail": "Login session expired. Please enter your password again."},
+                status=status.HTTP_401_UNAUTHORIZED,
+            )
+        except signing.BadSignature:
+            return Response(
+                {"detail": "Invalid verification session. Please sign in again."},
+                status=status.HTTP_401_UNAUTHORIZED,
+            )
+
+        old_nonce = payload.get("nonce", "")
+        if old_nonce:
+            cache.set(f"admin_2fa_used:{old_nonce}", True, timeout=ttl_sec * 2)
+
+        configured_email = getattr(settings, "ADMIN_EMAIL", "admin@school.com").strip()
+        target_email = (payload.get("to") or getattr(settings, "ADMIN_2FA_EMAIL", "") or configured_email).strip()
+        try:
+            new_challenge_token = _issue_and_send_2fa_challenge(configured_email, target_email)
+        except Exception as mail_err:
+            logger.error(f"[2FA Email Error] Resend failed to {target_email}: {mail_err}", exc_info=True)
+            return Response(
+                {"detail": "Could not resend verification email. Please verify SMTP settings."},
+                status=status.HTTP_503_SERVICE_UNAVAILABLE,
+            )
+
+        return Response({
+            "success": True,
+            "requires_2fa": True,
+            "challenge_token": new_challenge_token,
+            "masked_email": _mask_email(target_email),
+            "expires_in_seconds": ttl_sec,
+            "message": f"A new 6-digit verification code has been sent to {_mask_email(target_email)}.",
+        })
 
 
 class AuthMeView(APIView):

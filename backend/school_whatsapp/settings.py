@@ -184,3 +184,18 @@ META_CONFIG_ID = os.getenv("META_CONFIG_ID", "")
 ADMIN_EMAIL = os.getenv("ADMIN_EMAIL", os.getenv("LOGIN_EMAIL", "admin@school.com")).strip()
 ADMIN_PASSWORD = os.getenv("ADMIN_PASSWORD", os.getenv("LOGIN_PASSWORD", "admin123")).strip()
 
+# Email Two-Factor Authentication (2FA) & SMTP Configuration
+ADMIN_2FA_ENABLED = os.getenv("ADMIN_2FA_ENABLED", "False").lower() in ("true", "1", "yes")
+ADMIN_2FA_EMAIL = os.getenv("ADMIN_2FA_EMAIL", "").strip() or ADMIN_EMAIL
+ADMIN_2FA_OTP_TTL_SECONDS = int(os.getenv("ADMIN_2FA_OTP_TTL_SECONDS", "300"))
+
+EMAIL_BACKEND = os.getenv("EMAIL_BACKEND", "django.core.mail.backends.smtp.EmailBackend")
+EMAIL_HOST = os.getenv("EMAIL_HOST", "smtp.gmail.com").strip()
+EMAIL_PORT = int(os.getenv("EMAIL_PORT", "587"))
+EMAIL_USE_TLS = os.getenv("EMAIL_USE_TLS", "True").lower() in ("true", "1", "yes")
+EMAIL_USE_SSL = os.getenv("EMAIL_USE_SSL", "False").lower() in ("true", "1", "yes")
+EMAIL_HOST_USER = os.getenv("EMAIL_HOST_USER", "").strip()
+EMAIL_HOST_PASSWORD = os.getenv("EMAIL_HOST_PASSWORD", "").strip()
+DEFAULT_FROM_EMAIL = os.getenv("DEFAULT_FROM_EMAIL", "").strip() or EMAIL_HOST_USER or ADMIN_EMAIL
+EMAIL_TIMEOUT = int(os.getenv("EMAIL_TIMEOUT", "15"))
+

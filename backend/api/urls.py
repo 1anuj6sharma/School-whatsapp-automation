@@ -27,6 +27,8 @@ from .views import (
     MediaUploadView,
     WhatsAppMediaProxyView,
     AuthLoginView,
+    AuthVerify2FAView,
+    AuthResend2FAView,
     AuthMeView,
     AuthLogoutView,
     ComplaintFeedbackListView,
@@ -37,9 +39,13 @@ from .views import (
 )
 
 urlpatterns = [
-    # Authentication API (Hardcoded Login from .env)
+    # Authentication API (Hardcoded Login from .env + Optional Email 2FA)
     path("api/auth/login", AuthLoginView.as_view(), name="auth-login"),
     path("api/auth/login/", AuthLoginView.as_view(), name="auth-login-slash"),
+    path("api/auth/verify-2fa", AuthVerify2FAView.as_view(), name="auth-verify-2fa"),
+    path("api/auth/verify-2fa/", AuthVerify2FAView.as_view(), name="auth-verify-2fa-slash"),
+    path("api/auth/resend-2fa", AuthResend2FAView.as_view(), name="auth-resend-2fa"),
+    path("api/auth/resend-2fa/", AuthResend2FAView.as_view(), name="auth-resend-2fa-slash"),
     path("api/auth/me", AuthMeView.as_view(), name="auth-me"),
     path("api/auth/me/", AuthMeView.as_view(), name="auth-me-slash"),
     path("api/auth/logout", AuthLogoutView.as_view(), name="auth-logout"),

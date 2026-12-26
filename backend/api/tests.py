@@ -106,3 +106,49 @@ class EmailTwoFactorAuthTests(TestCase):
         )
         self.assertEqual(me_resp.status_code, 200)
         self.assertTrue(me_resp.data["authenticated"])
+
+        # 7. Logout revokes session token immediately
+        out_resp = self.client.post(
+            "/api/auth/logout",
+            HTTP_AUTHORIZATION=f"Bearer {ok_resp.data['token']}",
+        )
+        self.assertEqual(out_resp.status_code, 200)
+        me_after_logout = self.client.get(
+            "/api/auth/me",
+            HTTP_AUTHORIZATION=f"Bearer {ok_resp.data['token']}",
+        )
+        self.assertEqual(me_after_logout.status_code, 401)
+
+    @override_settings(
+        ADMIN_EMAIL="admin@school.com",
+        ADMIN_PASSWORD="secret123",
+        ADMIN_2FA_ENABLED=False,
+        ADMIN_SESSION_TTL_HOURS=12,
+    )
+    def test_session_expires_when_ttl_exceeded_or_password_changed(self):
+        from unittest.mock import patch
+        import time
+
+        login_resp = self.client.post(
+            "/api/auth/login",
+            {"email": "admin@school.com", "password": "secret123"},
+            format="json",
+        )
+        self.assertEqual(login_resp.status_code, 200)
+        token = login_resp.data["token"]
+        self.assertEqual(login_resp.data["session_ttl_seconds"], 12 * 3600)
+
+        # Valid within 12h
+        ok_me = self.client.get("/api/auth/me", HTTP_AUTHORIZATION=f"Bearer {token}")
+        self.assertEqual(ok_me.status_code, 200)
+
+        # Expired after 12h + 10s
+        future_ts = time.time() + (12 * 3600) + 10
+        with patch("time.time", return_value=future_ts):
+            exp_me = self.client.get("/api/auth/me", HTTP_AUTHORIZATION=f"Bearer {token}")
+            self.assertEqual(exp_me.status_code, 401)
+
+        # Invalidated if ADMIN_PASSWORD changes
+        with override_settings(ADMIN_PASSWORD="newpassword456"):
+            pw_me = self.client.get("/api/auth/me", HTTP_AUTHORIZATION=f"Bearer {token}")
+            self.assertEqual(pw_me.status_code, 401)

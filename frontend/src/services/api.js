@@ -4,9 +4,20 @@ export const authStorage = {
   getToken() {
     return localStorage.getItem('school_auth_token') || '';
   },
-  setToken(token) {
-    if (token) localStorage.setItem('school_auth_token', token);
-    else localStorage.removeItem('school_auth_token');
+  setToken(token, ttlSeconds = 0) {
+    if (token) {
+      localStorage.setItem('school_auth_token', token);
+      if (ttlSeconds > 0) {
+        localStorage.setItem('school_auth_expires_at', String(Date.now() + ttlSeconds * 1000));
+      }
+    } else {
+      localStorage.removeItem('school_auth_token');
+      localStorage.removeItem('school_auth_expires_at');
+    }
+  },
+  isSessionExpired() {
+    const exp = Number(localStorage.getItem('school_auth_expires_at') || '0');
+    return exp > 0 && Date.now() >= exp;
   },
   getUser() {
     try {
@@ -23,6 +34,7 @@ export const authStorage = {
   clear() {
     localStorage.removeItem('school_auth_token');
     localStorage.removeItem('school_auth_user');
+    localStorage.removeItem('school_auth_expires_at');
   },
 };
 
@@ -51,7 +63,9 @@ async function handleResponse(response) {
     } catch {
       // ignore json parse error
     }
-    throw new Error(errorDetail);
+    const err = new Error(errorDetail);
+    err.status = response.status;
+    throw err;
   }
   if (response.status === 204) {
     return {};
@@ -73,7 +87,7 @@ export const api = {
     });
     const data = await handleResponse(res);
     if (data.token) {
-      authStorage.setToken(data.token);
+      authStorage.setToken(data.token, data.session_ttl_seconds || 0);
       authStorage.setUser(data.user);
     }
     return data;
@@ -87,7 +101,7 @@ export const api = {
     });
     const data = await handleResponse(res);
     if (data.token) {
-      authStorage.setToken(data.token);
+      authStorage.setToken(data.token, data.session_ttl_seconds || 0);
       authStorage.setUser(data.user);
     }
     return data;

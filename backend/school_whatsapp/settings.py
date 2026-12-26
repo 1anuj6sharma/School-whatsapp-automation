@@ -188,6 +188,7 @@ ADMIN_PASSWORD = os.getenv("ADMIN_PASSWORD", os.getenv("LOGIN_PASSWORD", "admin1
 ADMIN_2FA_ENABLED = os.getenv("ADMIN_2FA_ENABLED", "False").lower() in ("true", "1", "yes")
 ADMIN_2FA_EMAIL = os.getenv("ADMIN_2FA_EMAIL", "").strip() or ADMIN_EMAIL
 ADMIN_2FA_OTP_TTL_SECONDS = int(os.getenv("ADMIN_2FA_OTP_TTL_SECONDS", "300"))
+ADMIN_SESSION_TTL_HOURS = int(os.getenv("ADMIN_SESSION_TTL_HOURS", "12"))
 
 EMAIL_BACKEND = os.getenv("EMAIL_BACKEND", "django.core.mail.backends.smtp.EmailBackend")
 EMAIL_HOST = os.getenv("EMAIL_HOST", "smtp.gmail.com").strip()

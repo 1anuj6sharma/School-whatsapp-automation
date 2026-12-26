@@ -103,7 +103,8 @@ export function App() {
   useEffect(() => {
     const checkSession = async () => {
       const token = authStorage.getToken();
-      if (!token) {
+      if (!token || authStorage.isSessionExpired()) {
+        authStorage.clear();
         setIsAuthenticated(false);
         setCurrentUser(null);
         setIsCheckingAuth(false);
@@ -121,15 +122,20 @@ export function App() {
           setCurrentUser(null);
           authStorage.clear();
         }
-      } catch {
-        // If server not reachable or invalid session, fallback to stored session or reset
-        const cachedUser = authStorage.getUser();
-        if (cachedUser && token) {
-          setIsAuthenticated(true);
-          setCurrentUser(cachedUser);
-        } else {
+      } catch (err) {
+        if (err?.status === 401 || authStorage.isSessionExpired()) {
+          authStorage.clear();
           setIsAuthenticated(false);
           setCurrentUser(null);
+        } else {
+          const cachedUser = authStorage.getUser();
+          if (cachedUser && token) {
+            setIsAuthenticated(true);
+            setCurrentUser(cachedUser);
+          } else {
+            setIsAuthenticated(false);
+            setCurrentUser(null);
+          }
         }
       } finally {
         setIsCheckingAuth(false);
@@ -137,6 +143,20 @@ export function App() {
     };
 
     checkSession();
+
+    const handleVisibilityOrInterval = () => {
+      if (document.visibilityState === 'visible' && authStorage.getToken() && authStorage.isSessionExpired()) {
+        authStorage.clear();
+        setIsAuthenticated(false);
+        setCurrentUser(null);
+      }
+    };
+    const intervalId = setInterval(handleVisibilityOrInterval, 60 * 1000);
+    document.addEventListener('visibilitychange', handleVisibilityOrInterval);
+    return () => {
+      clearInterval(intervalId);
+      document.removeEventListener('visibilitychange', handleVisibilityOrInterval);
+    };
   }, []);
 
   // Sync activeTab & campaignId to clean browser path URL (History API, no '#')

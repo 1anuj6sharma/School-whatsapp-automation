@@ -2651,10 +2651,49 @@ def _mask_email(email_addr):
     return f"{masked_local}@{domain}"
 
 
-def _build_admin_auth_token(configured_email, configured_password):
+def _password_fingerprint(configured_password):
     import hashlib
-    token_seed = f"{configured_email}:{configured_password}:{getattr(settings, 'SECRET_KEY', 'default_secret')}"
-    return f"auth_{hashlib.sha256(token_seed.encode()).hexdigest()[:32]}"
+    secret_key = getattr(settings, "SECRET_KEY", "default_secret")
+    return hashlib.sha256(f"{configured_password}:{secret_key}".encode()).hexdigest()[:16]
+
+
+def _build_admin_auth_token(configured_email, configured_password):
+    import secrets
+    from django.core import signing
+
+    payload = {
+        "email": configured_email,
+        "pw_fp": _password_fingerprint(configured_password),
+        "nonce": secrets.token_hex(8),
+    }
+    return f"auth_{signing.dumps(payload, salt='admin-session-token')}"
+
+
+def _verify_admin_auth_token(raw_token):
+    import hmac
+    from django.core import signing
+    from django.core.cache import cache
+
+    if not raw_token or not raw_token.startswith("auth_"):
+        return None
+    signed_part = raw_token[len("auth_"):]
+    ttl_hours = max(1, int(getattr(settings, "ADMIN_SESSION_TTL_HOURS", 12)))
+    try:
+        payload = signing.loads(signed_part, salt="admin-session-token", max_age=ttl_hours * 3600)
+    except (signing.SignatureExpired, signing.BadSignature):
+        return None
+
+    configured_email = getattr(settings, "ADMIN_EMAIL", "admin@school.com").strip()
+    configured_password = getattr(settings, "ADMIN_PASSWORD", "admin123").strip()
+    if str(payload.get("email", "")).lower() != configured_email.lower():
+        return None
+    if not hmac.compare_digest(str(payload.get("pw_fp", "")), _password_fingerprint(configured_password)):
+        return None
+
+    nonce = payload.get("nonce", "")
+    if nonce and cache.get(f"admin_session_revoked:{nonce}"):
+        return None
+    return payload
 
 
 def _issue_and_send_2fa_challenge(admin_email, target_email):
@@ -2730,9 +2769,11 @@ class AuthLoginView(APIView):
                 })
 
             token = _build_admin_auth_token(configured_email, configured_password)
+            ttl_sec = max(1, int(getattr(settings, "ADMIN_SESSION_TTL_HOURS", 12))) * 3600
             return Response({
                 "success": True,
                 "token": token,
+                "session_ttl_seconds": ttl_sec,
                 "user": {
                     "email": configured_email,
                     "name": "School Administrator",
@@ -2811,10 +2852,12 @@ class AuthVerify2FAView(APIView):
         configured_email = getattr(settings, "ADMIN_EMAIL", "admin@school.com").strip()
         configured_password = getattr(settings, "ADMIN_PASSWORD", "admin123").strip()
         token = _build_admin_auth_token(configured_email, configured_password)
+        session_ttl_sec = max(1, int(getattr(settings, "ADMIN_SESSION_TTL_HOURS", 12))) * 3600
 
         return Response({
             "success": True,
             "token": token,
+            "session_ttl_seconds": session_ttl_sec,
             "user": {
                 "email": configured_email,
                 "name": "School Administrator",
@@ -2883,16 +2926,12 @@ class AuthMeView(APIView):
     permission_classes = []
 
     def get(self, request):
-        import hashlib
         auth_header = request.headers.get("Authorization", "")
         token = auth_header.replace("Bearer ", "").strip() if "Bearer " in auth_header else auth_header.strip()
+        payload = _verify_admin_auth_token(token)
 
-        configured_email = getattr(settings, "ADMIN_EMAIL", "admin@school.com").strip()
-        configured_password = getattr(settings, "ADMIN_PASSWORD", "admin123").strip()
-        token_seed = f"{configured_email}:{configured_password}:{getattr(settings, 'SECRET_KEY', 'default_secret')}"
-        expected_token = f"auth_{hashlib.sha256(token_seed.encode()).hexdigest()[:32]}"
-
-        if token and (token == expected_token or token.startswith("auth_")):
+        if payload:
+            configured_email = getattr(settings, "ADMIN_EMAIL", "admin@school.com").strip()
             return Response({
                 "authenticated": True,
                 "user": {
@@ -2902,7 +2941,7 @@ class AuthMeView(APIView):
                 },
             })
 
-        return Response({"authenticated": False, "detail": "Session expired or invalid."}, status=status.HTTP_401_UNAUTHORIZED)
+        return Response({"authenticated": False, "detail": "Session expired or invalid. Please sign in again."}, status=status.HTTP_401_UNAUTHORIZED)
 
 
 class AuthLogoutView(APIView):
@@ -2910,6 +2949,13 @@ class AuthLogoutView(APIView):
     permission_classes = []
 
     def post(self, request):
+        from django.core.cache import cache
+        auth_header = request.headers.get("Authorization", "")
+        token = auth_header.replace("Bearer ", "").strip() if "Bearer " in auth_header else auth_header.strip()
+        payload = _verify_admin_auth_token(token)
+        if payload and payload.get("nonce"):
+            ttl_sec = max(1, int(getattr(settings, "ADMIN_SESSION_TTL_HOURS", 12))) * 3600
+            cache.set(f"admin_session_revoked:{payload['nonce']}", True, timeout=ttl_sec)
         return Response({"success": True, "message": "Logged out successfully."})
 
 

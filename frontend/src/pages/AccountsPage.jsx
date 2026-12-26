@@ -26,7 +26,9 @@ import {
   ChevronLeft,
   ChevronRight,
   Trash2,
-  Loader2
+  Loader2,
+  Plus,
+  AlertCircle
 } from 'lucide-react';
 import { api } from '../services/api';
 import { ACADEMIC_YEARS } from '../utils/academicYears';
@@ -80,6 +82,37 @@ function useDelayedLoading(isLoading, delayMs = 200, minVisibleMs = 400) {
   return visible;
 }
 
+function sortFeeClassesList(list) {
+  const prePrimary = [
+    ['PLAYWAY', 1],
+    ['PLAY', 1],
+    ['PRE-NURSERY', 1],
+    ['NURSERY', 2],
+    ['NURSURY', 2],
+    ['LKG', 3],
+    ['UKG', 4],
+    ['KG', 3],
+  ];
+  const getKey = (c) => {
+    const raw = String(c?.name || '').trim().toUpperCase();
+    const sec = String(c?.section || '').trim().toUpperCase();
+    for (const [k, rank] of prePrimary) {
+      if (raw.includes(k)) return [0, rank, sec, raw];
+    }
+    const m = raw.match(/\b(\d+)\b/) || raw.match(/(\d+)/);
+    if (m) return [1, parseInt(m[1], 10), sec, raw];
+    return [2, 999, sec, raw];
+  };
+  return [...list].sort((a, b) => {
+    const ka = getKey(a);
+    const kb = getKey(b);
+    if (ka[0] !== kb[0]) return ka[0] - kb[0];
+    if (ka[1] !== kb[1]) return ka[1] - kb[1];
+    if (ka[2] !== kb[2]) return ka[2].localeCompare(kb[2]);
+    return ka[3].localeCompare(kb[3]);
+  });
+}
+
 export const AccountsPage = ({ showToast, initialSubTab = 'COA', standaloneMode = false }) => {
   const [activeSubTab, setActiveSubTab] = useState(initialSubTab); // 'COA' | 'JOURNAL' | 'STUDENTS' | 'CLASSES'
   const [academicYear, setAcademicYear] = useState('2026-2027');
@@ -93,6 +126,17 @@ export const AccountsPage = ({ showToast, initialSubTab = 'COA', standaloneMode 
   const [loadingStudents, setLoadingStudents] = useState(() => !coaMemoryCache.feeStudents || coaMemoryCache.academicYear !== academicYear);
   const showStudentsLoader = useDelayedLoading(loadingStudents && feeStudents.length === 0, 200, 400);
   const [feeClasses, setFeeClasses] = useState(() => coaMemoryCache.feeClasses || []);
+  const [loadingClasses, setLoadingClasses] = useState(() => !coaMemoryCache.feeClasses);
+  const [classesError, setClassesError] = useState(null);
+  const showClassesLoader = useDelayedLoading(loadingClasses && feeClasses.length === 0, 200, 400);
+  const [showAddClassModal, setShowAddClassModal] = useState(false);
+  const [newClassName, setNewClassName] = useState('');
+  const [newClassSection, setNewClassSection] = useState('');
+  const [addClassTouched, setAddClassTouched] = useState({ name: false, section: false });
+  const [addClassAttempted, setAddClassAttempted] = useState(false);
+  const [addClassServerError, setAddClassServerError] = useState('');
+  const [addingClass, setAddingClass] = useState(false);
+  const [highlightedClassId, setHighlightedClassId] = useState(null);
   const [loading, setLoading] = useState(() => !coaMemoryCache.accounts || coaMemoryCache.academicYear !== academicYear);
   const [isRefreshing, setIsRefreshing] = useState(false);
 
@@ -188,6 +232,8 @@ export const AccountsPage = ({ showToast, initialSubTab = 'COA', standaloneMode 
 
   // Fetch Fee Classes
   const loadFeeClasses = async (force = false) => {
+    setLoadingClasses(true);
+    setClassesError(null);
     try {
       const res = await api.getFeeClasses(force);
       const list = Array.isArray(res) ? res : (res?.results || []);
@@ -195,6 +241,9 @@ export const AccountsPage = ({ showToast, initialSubTab = 'COA', standaloneMode 
       setFeeClasses(list);
     } catch (err) {
       console.error('Failed to load fee classes:', err);
+      setClassesError(err?.message || 'Could not load fee classes.');
+    } finally {
+      setLoadingClasses(false);
     }
   };
 
@@ -541,6 +590,99 @@ export const AccountsPage = ({ showToast, initialSubTab = 'COA', standaloneMode 
     const coaVal = parseFloat(accountDetailsData.receivable_summary.coa_receivable_1100 ?? selectedAccount.net_balance ?? 0);
     return rec1100GrandTotals.due - coaVal;
   }, [selectedAccount, accountDetailsData, rec1100GrandTotals.due]);
+
+  // Add Class validation & modal helpers
+  const normalizedClassName = newClassName.trim().replace(/\s+/g, ' ');
+  const normalizedClassSection = newClassSection.trim().replace(/\s+/g, '').toUpperCase();
+
+  const addClassErrors = useMemo(() => {
+    const errs = {};
+    if (!normalizedClassName) {
+      errs.name = 'Class is required.';
+    } else if (normalizedClassName.length > 30) {
+      errs.name = 'Class must be at most 30 characters.';
+    } else if (!/^[A-Za-z0-9\s\-\(\)\.]+$/.test(normalizedClassName)) {
+      errs.name = 'Use letters, digits, spaces, hyphens, brackets, or dots only.';
+    }
+
+    if (!normalizedClassSection) {
+      errs.section = 'Section is required.';
+    } else if (normalizedClassSection.length > 10) {
+      errs.section = 'Section must be at most 10 characters.';
+    } else if (!/^[A-Za-z0-9]+$/.test(normalizedClassSection)) {
+      errs.section = 'Use letters and digits only.';
+    }
+
+    if (!errs.name && !errs.section) {
+      const targetName = normalizedClassName.toLowerCase();
+      const dup = feeClasses.some((c) => {
+        const cName = String(c?.name || '').trim().replace(/\s+/g, ' ').toLowerCase();
+        const cSec = String(c?.section || '').trim().replace(/\s+/g, '').toUpperCase();
+        return cName === targetName && cSec === normalizedClassSection;
+      });
+      if (dup) {
+        errs.duplicate = `Class ${normalizedClassName} section ${normalizedClassSection} already exists`;
+      }
+    }
+    return errs;
+  }, [normalizedClassName, normalizedClassSection, feeClasses]);
+
+  const isAddClassValid = Object.keys(addClassErrors).length === 0;
+
+  const openAddClassModal = () => {
+    setNewClassName('');
+    setNewClassSection('');
+    setAddClassTouched({ name: false, section: false });
+    setAddClassAttempted(false);
+    setAddClassServerError('');
+    setShowAddClassModal(true);
+  };
+
+  const closeAddClassModal = () => {
+    if (addingClass) return;
+    setShowAddClassModal(false);
+  };
+
+  useEffect(() => {
+    if (!showAddClassModal) return;
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') closeAddClassModal();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [showAddClassModal, addingClass]);
+
+  const handleAddClassSubmit = async (e) => {
+    e.preventDefault();
+    setAddClassAttempted(true);
+    setAddClassServerError('');
+    if (!isAddClassValid || addingClass) return;
+
+    setAddingClass(true);
+    try {
+      const created = await api.createFeeClass({
+        name: normalizedClassName,
+        section: normalizedClassSection,
+      });
+      setFeeClasses((prev) => {
+        const updated = sortFeeClassesList([...prev, created]);
+        coaMemoryCache.feeClasses = updated;
+        return updated;
+      });
+      setShowAddClassModal(false);
+      setHighlightedClassId(created?.id ?? null);
+      setTimeout(() => setHighlightedClassId(null), 2500);
+      showToast?.({
+        type: 'success',
+        title: 'Class added',
+        message: `Class ${created?.name || normalizedClassName} (${created?.section || normalizedClassSection}) added.`,
+      });
+    } catch (err) {
+      setAddClassServerError(err?.message || 'Could not create class.');
+    } finally {
+      setAddingClass(false);
+    }
+  };
 
   return (
     <div className="space-y-6 pb-12">
@@ -1270,17 +1412,32 @@ export const AccountsPage = ({ showToast, initialSubTab = 'COA', standaloneMode 
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
+              {(loadingClasses || syncingClasses) && feeClasses.length > 0 && (
+                <span className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-700 mr-1">
+                  <Loader2 className="w-3.5 h-3.5 animate-spin [animation-duration:1.6s] motion-reduce:animate-none" />
+                  <span>{syncingClasses ? 'Syncing...' : 'Updating...'}</span>
+                </span>
+              )}
               <div className="text-xs text-slate-500 mr-1">
                 Total <span className="font-bold text-slate-800">{feeClasses.length}</span> classes
               </div>
               <button
                 type="button"
+                onClick={openAddClassModal}
+                className="min-h-[44px] sm:min-h-0 px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white border border-emerald-600 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer shadow-2xs"
+                title="Add a new Fee Class"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>Add Class</span>
+              </button>
+              <button
+                type="button"
                 onClick={handleSyncSchoolClasses}
                 disabled={syncingClasses}
-                className="px-3 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer disabled:opacity-50"
+                className="min-h-[44px] sm:min-h-0 px-3 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer disabled:opacity-50"
                 title="Sync school classes into Fee Classes"
               >
-                <RefreshCw className={`w-3.5 h-3.5 ${syncingClasses ? 'animate-spin' : ''}`} />
+                <RefreshCw className={`w-3.5 h-3.5 ${syncingClasses ? 'animate-spin [animation-duration:1.6s] motion-reduce:animate-none' : ''}`} />
                 <span>Sync Classes</span>
               </button>
               {feeClasses.length > 0 && (
@@ -1288,7 +1445,7 @@ export const AccountsPage = ({ showToast, initialSubTab = 'COA', standaloneMode 
                   type="button"
                   onClick={() => handleClearAccountsSection('classes')}
                   disabled={clearingSection}
-                  className="px-3 py-1.5 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer disabled:opacity-50"
+                  className="min-h-[44px] sm:min-h-0 px-3 py-1.5 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer disabled:opacity-50"
                   title="Delete all Fee Classes only (WhatsApp classes untouched)"
                 >
                   {clearingSection ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Trash2 className="w-3.5 h-3.5" />}
@@ -1312,7 +1469,51 @@ export const AccountsPage = ({ showToast, initialSubTab = 'COA', standaloneMode 
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {feeClasses.length === 0 ? (
+                {feeClasses.length === 0 && classesError ? (
+                  <tr>
+                    <td colSpan="7" className="py-12 px-4 text-center">
+                      <div className="flex flex-col items-center justify-center gap-2.5 text-rose-700">
+                        <AlertCircle className="w-6 h-6 text-rose-600" />
+                        <p className="text-xs font-semibold">{classesError}</p>
+                        <button
+                          type="button"
+                          onClick={() => loadFeeClasses(true)}
+                          className="px-3.5 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-bold cursor-pointer transition-colors"
+                        >
+                          Retry
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                ) : feeClasses.length === 0 && loadingClasses ? (
+                  showClassesLoader ? (
+                    <>
+                      <tr>
+                        <td colSpan="7" className="py-4 px-4 text-center">
+                          <div className="flex flex-col items-center justify-center gap-2 text-slate-500">
+                            <Loader2 className="w-6 h-6 animate-spin [animation-duration:1.6s] motion-reduce:animate-none text-emerald-600" />
+                            <span className="text-xs font-semibold text-slate-600">Loading classes...</span>
+                          </div>
+                        </td>
+                      </tr>
+                      {[0, 1, 2, 3].map((idx) => (
+                        <tr key={`class-skeleton-${idx}`}>
+                          <td className="py-3.5 px-4"><div className="h-4 w-12 bg-slate-100 animate-pulse motion-reduce:animate-none rounded-md" /></td>
+                          <td className="py-3.5 px-4"><div className="h-4 w-24 bg-slate-100 animate-pulse motion-reduce:animate-none rounded-md" /></td>
+                          <td className="py-3.5 px-4"><div className="h-5 w-10 bg-slate-100 animate-pulse motion-reduce:animate-none rounded-full" /></td>
+                          <td className="py-3.5 px-4"><div className="h-4 w-36 bg-slate-100 animate-pulse motion-reduce:animate-none rounded-md" /></td>
+                          <td className="py-3.5 px-4 text-center"><div className="h-4 w-20 bg-slate-100 animate-pulse motion-reduce:animate-none rounded-md mx-auto" /></td>
+                          <td className="py-3.5 px-4 text-center"><div className="h-5 w-14 bg-slate-100 animate-pulse motion-reduce:animate-none rounded-full mx-auto" /></td>
+                          <td className="py-3.5 px-4 text-center"><div className="h-6 w-8 bg-slate-100 animate-pulse motion-reduce:animate-none rounded-lg mx-auto" /></td>
+                        </tr>
+                      ))}
+                    </>
+                  ) : (
+                    <tr>
+                      <td colSpan="7" className="h-[240px]" />
+                    </tr>
+                  )
+                ) : feeClasses.length === 0 ? (
                   <tr>
                     <td colSpan="7" className="py-12 text-center text-slate-400">
                       No fee classes configured yet. Click "Sync Classes" above to populate.
@@ -1320,7 +1521,10 @@ export const AccountsPage = ({ showToast, initialSubTab = 'COA', standaloneMode 
                   </tr>
                 ) : (
                   feeClasses.map((cls) => (
-                    <tr key={cls.id} className="hover:bg-slate-50/80 transition-colors">
+                    <tr
+                      key={cls.id}
+                      className={`transition-colors ${cls.id === highlightedClassId ? 'bg-emerald-50/90' : 'hover:bg-slate-50/80'}`}
+                    >
                       <td className="py-3.5 px-4 font-mono text-slate-500">
                         #{cls.id}
                       </td>
@@ -2219,6 +2423,117 @@ export const AccountsPage = ({ showToast, initialSubTab = 'COA', standaloneMode 
                 Close Passbook
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL: ADD CLASS */}
+      {showAddClassModal && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-[1px] flex items-center justify-center p-3"
+          onClick={closeAddClassModal}
+        >
+          <div
+            className="w-[calc(100vw-24px)] max-w-md max-h-[calc(100dvh-24px)] overflow-y-auto bg-white rounded-2xl border border-slate-200 shadow-xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
+              <h3 className="text-base font-bold text-slate-900">Add Class</h3>
+              <button
+                type="button"
+                onClick={closeAddClassModal}
+                disabled={addingClass}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer disabled:opacity-50"
+                aria-label="Close"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleAddClassSubmit}>
+              <div className="p-5 space-y-4">
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                    Class <span className="text-rose-500">*</span>
+                  </label>
+                  <input
+                    type="text"
+                    value={newClassName}
+                    maxLength={30}
+                    onChange={(e) => {
+                      setNewClassName(e.target.value);
+                      setAddClassServerError('');
+                      if (!addClassTouched.name) setAddClassTouched((t) => ({ ...t, name: true }));
+                    }}
+                    onBlur={() => setAddClassTouched((t) => ({ ...t, name: true }))}
+                    placeholder="e.g. 1, 2, Nursery or 5th"
+                    autoFocus
+                    className="w-full min-h-[44px] px-3 py-2 bg-slate-50 focus:bg-white border border-slate-200 focus:border-emerald-500 rounded-xl text-base sm:text-xs text-slate-900 outline-none transition-all"
+                  />
+                  {(addClassTouched.name || addClassAttempted) && addClassErrors.name && (
+                    <p className="text-xs text-rose-600 font-medium mt-1">{addClassErrors.name}</p>
+                  )}
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                    Section <span className="text-rose-500">*</span>
+                  </label>
+                  <input
+                    type="text"
+                    value={newClassSection}
+                    maxLength={10}
+                    onChange={(e) => {
+                      setNewClassSection(e.target.value.toUpperCase());
+                      setAddClassServerError('');
+                      if (!addClassTouched.section) setAddClassTouched((t) => ({ ...t, section: true }));
+                    }}
+                    onBlur={() => setAddClassTouched((t) => ({ ...t, section: true }))}
+                    placeholder="e.g. A"
+                    className="w-full min-h-[44px] px-3 py-2 bg-slate-50 focus:bg-white border border-slate-200 focus:border-emerald-500 rounded-xl text-base sm:text-xs text-slate-900 uppercase outline-none transition-all"
+                  />
+                  {(addClassTouched.section || addClassAttempted) && addClassErrors.section && (
+                    <p className="text-xs text-rose-600 font-medium mt-1">{addClassErrors.section}</p>
+                  )}
+                </div>
+
+                {(addClassTouched.name || addClassTouched.section || addClassAttempted) && addClassErrors.duplicate && (
+                  <p className="text-xs text-rose-600 font-semibold">{addClassErrors.duplicate}</p>
+                )}
+
+                {addClassServerError && (
+                  <p className="text-xs text-rose-600 font-semibold">{addClassServerError}</p>
+                )}
+              </div>
+
+              <div className="px-5 py-4 bg-slate-50 border-t border-slate-200 flex flex-col-reverse sm:flex-row sm:justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={closeAddClassModal}
+                  disabled={addingClass}
+                  className="w-full sm:w-auto min-h-[44px] sm:min-h-0 px-4 py-2 bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 rounded-xl text-xs font-bold transition-colors cursor-pointer disabled:opacity-50"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={!isAddClassValid || addingClass}
+                  className="w-full sm:w-auto min-h-[44px] sm:min-h-0 px-4 py-2 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                >
+                  {addingClass ? (
+                    <>
+                      <Loader2 className="w-3.5 h-3.5 animate-spin [animation-duration:1.6s] motion-reduce:animate-none" />
+                      <span>Adding...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>Add Class</span>
+                    </>
+                  )}
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

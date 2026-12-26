@@ -253,6 +253,9 @@ export function CashHandoverCard({
           <Printer className="w-4 h-4" />
           <span>{printing ? 'Preparing Slip...' : 'Print Slip'}</span>
         </button>
+        <p className="text-[10px] text-slate-400 text-center">
+          Print tip: Set Margins to None &amp; Scale 100% for quarter-A4 fit.
+        </p>
       </div>
 
       <CashHandoverSlip

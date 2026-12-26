@@ -2326,6 +2326,15 @@ class OperatorStudentFeeSummaryView(APIView):
         })
 
 
+def _extract_additional_mobile(collected_by_str):
+    if not collected_by_str or "|" not in collected_by_str:
+        return ""
+    for part in collected_by_str.split("|")[1:]:
+        if part.startswith("ADD_MOB:"):
+            return part[8:].strip()
+    return ""
+
+
 class OperatorSendCashPaymentOTPView(APIView):
     """
     Operator API: Step 1 of Cash Collection.
@@ -2333,6 +2342,8 @@ class OperatorSendCashPaymentOTPView(APIView):
     Supports actual offline payment_date and waive_penalty for transition period flexibility.
     """
     def post(self, request):
+        from api.utils.phone import sanitize_phone_number, validate_phone_number
+
         student_id = request.data.get("student_id")
         amount = request.data.get("amount")
         quarter = request.data.get("quarter", "Q1")
@@ -2347,6 +2358,17 @@ class OperatorSendCashPaymentOTPView(APIView):
         activity_fee_id = request.data.get("activity_fee_id")
         note = request.data.get("note", "")
         cash_denominations = request.data.get("cash_denominations")
+        additional_mobile_raw = (request.data.get("additional_mobile") or "").strip()
+
+        if additional_mobile_raw:
+            if not validate_phone_number(additional_mobile_raw):
+                return Response(
+                    {"error": "Invalid mobile number. Please enter a valid 10 to 15 digit mobile number."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            norm_additional = sanitize_phone_number(additional_mobile_raw)
+        else:
+            norm_additional = ""
 
         if not student_id or not amount:
             return Response({"error": "student_id and amount are required."}, status=status.HTTP_400_BAD_REQUEST)
@@ -2373,11 +2395,19 @@ class OperatorSendCashPaymentOTPView(APIView):
                 activity_fee_id=activity_fee_id,
                 note=note,
                 cash_denominations=cash_denominations,
+                additional_mobile=norm_additional,
             )
 
             # Local Indian Standard Time (IST) formatting
             ist_now = timezone.localtime(timezone.now())
             ist_date_str = ist_now.strftime("%d-%b-%Y %I:%M %p")
+
+            norm_registered = sanitize_phone_number(student.whatsapp_number or "")
+            otp_recipients = []
+            if student.whatsapp_number:
+                otp_recipients.append(student.whatsapp_number)
+            if norm_additional and norm_additional != norm_registered:
+                otp_recipients.append(norm_additional)
 
             whatsapp_err = None
             try:
@@ -2387,36 +2417,37 @@ class OperatorSendCashPaymentOTPView(APIView):
                 # Official approved Meta utility template for cash payment processing OTP
                 # {{1}} = Amount, {{2}} = Student Name, {{3}} = OTP / Transaction Ref
                 target_otp_template = "fee_payment_update_v1"
-                res = async_to_sync(whatsapp_service.send_template_message)(
-                    recipient_number=student.whatsapp_number,
-                    template_name=target_otp_template,
-                    language_code="en_US",
-                    parameters=[amt_str, student.student_name, str(session.otp_code)]
-                )
-                succ = res.get("success", False)
-                wamid = res.get("message_id")
-                if not succ:
-                    whatsapp_err = res.get("error", "Failed to dispatch WhatsApp template.")
-                    logger.warning(f"[Fee OTP] Template {target_otp_template} dispatch failed: {whatsapp_err}")
-                else:
-                    logger.info(f"[Fee OTP] Successfully sent OTP template {target_otp_template} to {student.whatsapp_number} (wamid: {wamid})")
-
-                # Record in MessageLog
-                try:
-                    MessageLog.objects.create(
-                        recipient_number=student.whatsapp_number,
-                        student_name=student.student_name,
-                        class_name=student.fee_class.name if student.fee_class else None,
-                        section=student.fee_class.section if student.fee_class else None,
+                for recipient in otp_recipients:
+                    res = async_to_sync(whatsapp_service.send_template_message)(
+                        recipient_number=recipient,
                         template_name=target_otp_template,
-                        status="SENT" if succ else "FAILED",
-                        whatsapp_message_id=wamid,
-                        error_message=res.get("error") if not succ else None,
-                        sent_at=timezone.now() if succ else None,
-                        failed_at=timezone.now() if not succ else None,
+                        language_code="en_US",
+                        parameters=[amt_str, student.student_name, str(session.otp_code)]
                     )
-                except Exception as ml_err:
-                    logger.warning(f"[Fee OTP] Failed to write MessageLog: {ml_err}")
+                    succ = res.get("success", False)
+                    wamid = res.get("message_id")
+                    if not succ:
+                        whatsapp_err = res.get("error", "Failed to dispatch WhatsApp template.")
+                        logger.warning(f"[Fee OTP] Template {target_otp_template} dispatch failed for {recipient}: {whatsapp_err}")
+                    else:
+                        logger.info(f"[Fee OTP] Successfully sent OTP template {target_otp_template} to {recipient} (wamid: {wamid})")
+
+                    # Record in MessageLog
+                    try:
+                        MessageLog.objects.create(
+                            recipient_number=recipient,
+                            student_name=student.student_name,
+                            class_name=student.fee_class.name if student.fee_class else None,
+                            section=student.fee_class.section if student.fee_class else None,
+                            template_name=target_otp_template,
+                            status="SENT" if succ else "FAILED",
+                            whatsapp_message_id=wamid,
+                            error_message=res.get("error") if not succ else None,
+                            sent_at=timezone.now() if succ else None,
+                            failed_at=timezone.now() if not succ else None,
+                        )
+                    except Exception as ml_err:
+                        logger.warning(f"[Fee OTP] Failed to write MessageLog: {ml_err}")
 
             except Exception as wa_err:
                 whatsapp_err = str(wa_err)
@@ -2426,6 +2457,7 @@ class OperatorSendCashPaymentOTPView(APIView):
                 "message": "OTP generated and dispatched to parent's WhatsApp.",
                 "session_id": str(session.session_id),
                 "parent_phone_masked": f"******{student.whatsapp_number[-4:]}" if len(student.whatsapp_number) >= 4 else student.whatsapp_number,
+                "additional_mobile": norm_additional,
                 "amount": str(amount_dec),
                 "payment_mode": session.payment_mode,
                 "activity_fee_id": session.activity_fee_id,
@@ -2462,6 +2494,23 @@ class OperatorVerifyPaymentOTPView(APIView):
 
         if not session_id or not input_otp:
             return Response({"error": "session_id and otp_code are required."}, status=status.HTTP_400_BAD_REQUEST)
+
+        if "additional_mobile" in request.data:
+            from api.utils.phone import sanitize_phone_number
+            req_add_raw = (request.data.get("additional_mobile") or "").strip()
+            req_add_norm = sanitize_phone_number(req_add_raw) if req_add_raw else ""
+            try:
+                sess_obj = FeePaymentSession.objects.get(session_id=session_id)
+                sess_add = _extract_additional_mobile(sess_obj.collected_by)
+                if req_add_norm != sess_add:
+                    sess_obj.status = "CANCELLED"
+                    sess_obj.save(update_fields=["status"])
+                    return Response(
+                        {"error": "Mobile number changed after OTP was sent. Please request a new OTP."},
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+            except FeePaymentSession.DoesNotExist:
+                return Response({"error": "Invalid OTP session."}, status=status.HTTP_404_NOT_FOUND)
 
         if validate_only:
             try:
@@ -2536,49 +2585,59 @@ class OperatorVerifyPaymentOTPView(APIView):
             ist_now = timezone.localtime(timezone.now())
             receipt_date_str = session.journal_entry.date.strftime("%d-%b-%Y") if (session.journal_entry and session.journal_entry.date) else ist_now.strftime("%d-%b-%Y %I:%M %p")
 
+            session_additional_mobile = _extract_additional_mobile(session.collected_by)
             try:
                 from asgiref.sync import async_to_sync
                 from api.models import MessageLog
+                from api.utils.phone import sanitize_phone_number
                 paid_str = str(int(session.amount) if session.amount % 1 == 0 else session.amount)
                 rem_str = str(int(total_due_with_late_fees) if total_due_with_late_fees % 1 == 0 else total_due_with_late_fees)
+
+                norm_registered = sanitize_phone_number(student.whatsapp_number or "")
+                receipt_recipients = []
+                if student.whatsapp_number:
+                    receipt_recipients.append(student.whatsapp_number)
+                if session_additional_mobile and sanitize_phone_number(session_additional_mobile) != norm_registered:
+                    receipt_recipients.append(session_additional_mobile)
 
                 # Approved Meta utility template for official cash receipt confirmation
                 # {{1}} = Amount, {{2}} = Student Name, {{3}} = Receipt No, {{4}} = Updated Balance
                 target_receipt_template = "fee_receipt_confirmation_v1"
-                res = async_to_sync(whatsapp_service.send_template_message)(
-                    recipient_number=student.whatsapp_number,
-                    template_name=target_receipt_template,
-                    language_code="en_US",
-                    parameters=[
-                        paid_str,
-                        student.student_name,
-                        str(receipt_number),
-                        rem_str
-                    ]
-                )
-                succ = res.get("success", False)
-                wamid = res.get("message_id")
-                if not succ:
-                    logger.warning(f"[Fee Receipt] Template {target_receipt_template} dispatch failed ({res.get('error')})")
-                else:
-                    logger.info(f"[Fee Receipt] Successfully sent receipt via template {target_receipt_template} to {student.whatsapp_number} (wamid: {wamid})")
-
-                # Record in MessageLog
-                try:
-                    MessageLog.objects.create(
-                        recipient_number=student.whatsapp_number,
-                        student_name=student.student_name,
-                        class_name=student.fee_class.name if student.fee_class else None,
-                        section=student.fee_class.section if student.fee_class else None,
+                for recipient in receipt_recipients:
+                    res = async_to_sync(whatsapp_service.send_template_message)(
+                        recipient_number=recipient,
                         template_name=target_receipt_template,
-                        status="SENT" if succ else "FAILED",
-                        whatsapp_message_id=wamid,
-                        error_message=res.get("error") if not succ else None,
-                        sent_at=timezone.now() if succ else None,
-                        failed_at=timezone.now() if not succ else None,
+                        language_code="en_US",
+                        parameters=[
+                            paid_str,
+                            student.student_name,
+                            str(receipt_number),
+                            rem_str
+                        ]
                     )
-                except Exception as ml_err:
-                    logger.warning(f"[Fee Receipt] Failed to write MessageLog: {ml_err}")
+                    succ = res.get("success", False)
+                    wamid = res.get("message_id")
+                    if not succ:
+                        logger.warning(f"[Fee Receipt] Template {target_receipt_template} dispatch failed for {recipient} ({res.get('error')})")
+                    else:
+                        logger.info(f"[Fee Receipt] Successfully sent receipt via template {target_receipt_template} to {recipient} (wamid: {wamid})")
+
+                    # Record in MessageLog
+                    try:
+                        MessageLog.objects.create(
+                            recipient_number=recipient,
+                            student_name=student.student_name,
+                            class_name=student.fee_class.name if student.fee_class else None,
+                            section=student.fee_class.section if student.fee_class else None,
+                            template_name=target_receipt_template,
+                            status="SENT" if succ else "FAILED",
+                            whatsapp_message_id=wamid,
+                            error_message=res.get("error") if not succ else None,
+                            sent_at=timezone.now() if succ else None,
+                            failed_at=timezone.now() if not succ else None,
+                        )
+                    except Exception as ml_err:
+                        logger.warning(f"[Fee Receipt] Failed to write MessageLog: {ml_err}")
 
             except Exception as rc_err:
                 logger.warning(f"[Fee Receipt] Receipt WhatsApp confirmation note: {rc_err}")
@@ -2624,7 +2683,7 @@ class OperatorVerifyPaymentOTPView(APIView):
                 "student_name": student.student_name,
                 "parent_name": student.parent_name or "",
                 "class_name": cls_str,
-                "whatsapp_number": student.whatsapp_number or "",
+                "whatsapp_number": session_additional_mobile if session_additional_mobile else (student.whatsapp_number or ""),
                 "quarter": session.quarter,
                 "fee_category": (f"Activity: {session.activity_fee.title}" if session.activity_fee else ("Activity Fee" if session.quarter == "ACTIVITY" else f"Tuition Fee ({session.quarter})")),
                 "payment_mode": session.payment_mode or "CASH",

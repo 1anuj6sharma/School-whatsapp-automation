@@ -2145,7 +2145,8 @@ def ensure_slabs_for_imported_classes(class_rate_pairs, academic_year="2026-2027
 def generate_counter_payment_otp(
     student_id, amount, operator_name="Operator", quarter="Q1", academic_year="2026-2027",
     payment_date=None, waive_penalty=False, is_annual_advance=False, discount_amount=Decimal("0.00"),
-    gross_amount=None, payment_mode="CASH", activity_fee_id=None, note="", cash_denominations=None
+    gross_amount=None, payment_mode="CASH", activity_fee_id=None, note="", cash_denominations=None,
+    additional_mobile=""
 ):
     """
     Step 1 of Anti-Fraud Counter Collection:
@@ -2163,14 +2164,16 @@ def generate_counter_payment_otp(
     otp_code = f"{secrets.randbelow(900000) + 100000}"
     expires_at = timezone.now() + timezone.timedelta(minutes=5)
 
-    # Encode payment_date, waive_penalty, and discount safely into collected_by field
-    meta_parts = [operator_name or "Operator"]
+    # Encode payment_date, waive_penalty, discount, and optional additional_mobile into collected_by field
+    meta_parts = [(operator_name or "Operator")[:40]]
     if payment_date:
         meta_parts.append(f"DATE:{str(payment_date).strip()[:10]}")
     if waive_penalty:
         meta_parts.append("WAIVE:1")
     if is_annual_advance:
         meta_parts.append(f"ANNUAL_DISC:{discount_dec}")
+    if additional_mobile:
+        meta_parts.append(f"ADD_MOB:{str(additional_mobile).strip()[:20]}")
     collected_by_str = "|".join(meta_parts)[:150]
 
     act_obj = ActivityFee.objects.filter(id=activity_fee_id).first() if activity_fee_id else None

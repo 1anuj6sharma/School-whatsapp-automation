@@ -32,6 +32,7 @@ import {
   Pencil,
   Check,
   Hash,
+  Phone,
 } from 'lucide-react';
 import { api } from '../services/api';
 import { validateReceiptNumber } from '../utils/receiptNumber';
@@ -182,7 +183,27 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
   })();
 
   // OTP Verification Modal
+  const [additionalMobile, setAdditionalMobile] = useState('');
+  const [additionalMobileTouched, setAdditionalMobileTouched] = useState(false);
   const [showOtpModal, setShowOtpModal] = useState(false);
+
+  const additionalMobileValidation = (() => {
+    const trimmed = additionalMobile.trim();
+    if (!trimmed) return { valid: true, normalized: '', error: '' };
+    const digits = trimmed.replace(/\D/g, '').replace(/^0+/, '');
+    if (digits.length < 10 || digits.length > 15) {
+      return {
+        valid: false,
+        normalized: '',
+        error: 'Enter a valid 10 igit mobile number.',
+      };
+    }
+    return {
+      valid: true,
+      normalized: digits.length === 10 ? `91${digits}` : digits,
+      error: '',
+    };
+  })();
   const [otpSession, setOtpSession] = useState(null);
   const [inputOtp, setInputOtp] = useState('');
   const [verifyingOtp, setVerifyingOtp] = useState(false);
@@ -514,6 +535,8 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
     if (!isSameStudent) {
       setWaiveLatePenalty(false);
       setSelectedActivityFeeId('');
+      setAdditionalMobile('');
+      setAdditionalMobileTouched(false);
     }
 
     setSelectedStudent(st);
@@ -703,6 +726,11 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
       showToast?.({ type: 'error', title: 'Invalid Amount', message: 'Please enter valid fee amount.' });
       return;
     }
+    if (!additionalMobileValidation.valid) {
+      setAdditionalMobileTouched(true);
+      showToast?.({ type: 'error', title: 'Invalid Mobile Number', message: additionalMobileValidation.error });
+      return;
+    }
     if (paymentMode === 'CASH' && !isCashDenomValid) {
       showToast?.({ type: 'error', title: 'Cash Count Mismatch', message: 'Please verify cash received and change returned denominations.' });
       return;
@@ -733,6 +761,7 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
         is_annual_advance: !isActivityMode && applyAnnualDiscount,
         discount_amount: !isActivityMode && applyAnnualDiscount && annualDiscountInfo ? annualDiscountInfo.discount_amount : 0,
         gross_amount: !isActivityMode && applyAnnualDiscount && annualDiscountInfo ? (annualDiscountInfo.remaining_tuition || annualDiscountInfo.annual_tuition) : null,
+        additional_mobile: additionalMobileValidation.normalized,
       });
 
       setOtpSession(res);
@@ -801,10 +830,13 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
         payment_mode: effectiveMode,
         note: effectiveMode === 'ONLINE' ? paymentNote.trim() : '',
         cash_denominations: cashDenomPayload,
+        additional_mobile: additionalMobileValidation.normalized,
       });
 
       setShowOtpModal(false);
       setPaymentNote('');
+      setAdditionalMobile('');
+      setAdditionalMobileTouched(false);
       setReceivedDenoms(createEmptyDenomCounts());
       setReturnedDenoms(createEmptyDenomCounts());
       setVerifiedReceipt(res);
@@ -1734,21 +1766,57 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
                   </div>
                 )}
 
-                <div>
-                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                    {paymentMode === 'ONLINE' ? 'Online Amount Received (₹):' : 'Cash Received (₹):'}
-                  </label>
-                  <div className="relative">
-                    <IndianRupee className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                    <input
-                      type="number"
-                      step="0.01"
-                      placeholder="Amount"
-                      value={cashAmount}
-                      onChange={(e) => setCashAmount(e.target.value)}
-                      required
-                      className="w-full pl-9 pr-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-bold text-slate-900 outline-hidden"
-                    />
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                      {paymentMode === 'ONLINE' ? 'Online Amount Received (₹):' : 'Cash Received (₹):'}
+                    </label>
+                    <div className="relative">
+                      <IndianRupee className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                      <input
+                        type="number"
+                        step="0.01"
+                        placeholder="Amount"
+                        value={cashAmount}
+                        onChange={(e) => setCashAmount(e.target.value)}
+                        required
+                        className="w-full pl-9 pr-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-bold text-slate-900 outline-hidden"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                      Mobile Number
+                    </label>
+                    <div className="relative">
+                      <Phone className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                      <input
+                        type="tel"
+                        placeholder="Enter mobile number (optional)"
+                        value={additionalMobile}
+                        onChange={(e) => {
+                          setAdditionalMobile(e.target.value);
+                          if (!additionalMobileTouched) setAdditionalMobileTouched(true);
+                          if (showOtpModal || otpSession) {
+                            setShowOtpModal(false);
+                            setOtpSession(null);
+                            setInputOtp('');
+                          }
+                        }}
+                        onBlur={() => setAdditionalMobileTouched(true)}
+                        className={`w-full pl-9 pr-3 py-2 bg-white border rounded-xl text-xs font-bold text-slate-900 outline-hidden ${
+                          additionalMobileTouched && !additionalMobileValidation.valid
+                            ? 'border-rose-400'
+                            : 'border-slate-200'
+                        }`}
+                      />
+                    </div>
+                    {additionalMobileTouched && !additionalMobileValidation.valid && (
+                      <p className="text-[11px] text-rose-600 font-medium mt-1">
+                        {additionalMobileValidation.error}
+                      </p>
+                    )}
                   </div>
                 </div>
                 {livePaymentSplitText && (
@@ -2705,6 +2773,12 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
                     <span className="text-slate-500 shrink-0">Student:</span>
                     <span className="font-bold text-slate-900 text-right">{verifiedReceipt.student_name} {verifiedReceipt.class_name ? `(${verifiedReceipt.class_name})` : ''}</span>
                   </div>
+                  {verifiedReceipt.whatsapp_number && (
+                    <div className="flex justify-between gap-2">
+                      <span className="text-slate-500 shrink-0">Mobile:</span>
+                      <span className="font-mono font-semibold text-slate-800 text-right">{verifiedReceipt.whatsapp_number}</span>
+                    </div>
+                  )}
                   <div className="flex justify-between gap-2">
                     <span className="text-slate-500 shrink-0">Fee Category:</span>
                     <span className="font-bold text-slate-800 text-right">{verifiedReceipt.fee_category || verifiedReceipt.quarter}</span>
@@ -3040,6 +3114,12 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
               <span className="text-slate-600">Student</span>
               <span className="font-bold text-black text-right">{verifiedReceipt.student_name}</span>
             </div>
+            {verifiedReceipt.whatsapp_number && (
+              <div className="flex justify-between gap-2">
+                <span className="text-slate-600">Mobile</span>
+                <span className="font-mono font-bold text-black text-right">{verifiedReceipt.whatsapp_number}</span>
+              </div>
+            )}
             <div className="flex justify-between gap-2">
               <span className="text-slate-600">Class / Parent</span>
               <span className="font-bold text-black text-right">

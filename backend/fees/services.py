@@ -2712,10 +2712,18 @@ def get_cash_drawer_day_summary(date_val=None, academic_year="2026-2027"):
     - Total Concessions / Discounts granted today (Debits to 4090 on date_val)
     - Detailed list of receipts on date_val & existing closing report
     """
+    from mentor.services import get_mentor_day_totals
+
     check_date = date_val or timezone.now().date()
     if isinstance(check_date, str):
         from datetime import datetime
         check_date = datetime.strptime(check_date[:10], "%Y-%m-%d").date()
+
+    existing_closing = CashDrawerClosing.objects.filter(date=check_date, academic_year=academic_year).first()
+    mentor_totals = get_mentor_day_totals(
+        check_date,
+        closing_updated_at=existing_closing.updated_at if existing_closing else None,
+    )
 
     # 1. Prior closings & cumulative ledger totals (tracked separately — NOT added to today's expected cash)
     prior_closing = CashDrawerClosing.objects.filter(
@@ -2743,10 +2751,16 @@ def get_cash_drawer_day_summary(date_val=None, academic_year="2026-2027"):
         today_online=Sum("debit", filter=Q(account__code="1020", journal_entry__date=check_date, journal_entry__reference_type__in=receipt_refs)),
         today_disc=Sum("debit", filter=Q(account__code="4090", journal_entry__date=check_date)),
     )
-    cumulative_cash_total = ji_aggs["cum_cash"] or Decimal("0.00")
+    cumulative_student_cash = ji_aggs["cum_cash"] or Decimal("0.00")
+    cumulative_mentor_cash = mentor_totals["cumulative_cash"]
+    cumulative_cash_total = cumulative_student_cash + cumulative_mentor_cash
     cumulative_online_total = ji_aggs["cum_online"] or Decimal("0.00")
-    system_cash = ji_aggs["today_cash"] or Decimal("0.00")
-    system_online = ji_aggs["today_online"] or Decimal("0.00")
+    student_cash = ji_aggs["today_cash"] or Decimal("0.00")
+    student_online = ji_aggs["today_online"] or Decimal("0.00")
+    mentor_cash = mentor_totals["cash_today"]
+    mentor_online = mentor_totals["online_today"]
+    system_cash = student_cash + mentor_cash
+    system_online = student_online + mentor_online
     total_discounts = ji_aggs["today_disc"] or Decimal("0.00")
 
     previous_closing_cash = prior_closing.physical_cash_counted if prior_closing else Decimal("0.00")
@@ -2800,21 +2814,25 @@ def get_cash_drawer_day_summary(date_val=None, academic_year="2026-2027"):
     expected_drawer_cash = system_cash
 
     # 6. Check existing CashDrawerClosing
-    existing_closing = CashDrawerClosing.objects.filter(date=check_date, academic_year=academic_year).first()
     closing_data = None
     if existing_closing:
         live_closing_variance = existing_closing.physical_cash_counted - expected_drawer_cash
+        keep_saved = existing_closing.status == "APPROVED" or mentor_totals["post_closing_total"] > Decimal("0.00")
         closing_data = {
             "id": existing_closing.id,
             "date": existing_closing.date.strftime("%Y-%m-%d"),
             "opening_balance": str(existing_closing.opening_balance),
             "system_cash_collected": str(existing_closing.system_cash_collected),
             "system_online_collected": str(existing_closing.system_online_collected),
+            "student_cash_collected": str(existing_closing.student_cash_collected),
+            "mentor_cash_collected": str(existing_closing.mentor_cash_collected),
+            "student_online_collected": str(existing_closing.student_online_collected),
+            "mentor_online_collected": str(existing_closing.mentor_online_collected),
             "total_receipts_count": existing_closing.total_receipts_count,
             "total_discounts_granted": str(existing_closing.total_discounts_granted),
             "physical_cash_counted": str(existing_closing.physical_cash_counted),
             "denominations": existing_closing.denominations or {},
-            "variance": str(live_closing_variance if existing_closing.status != "APPROVED" else existing_closing.variance),
+            "variance": str(existing_closing.variance if keep_saved else live_closing_variance),
             "saved_variance": str(existing_closing.variance),
             "live_variance": str(live_closing_variance),
             "status": existing_closing.status,
@@ -2832,11 +2850,20 @@ def get_cash_drawer_day_summary(date_val=None, academic_year="2026-2027"):
         "opening_balance": opening_balance,
         "system_cash_collected": system_cash,
         "system_online_collected": system_online,
+        "student_cash_collected": student_cash,
+        "mentor_cash_collected": mentor_cash,
+        "student_online_collected": student_online,
+        "mentor_online_collected": mentor_online,
+        "post_closing_mentor_amount": mentor_totals["post_closing_total"],
+        "post_closing_mentor_cash": mentor_totals["post_closing_cash"],
+        "post_closing_mentor_online": mentor_totals["post_closing_online"],
         "previous_closing_cash": previous_closing_cash,
         "previous_closing_date": previous_closing_date,
         "prior_closed_total": prior_closed_total,
         "prior_closings_count": prior_closings_count,
         "cumulative_cash_total": cumulative_cash_total,
+        "cumulative_student_cash": cumulative_student_cash,
+        "cumulative_mentor_cash": cumulative_mentor_cash,
         "cumulative_online_total": cumulative_online_total,
         "total_receipts_count": len(sessions),
         "total_discounts_granted": total_discounts,
@@ -2858,10 +2885,18 @@ def record_cash_drawer_closing(
     Records or updates Day-End Cash Drawer Closing report for check_date ONLY.
     Calculates today-only variance (physical_cash_counted - system_cash_collected).
     """
+    from mentor.services import get_mentor_day_totals
+
     check_date = date_val or timezone.now().date()
     if isinstance(check_date, str):
         from datetime import datetime
         check_date = datetime.strptime(check_date[:10], "%Y-%m-%d").date()
+
+    existing_closing = CashDrawerClosing.objects.filter(date=check_date, academic_year=academic_year).first()
+    mentor_totals = get_mentor_day_totals(
+        check_date,
+        closing_updated_at=existing_closing.updated_at if existing_closing else None,
+    )
 
     day_summary = get_cash_drawer_day_summary(check_date, academic_year=academic_year)
     opening_bal = Decimal("0.00")
@@ -2881,6 +2916,10 @@ def record_cash_drawer_closing(
             "opening_balance": opening_bal,
             "system_cash_collected": system_cash,
             "system_online_collected": Decimal(str(day_summary["system_online_collected"])),
+            "student_cash_collected": Decimal(str(day_summary["student_cash_collected"])),
+            "mentor_cash_collected": Decimal(str(day_summary["mentor_cash_collected"])),
+            "student_online_collected": Decimal(str(day_summary["student_online_collected"])),
+            "mentor_online_collected": Decimal(str(day_summary["mentor_online_collected"])),
             "total_receipts_count": day_summary["total_receipts_count"],
             "total_discounts_granted": Decimal(str(day_summary["total_discounts_granted"])),
             "physical_cash_counted": counted_dec,
@@ -2910,6 +2949,10 @@ def principal_sign_cash_drawer(closing_id, principal_name="Principal", remarks="
     closing.opening_balance = Decimal("0.00")
     closing.system_cash_collected = Decimal(str(day_summary["system_cash_collected"]))
     closing.system_online_collected = Decimal(str(day_summary["system_online_collected"]))
+    closing.student_cash_collected = Decimal(str(day_summary["student_cash_collected"]))
+    closing.mentor_cash_collected = Decimal(str(day_summary["mentor_cash_collected"]))
+    closing.student_online_collected = Decimal(str(day_summary["student_online_collected"]))
+    closing.mentor_online_collected = Decimal(str(day_summary["mentor_online_collected"]))
     closing.total_receipts_count = day_summary["total_receipts_count"]
     closing.total_discounts_granted = Decimal(str(day_summary["total_discounts_granted"]))
     closing.variance = closing.physical_cash_counted - expected_cash

@@ -137,7 +137,16 @@ export function CashDrawerPage({ showToast }) {
     ) + Number(coinsTotal || 0);
 
   const expectedDrawerCash = summaryData ? Number(summaryData.system_cash_collected ?? summaryData.expected_drawer_cash ?? 0) : 0;
-  const variance = countedFromNotes - expectedDrawerCash;
+  const studentCash = Number(summaryData?.student_cash_collected || 0);
+  const mentorCash = Number(summaryData?.mentor_cash_collected || 0);
+  const studentOnline = Number(summaryData?.student_online_collected || 0);
+  const mentorOnline = Number(summaryData?.mentor_online_collected || 0);
+  const postClosingMentorAmount = Number(summaryData?.post_closing_mentor_amount || 0);
+  const hasPostClosingMentor = Boolean(summaryData?.closing) && postClosingMentorAmount > 0;
+  const reconciliationExpectedCash = hasPostClosingMentor
+    ? Number(summaryData.closing.system_cash_collected || 0)
+    : expectedDrawerCash;
+  const variance = countedFromNotes - reconciliationExpectedCash;
 
   // Submit Day-End Closing
   const handleSubmitClosing = async (e) => {
@@ -329,7 +338,7 @@ export function CashDrawerPage({ showToast }) {
                   ₹{Number(summaryData?.system_cash_collected || 0).toLocaleString('en-IN')}
                 </p>
               )}
-              <p className="text-[11px] text-emerald-600 font-medium mt-0.5">
+              <p className="text-[11px] text-emerald-600 font-medium mt-0.5 break-words">
                 {loading || !summaryData
                   ? 'Fetching cash receipts...'
                   : `Today's cash receipts (1010) • ${summaryData?.total_receipts_count || 0} verified today`}
@@ -534,7 +543,7 @@ export function CashDrawerPage({ showToast }) {
                     {loading || !summaryData ? (
                       <div className="h-4 w-16 bg-slate-200 animate-pulse rounded" />
                     ) : (
-                      <span className="font-bold text-slate-900 font-mono">₹{expectedDrawerCash.toLocaleString('en-IN')}</span>
+                      <span className="font-bold text-slate-900 font-mono">₹{reconciliationExpectedCash.toLocaleString('en-IN')}</span>
                     )}
                   </div>
                   <div className="flex justify-between text-slate-600 items-center">
@@ -583,6 +592,12 @@ export function CashDrawerPage({ showToast }) {
                         <div className="flex items-center gap-1.5 text-[11px] font-bold text-indigo-700 bg-indigo-50/60 p-2 rounded-xl border border-indigo-200">
                           <TrendingUp className="w-4 h-4 shrink-0" />
                           <span>Cash Excess: ₹{variance.toLocaleString('en-IN')} surplus in drawer.</span>
+                        </div>
+                      )}
+                      {hasPostClosingMentor && (
+                        <div className="mt-2 flex items-center gap-1.5 text-[11px] font-semibold text-amber-800 bg-amber-50 p-2 rounded-xl border border-amber-200 break-words">
+                          <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                          <span>Mentor payment of ₹{postClosingMentorAmount.toLocaleString('en-IN')} was added after closing</span>
                         </div>
                       )}
                     </div>
@@ -645,6 +660,10 @@ export function CashDrawerPage({ showToast }) {
                 coinsTotal={coinsTotal}
                 countedFromNotes={countedFromNotes}
                 onlineTotal={Number(summaryData?.system_online_collected || 0)}
+                studentCash={studentCash}
+                mentorCash={mentorCash}
+                studentOnline={studentOnline}
+                mentorOnline={mentorOnline}
               />
             </div>
           </div>

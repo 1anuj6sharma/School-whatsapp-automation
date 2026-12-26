@@ -34,6 +34,10 @@ export function CashHandoverSlip({
   coinsTotal = 0,
   cashTotal,
   onlineTotal,
+  studentCash = 0,
+  mentorCash = 0,
+  studentOnline = 0,
+  mentorOnline = 0,
 }) {
   if (!isOpen) return null;
 
@@ -52,6 +56,15 @@ export function CashHandoverSlip({
   const totalNoteCount = activeRows.reduce((sum, r) => sum + r.count, 0);
   const extraCoins = Number(coinsTotal || 0);
   const grandTotal = Number(cashTotal || 0) + Number(onlineTotal || 0);
+  const sCash = Number(studentCash || 0);
+  const sOnline = Number(studentOnline || 0);
+  const sTotal = sCash + sOnline;
+  const mCash = Number(mentorCash || 0);
+  const mOnline = Number(mentorOnline || 0);
+  const mTotal = mCash + mOnline;
+  const collectionCashTotal = sCash + mCash;
+  const collectionOnlineTotal = sOnline + mOnline;
+  const collectionGrandTotal = sTotal + mTotal;
   const isBank = handoverTarget === 'BANK';
 
   return createPortal(
@@ -160,7 +173,68 @@ export function CashHandoverSlip({
         <span className="font-mono font-bold text-black">₹{formatINR(onlineTotal)}</span>
       </div>
 
-      {/* 5. Summary Box */}
+      {/* 5. Day Collection Summary (Students + Mentors) */}
+      <div className="my-2" style={{ pageBreakInside: 'avoid', breakInside: 'avoid', fontVariantNumeric: 'tabular-nums' }}>
+        <div className="text-[10px] font-bold uppercase tracking-wider text-slate-800 mb-1">
+          DAY COLLECTION SUMMARY
+        </div>
+        <div className="grid grid-cols-2 gap-2.5 text-[10px]">
+          <div className="border border-slate-300 rounded overflow-hidden">
+            <div className="bg-slate-100 border-b border-slate-300 px-2.5 py-1 font-bold uppercase tracking-wide text-slate-800">
+              FROM STUDENTS (FEES)
+            </div>
+            <div className="p-2 space-y-1">
+              <div className="flex justify-between">
+                <span className="text-slate-600">Cash</span>
+                <span className="font-mono font-medium text-black">₹{formatINR(sCash)}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-600">Online</span>
+                <span className="font-mono font-medium text-black">₹{formatINR(sOnline)}</span>
+              </div>
+              <div className="flex justify-between border-t border-slate-300 pt-1 mt-1 font-bold text-black">
+                <span>Total</span>
+                <span className="font-mono">₹{formatINR(sTotal)}</span>
+              </div>
+            </div>
+          </div>
+
+          <div className="border border-slate-300 rounded overflow-hidden">
+            <div className="bg-slate-100 border-b border-slate-300 px-2.5 py-1 font-bold uppercase tracking-wide text-slate-800">
+              FROM MENTORS
+            </div>
+            <div className="p-2 space-y-1">
+              <div className="flex justify-between">
+                <span className="text-slate-600">Cash</span>
+                <span className="font-mono font-medium text-black">₹{formatINR(mCash)}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-600">Online</span>
+                <span className="font-mono font-medium text-black">₹{formatINR(mOnline)}</span>
+              </div>
+              <div className="flex justify-between border-t border-slate-300 pt-1 mt-1 font-bold text-black">
+                <span>Total</span>
+                <span className="font-mono">₹{formatINR(mTotal)}</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div className="mt-2 bg-slate-100 border border-slate-400 rounded px-3 py-1.5 flex justify-between items-center text-[11px]">
+          <div>
+            <span className="font-bold uppercase tracking-wide text-black block">TOTAL COLLECTED TODAY</span>
+            <span className="text-[9px] text-slate-600 font-mono">
+              Cash ₹{formatINR(collectionCashTotal)} • Online ₹{formatINR(collectionOnlineTotal)}
+            </span>
+          </div>
+          <span className="text-sm font-black font-mono text-black">₹{formatINR(collectionGrandTotal)}</span>
+        </div>
+        <div className="text-[8px] text-slate-500 mt-1 text-right">
+          As per records for {selectedDate}
+        </div>
+      </div>
+
+      {/* 6. Summary Box */}
       <div
         className="border border-slate-400 rounded p-2.5 my-2.5 grid grid-cols-3 gap-2 text-[11px]"
         style={{ pageBreakInside: 'avoid', breakInside: 'avoid', fontVariantNumeric: 'tabular-nums' }}
@@ -189,8 +263,8 @@ export function CashHandoverSlip({
         </div>
       )}
 
-      {/* 7. Footer & Signatures */}
-      <div className="pt-8 space-y-2" style={{ pageBreakInside: 'avoid', breakInside: 'avoid' }}>
+      {/* 8. Footer & Signatures */}
+      <div className="pt-5 space-y-1.5" style={{ pageBreakInside: 'avoid', breakInside: 'avoid' }}>
         <div className="flex justify-between items-end text-[10px] text-black">
           <div className="border-t border-slate-500 pt-1 w-40 text-center font-semibold">
             Cash Handler / Operator

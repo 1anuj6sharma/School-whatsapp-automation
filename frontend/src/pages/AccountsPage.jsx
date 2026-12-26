@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
   BookOpen,
   Eye,
@@ -47,6 +47,39 @@ export const invalidateCoaCache = () => {
   coaMemoryCache.feeStudents = null;
 };
 
+// Delayed-loading helper (200ms show delay, 400ms minimum visible duration to avoid flicker)
+function useDelayedLoading(isLoading, delayMs = 200, minVisibleMs = 400) {
+  const [visible, setVisible] = useState(false);
+  const shownAtRef = useRef(0);
+
+  useEffect(() => {
+    let showTimer = null;
+    let hideTimer = null;
+
+    if (isLoading) {
+      if (!visible) {
+        showTimer = setTimeout(() => {
+          shownAtRef.current = Date.now();
+          setVisible(true);
+        }, delayMs);
+      }
+    } else if (visible) {
+      const elapsed = Date.now() - shownAtRef.current;
+      const remaining = Math.max(0, minVisibleMs - elapsed);
+      hideTimer = setTimeout(() => {
+        setVisible(false);
+      }, remaining);
+    }
+
+    return () => {
+      if (showTimer) clearTimeout(showTimer);
+      if (hideTimer) clearTimeout(hideTimer);
+    };
+  }, [isLoading, visible, delayMs, minVisibleMs]);
+
+  return visible;
+}
+
 export const AccountsPage = ({ showToast, initialSubTab = 'COA', standaloneMode = false }) => {
   const [activeSubTab, setActiveSubTab] = useState(initialSubTab); // 'COA' | 'JOURNAL' | 'STUDENTS' | 'CLASSES'
   const [academicYear, setAcademicYear] = useState('2026-2027');
@@ -57,6 +90,8 @@ export const AccountsPage = ({ showToast, initialSubTab = 'COA', standaloneMode 
   const [accounts, setAccounts] = useState(() => (coaMemoryCache.academicYear === academicYear ? coaMemoryCache.accounts || [] : []));
   const [journalEntries, setJournalEntries] = useState(() => (coaMemoryCache.academicYear === academicYear ? coaMemoryCache.journalEntries || [] : []));
   const [feeStudents, setFeeStudents] = useState(() => (coaMemoryCache.academicYear === academicYear ? coaMemoryCache.feeStudents || [] : []));
+  const [loadingStudents, setLoadingStudents] = useState(() => !coaMemoryCache.feeStudents || coaMemoryCache.academicYear !== academicYear);
+  const showStudentsLoader = useDelayedLoading(loadingStudents && feeStudents.length === 0, 200, 400);
   const [feeClasses, setFeeClasses] = useState(() => coaMemoryCache.feeClasses || []);
   const [loading, setLoading] = useState(() => !coaMemoryCache.accounts || coaMemoryCache.academicYear !== academicYear);
   const [isRefreshing, setIsRefreshing] = useState(false);
@@ -138,6 +173,7 @@ export const AccountsPage = ({ showToast, initialSubTab = 'COA', standaloneMode 
 
   // Fetch Fee Students
   const loadFeeStudents = async () => {
+    setLoadingStudents(true);
     try {
       const res = await api.getFeeStudents({ academic_year: academicYear });
       const list = Array.isArray(res) ? res : (res?.students || res?.results || []);
@@ -145,6 +181,8 @@ export const AccountsPage = ({ showToast, initialSubTab = 'COA', standaloneMode 
       setFeeStudents(list);
     } catch (err) {
       console.error('Failed to load fee students:', err);
+    } finally {
+      setLoadingStudents(false);
     }
   };
 
@@ -1065,6 +1103,12 @@ export const AccountsPage = ({ showToast, initialSubTab = 'COA', standaloneMode 
               </p>
             </div>
             <div className="flex items-center gap-3">
+              {loadingStudents && feeStudents.length > 0 && (
+                <span className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-700">
+                  <Loader2 className="w-3.5 h-3.5 animate-spin [animation-duration:1.6s] motion-reduce:animate-none" />
+                  <span>Updating...</span>
+                </span>
+              )}
               <div className="text-xs text-slate-500">
                 Total <span className="font-bold text-slate-800">{filteredFeeStudents.length}</span> students
               </div>
@@ -1097,7 +1141,35 @@ export const AccountsPage = ({ showToast, initialSubTab = 'COA', standaloneMode 
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {filteredFeeStudents.length === 0 ? (
+                {feeStudents.length === 0 && loadingStudents ? (
+                  showStudentsLoader ? (
+                    <>
+                      <tr>
+                        <td colSpan="7" className="py-5 px-4 text-center">
+                          <div className="flex flex-col items-center justify-center gap-2 text-slate-500">
+                            <Loader2 className="w-6 h-6 animate-spin [animation-duration:1.6s] motion-reduce:animate-none text-emerald-600" />
+                            <span className="text-xs font-semibold text-slate-600">Loading students...</span>
+                          </div>
+                        </td>
+                      </tr>
+                      {[0, 1, 2, 3, 4].map((idx) => (
+                        <tr key={`skeleton-${idx}`}>
+                          <td className="py-3.5 px-4"><div className="h-4 w-20 bg-slate-100 animate-pulse motion-reduce:animate-none rounded-md" /></td>
+                          <td className="py-3.5 px-4"><div className="h-4 w-36 bg-slate-100 animate-pulse motion-reduce:animate-none rounded-md" /></td>
+                          <td className="py-3.5 px-4"><div className="h-4 w-24 bg-slate-100 animate-pulse motion-reduce:animate-none rounded-md" /></td>
+                          <td className="py-3.5 px-4"><div className="h-4 w-28 bg-slate-100 animate-pulse motion-reduce:animate-none rounded-md" /></td>
+                          <td className="py-3.5 px-4"><div className="h-4 w-24 bg-slate-100 animate-pulse motion-reduce:animate-none rounded-md" /></td>
+                          <td className="py-3.5 px-4 text-right"><div className="h-4 w-20 bg-slate-100 animate-pulse motion-reduce:animate-none rounded-md ml-auto" /></td>
+                          <td className="py-3.5 px-4 text-center"><div className="h-6 w-20 bg-slate-100 animate-pulse motion-reduce:animate-none rounded-lg mx-auto" /></td>
+                        </tr>
+                      ))}
+                    </>
+                  ) : (
+                    <tr>
+                      <td colSpan="7" className="h-[280px]" />
+                    </tr>
+                  )
+                ) : filteredFeeStudents.length === 0 ? (
                   <tr>
                     <td colSpan="7" className="py-12 text-center text-slate-400">
                       No fee students found.

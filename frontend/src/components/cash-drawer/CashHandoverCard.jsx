@@ -22,6 +22,10 @@ export function CashHandoverCard({
   coinsTotal = 0,
   countedFromNotes = 0,
   onlineTotal = 0,
+  studentCash = 0,
+  mentorCash = 0,
+  studentOnline = 0,
+  mentorOnline = 0,
 }) {
   const [handoverTarget, setHandoverTarget] = useState('HOME'); // 'HOME' | 'BANK'
   const [bankName, setBankName] = useState('');
@@ -267,6 +271,10 @@ export function CashHandoverCard({
         coinsTotal={coinsTotal}
         cashTotal={countedFromNotes}
         onlineTotal={onlineTotal}
+        studentCash={studentCash}
+        mentorCash={mentorCash}
+        studentOnline={studentOnline}
+        mentorOnline={mentorOnline}
       />
     </>
   );

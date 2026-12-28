@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { Home, Building2, Printer, AlertTriangle, Wallet } from 'lucide-react';
-import { triggerPortalPrint } from '../../utils/printHelper';
+import { triggerIsolatedReceiptPrint } from '../../utils/printHelper';
 import { CashHandoverSlip } from './CashHandoverSlip';
 
 const IFSC_REGEX = /^[A-Z]{4}0[A-Z0-9]{6}$/;
@@ -100,7 +100,7 @@ export function CashHandoverCard({
     };
     window.addEventListener('afterprint', restore);
 
-    triggerPortalPrint();
+    triggerIsolatedReceiptPrint('printable-receipt');
 
     setTimeout(() => {
       document.title = prevTitle;
@@ -254,7 +254,7 @@ export function CashHandoverCard({
           <span>{printing ? 'Preparing Slip...' : 'Print Slip'}</span>
         </button>
         <p className="text-[10px] text-slate-400 text-center">
-          Print tip: Set Margins to None &amp; Scale 100% for quarter-A4 fit.
+          Set paper size 10.4 x 14.5 cm, margins None, scale 100%.
         </p>
       </div>
 

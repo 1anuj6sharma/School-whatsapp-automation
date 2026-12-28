@@ -26,6 +26,8 @@ from .views import (
     OperatorRecordOfflinePaymentView,
     OperatorReceiptCounterView,
     OperatorReceiptNumberCheckView,
+    OperatorFeeReceiptsListView,
+    OperatorFeeReceiptDetailView,
     # Phase 2 Endpoints
     ActivityFeeListCreateView,
     ActivityFeeDetailView,
@@ -94,6 +96,10 @@ urlpatterns = [
     path("operator/receipt-counter/", OperatorReceiptCounterView.as_view(), name="operator-receipt-counter-slash"),
     path("operator/receipt-counter/check", OperatorReceiptNumberCheckView.as_view(), name="operator-receipt-counter-check"),
     path("operator/receipt-counter/check/", OperatorReceiptNumberCheckView.as_view(), name="operator-receipt-counter-check-slash"),
+    path("operator/receipts", OperatorFeeReceiptsListView.as_view(), name="operator-fee-receipts-list"),
+    path("operator/receipts/", OperatorFeeReceiptsListView.as_view(), name="operator-fee-receipts-list-slash"),
+    path("operator/receipts/<uuid:session_id>", OperatorFeeReceiptDetailView.as_view(), name="operator-fee-receipt-detail"),
+    path("operator/receipts/<uuid:session_id>/", OperatorFeeReceiptDetailView.as_view(), name="operator-fee-receipt-detail-slash"),
 
     # ── Phase 2: Extracurricular Activities ──
     path("management/activities", ActivityFeeListCreateView.as_view(), name="activity-fees-list-create"),

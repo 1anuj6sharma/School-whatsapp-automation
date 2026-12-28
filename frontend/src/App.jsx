@@ -25,6 +25,7 @@ import { SettingsPage } from './pages/SettingsPage';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import MentorPaymentPage from './pages/mentor/MentorPaymentPage';
 import MentorPassbookPage from './pages/mentor/MentorPassbookPage';
+import { ReportsPage } from './pages/ReportsPage';
 
 const VALID_TABS = new Set([
   'dashboard',
@@ -45,6 +46,7 @@ const VALID_TABS = new Set([
   'student-passbook',
   'fee-student-ledger',
   'fee-classes',
+  'reports',
   'fee-students-mgmt',
   'fee-management',
   'activity-fees',
@@ -285,6 +287,8 @@ export function App() {
         return { title: 'Fee Students Ledger Roster', subtitle: 'Individual sub-ledger receivables (1100-xxx) & live balances' };
       case 'fee-classes':
         return { title: 'Fee Classes Directory', subtitle: 'Official academic class sections and fee mappings' };
+      case 'reports':
+        return { title: 'Fee Receipt Reports', subtitle: 'Search, view & reprint saved student fee receipts' };
       case 'fee-students-mgmt':
         return { title: 'Fee Students', subtitle: 'Manage fee students, Excel/CSV bulk import & sub-ledger accounts' };
       case 'fee-management':
@@ -354,7 +358,7 @@ export function App() {
           title={title}
           subtitle={subtitle}
           onQuickSendClick={
-            !['accounts', 'fee-counter', 'cash-drawer', 'quarter-due-list', 'student-passbook', 'fee-student-ledger', 'fee-classes', 'fee-students-mgmt', 'fee-management', 'activity-fees', 'post-active-fees'].includes(activeTab) && activeTab !== 'send-message'
+            !['accounts', 'fee-counter', 'cash-drawer', 'quarter-due-list', 'student-passbook', 'fee-student-ledger', 'fee-classes', 'reports', 'fee-students-mgmt', 'fee-management', 'activity-fees', 'post-active-fees'].includes(activeTab) && activeTab !== 'send-message'
               ? () => setActiveTab('send-message')
               : undefined
           }
@@ -405,6 +409,7 @@ export function App() {
                 onNavigate={handleNavigate}
               />
             )}
+            {activeTab === 'reports' && <ReportsPage showToast={addToast} />}
             {activeTab === 'mentor-payment' && <MentorPaymentPage onNavigate={handleNavigate} />}
             {activeTab === 'mentor-passbook' && <MentorPassbookPage />}
             {activeTab === 'send-message' && (

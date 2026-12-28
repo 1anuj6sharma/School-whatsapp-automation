@@ -173,14 +173,11 @@
   }
 
   body.has-print-portal .print-quarter-sheet {
-    width: 105mm !important;
-    max-height: 148.5mm !important;
-    padding: 3mm !important;
     margin: 0 !important;
+    padding: 0 !important;
     box-sizing: border-box !important;
     page-break-inside: avoid !important;
     break-inside: avoid !important;
-    overflow: hidden !important;
   }
 
   body.has-print-portal #printable-passbook {

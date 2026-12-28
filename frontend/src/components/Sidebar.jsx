@@ -21,6 +21,7 @@ import {
   Clock,
   Sparkles,
   Banknote,
+  FileText,
 } from 'lucide-react';
 
 const ACCOUNTING_TABS = [
@@ -31,6 +32,7 @@ const ACCOUNTING_TABS = [
   'student-passbook',
   'fee-student-ledger',
   'fee-classes',
+  'reports',
   'fee-students-mgmt',
   'fee-management',
   'activity-fees',
@@ -80,6 +82,7 @@ export const Sidebar = ({ activeTab, setActiveTab, isOpen, onClose, currentUser,
     { id: 'accounts', label: 'Chart of Accounts (COA)', icon: Scale },
     { id: 'fee-student-ledger', label: 'Fee Students Ledger Roster', icon: Users },
     { id: 'fee-classes', label: 'Fee Classes', icon: GraduationCap },
+    { id: 'reports', label: 'Reports', icon: FileText },
   ];
 
   const managementNavItems = [

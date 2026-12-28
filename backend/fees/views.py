@@ -2676,11 +2676,11 @@ class OperatorVerifyPaymentOTPView(APIView):
                         payment_allocation.append({"quarter": qk, "label": f"{qk} Late Penalty", "amount": str(pv)})
 
             cls_str = f"{student.fee_class.name} ({student.fee_class.section})" if (student.fee_class and student.fee_class.section) else (student.fee_class.name if student.fee_class else "General")
-            return Response({
-                "message": "Payment verified and recorded in Double-Entry Ledger successfully!",
+            receipt_payload = {
                 "receipt_number": receipt_number,
                 "student_id": student.id,
                 "student_name": student.student_name,
+                "admission_number": student.admission_number or "",
                 "parent_name": student.parent_name or "",
                 "class_name": cls_str,
                 "whatsapp_number": session_additional_mobile if session_additional_mobile else (student.whatsapp_number or ""),
@@ -2702,6 +2702,19 @@ class OperatorVerifyPaymentOTPView(APIView):
                 "cash_denominations": session.cash_denominations if (session.payment_mode or "CASH") == "CASH" else None,
                 "date": receipt_date_str,
                 "status": "VERIFIED",
+            }
+            try:
+                session.receipt_snapshot = {
+                    **receipt_payload,
+                    "school_name": "Wonder World School, Firozabad",
+                }
+                session.save(update_fields=["receipt_snapshot"])
+            except Exception as snap_err:
+                logger.warning(f"[Fee Receipt] Could not save receipt_snapshot for {receipt_number}: {snap_err}")
+
+            return Response({
+                "message": "Payment verified and recorded in Double-Entry Ledger successfully!",
+                **receipt_payload,
                 "next_receipt_number": resolve_next_free_receipt_number(receipt_number),
             })
 
@@ -3610,3 +3623,213 @@ class OperatorReceiptNumberCheckView(APIView):
             "error": "Receipt number already used." if used else None,
             "cleaned": cleaned,
         })
+
+
+def _parse_allocation_from_narration(narration):
+    """Extract per-quarter FEE and PEN allocation lines from a saved JournalEntry narration."""
+    if not narration:
+        return []
+    import re
+    fee_alloc_map = {}
+    pen_alloc_map = {}
+    fm = re.search(r"\[FEE:([^\]]+)\]", narration)
+    if fm:
+        for part in fm.group(1).split(","):
+            if "=" in part:
+                qk, qv = part.split("=", 1)
+                try:
+                    fee_alloc_map[qk.strip().upper()] = Decimal(qv.strip())
+                except Exception:
+                    pass
+    pm = re.search(r"\[PEN:([^\]]+)\]", narration)
+    if pm:
+        for part in pm.group(1).split(","):
+            if "=" in part:
+                qk, qv = part.split("=", 1)
+                try:
+                    pen_alloc_map[qk.strip().upper()] = Decimal(qv.strip())
+                except Exception:
+                    pass
+    rows = []
+    for qk in ("Q1", "Q2", "Q3", "Q4"):
+        fv = fee_alloc_map.get(qk, Decimal("0.00"))
+        pv = pen_alloc_map.get(qk, Decimal("0.00"))
+        if fv > 0:
+            rows.append({"quarter": qk, "label": f"{qk} Tuition", "amount": str(fv)})
+        if pv > 0:
+            rows.append({"quarter": qk, "label": f"{qk} Late Penalty", "amount": str(pv)})
+    return rows
+
+
+def _serialize_session_receipt(session, include_detail=False):
+    """
+    Build a receipt payload strictly from saved FeePaymentSession / receipt_snapshot data.
+    Never recalculates dues or mutates stored amounts.
+    """
+    snap = session.receipt_snapshot if isinstance(session.receipt_snapshot, dict) else None
+    if snap:
+        base = {
+            **snap,
+            "session_id": str(session.session_id),
+            "created_at": timezone.localtime(session.created_at).isoformat() if session.created_at else None,
+            "has_snapshot": True,
+            "is_archived_fallback": False,
+        }
+        return base
+
+    student = session.student
+    cls_str = (
+        f"{student.fee_class.name} ({student.fee_class.section})"
+        if (student and student.fee_class and student.fee_class.section)
+        else (student.fee_class.name if (student and student.fee_class) else "General")
+    )
+    add_mob = _extract_additional_mobile(session.collected_by)
+    ist_created = timezone.localtime(session.created_at) if session.created_at else None
+    receipt_date_str = (
+        session.journal_entry.date.strftime("%d-%b-%Y")
+        if (session.journal_entry and session.journal_entry.date)
+        else (ist_created.strftime("%d-%b-%Y %I:%M %p") if ist_created else "—")
+    )
+    fee_category = (
+        f"Activity: {session.activity_fee.title}"
+        if session.activity_fee
+        else ("Activity Fee" if session.quarter == "ACTIVITY" else f"Tuition Fee ({session.quarter})")
+    )
+    mode = session.payment_mode or "CASH"
+
+    payload = {
+        "session_id": str(session.session_id),
+        "receipt_number": session.receipt_number or "",
+        "student_id": student.id if student else None,
+        "student_name": student.student_name if student else "—",
+        "admission_number": (student.admission_number or "") if student else "",
+        "parent_name": (student.parent_name or "") if student else "",
+        "class_name": cls_str,
+        "whatsapp_number": add_mob or (student.whatsapp_number if student else "") or "",
+        "quarter": session.quarter,
+        "fee_category": fee_category,
+        "payment_mode": mode,
+        "amount_paid": str(session.amount),
+        "discount_amount": str(session.discount_amount or Decimal("0.00")),
+        "collected_by": (session.collected_by or "Fee Counter Operator").split("|")[0],
+        "note": session.note or "",
+        "date": receipt_date_str,
+        "created_at": ist_created.isoformat() if ist_created else None,
+        "status": session.status,
+        "has_snapshot": False,
+        "is_archived_fallback": True,
+    }
+    if include_detail:
+        narr = session.journal_entry.narration if session.journal_entry else ""
+        payload.update({
+            "school_name": "Wonder World School, Firozabad",
+            "base_due": None,
+            "late_penalty": None,
+            "remaining_penalty_balance": None,
+            "tuition_balance": None,
+            "new_due_balance": None,
+            "total_due_with_late_fees": None,
+            "activity_due": None,
+            "payment_allocation": _parse_allocation_from_narration(narr),
+            "cash_denominations": session.cash_denominations if mode == "CASH" else None,
+        })
+    return payload
+
+
+class OperatorFeeReceiptsListView(APIView):
+    """
+    GET /api/fees/operator/receipts
+    Read-only searchable/filterable archive of verified student fee receipts.
+    """
+    def get(self, request):
+        from datetime import datetime, time as dt_time
+        from zoneinfo import ZoneInfo
+
+        academic_year = request.query_params.get("academic_year") or "2026-2027"
+        search = (request.query_params.get("search") or "").strip()
+        payment_mode = (request.query_params.get("payment_mode") or "ALL").strip().upper()
+        date_from = (request.query_params.get("date_from") or "").strip()
+        date_to = (request.query_params.get("date_to") or "").strip()
+
+        try:
+            page = max(1, int(request.query_params.get("page") or 1))
+        except (TypeError, ValueError):
+            page = 1
+        try:
+            page_size = min(200, max(1, int(request.query_params.get("page_size") or 50)))
+        except (TypeError, ValueError):
+            page_size = 50
+
+        qs = (
+            FeePaymentSession.objects.select_related(
+                "student", "student__fee_class", "activity_fee", "journal_entry"
+            )
+            .filter(status="VERIFIED", academic_year=academic_year)
+            .order_by("-created_at")
+        )
+
+        if payment_mode in ("CASH", "ONLINE"):
+            qs = qs.filter(payment_mode=payment_mode)
+
+        ist = ZoneInfo("Asia/Kolkata")
+        min_start_ist = datetime(2026, 12, 1, 0, 0, 0, tzinfo=ist)
+        today_end_ist = datetime.combine(timezone.localtime(timezone.now()).date(), dt_time.max, tzinfo=ist)
+        qs = qs.filter(created_at__gte=min_start_ist, created_at__lte=today_end_ist)
+        if date_from:
+            try:
+                d_from = datetime.strptime(date_from[:10], "%Y-%m-%d").date()
+                qs = qs.filter(created_at__gte=datetime.combine(d_from, dt_time.min, tzinfo=ist))
+            except ValueError:
+                pass
+        if date_to:
+            try:
+                d_to = datetime.strptime(date_to[:10], "%Y-%m-%d").date()
+                qs = qs.filter(created_at__lte=datetime.combine(d_to, dt_time.max, tzinfo=ist))
+            except ValueError:
+                pass
+
+        if search:
+            qs = qs.filter(
+                Q(receipt_number__icontains=search)
+                | Q(student__student_name__icontains=search)
+                | Q(student__admission_number__icontains=search)
+                | Q(student__parent_name__icontains=search)
+                | Q(student__whatsapp_number__icontains=search)
+                | Q(parent_phone__icontains=search)
+                | Q(collected_by__icontains=search)
+            )
+
+        agg = qs.aggregate(total_amount=Sum("amount"), total_count=Count("session_id"))
+        total_count = agg.get("total_count") or 0
+        total_amount = agg.get("total_amount") or Decimal("0.00")
+        total_pages = max(1, (total_count + page_size - 1) // page_size)
+        offset = (page - 1) * page_size
+        rows = list(qs[offset:offset + page_size])
+
+        return Response({
+            "results": [_serialize_session_receipt(s, include_detail=False) for s in rows],
+            "total_count": total_count,
+            "total_amount": str(total_amount),
+            "page": page,
+            "page_size": page_size,
+            "total_pages": total_pages,
+            "academic_year": academic_year,
+        })
+
+
+class OperatorFeeReceiptDetailView(APIView):
+    """
+    GET /api/fees/operator/receipts/<uuid:session_id>
+    Returns the frozen receipt_snapshot (or reconstructed archived copy without live due recalculation).
+    """
+    def get(self, request, session_id):
+        session = (
+            FeePaymentSession.objects.select_related(
+                "student", "student__fee_class", "activity_fee", "journal_entry"
+            )
+            .filter(session_id=session_id, status="VERIFIED")
+            .first()
+        )
+        if not session:
+            return Response({"error": "Receipt not found."}, status=status.HTTP_404_NOT_FOUND)
+        return Response(_serialize_session_receipt(session, include_detail=True))

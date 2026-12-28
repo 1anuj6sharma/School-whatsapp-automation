@@ -1,0 +1,218 @@
+import React from 'react';
+import { CashDetailsTables, CashDetailsSummary } from './CashDetailsTables';
+import { PrintQuarterSheet, SCHOOL_NAME } from './PrintQuarterSheet';
+
+export function buildFeeReceiptDisplay(receipt, fallbackStudent = null) {
+  const srRaw = String(receipt?.admission_number || fallbackStudent?.admission_number || '').trim();
+  const srNo = srRaw || '—';
+
+  const rawCat = String(receipt?.fee_category || receipt?.quarter || '').trim();
+  const displayCategory =
+    rawCat.toUpperCase() === 'OTHER' || rawCat.toUpperCase() === 'TUITION FEE (OTHER)'
+      ? 'Tuition Fee'
+      : rawCat.replace(/\s*\(OTHER\)\s*$/i, '') || '—';
+
+  const hasPenaltyField =
+    (receipt?.remaining_penalty_balance !== undefined && receipt?.remaining_penalty_balance !== null) ||
+    (receipt?.late_penalty !== undefined && receipt?.late_penalty !== null);
+  const latePenaltyDue = hasPenaltyField
+    ? Number(receipt?.remaining_penalty_balance ?? receipt?.late_penalty ?? 0)
+    : null;
+
+  const hasTuitionField =
+    (receipt?.base_due !== undefined && receipt?.base_due !== null) ||
+    (receipt?.tuition_balance !== undefined && receipt?.tuition_balance !== null) ||
+    (receipt?.total_due_with_late_fees !== undefined && receipt?.total_due_with_late_fees !== null) ||
+    (receipt?.new_due_balance !== undefined && receipt?.new_due_balance !== null);
+
+  let totalTuitionDue = null;
+  if (hasTuitionField) {
+    if (receipt?.base_due !== undefined && receipt?.base_due !== null) {
+      totalTuitionDue = Number(receipt.base_due);
+    } else if (receipt?.tuition_balance !== undefined && receipt?.tuition_balance !== null) {
+      totalTuitionDue = Math.max(0, Number(receipt.tuition_balance) - Number(latePenaltyDue || 0));
+    } else {
+      totalTuitionDue = Math.max(
+        0,
+        Number(receipt?.total_due_with_late_fees ?? receipt?.new_due_balance ?? 0) - Number(latePenaltyDue || 0)
+      );
+    }
+  }
+
+  const totalDue =
+    latePenaltyDue !== null && totalTuitionDue !== null ? latePenaltyDue + totalTuitionDue : null;
+
+  const rawAlloc = Array.isArray(receipt?.payment_allocation) ? receipt.payment_allocation : [];
+  const tuitionAllocRows = rawAlloc.filter((r) => !/late penalty/i.test(String(r?.label || '')));
+  const latePenaltyPaid = rawAlloc
+    .filter((r) => /late penalty/i.test(String(r?.label || '')))
+    .reduce((sum, r) => sum + Number(r?.amount || 0), 0);
+
+  return {
+    srNo,
+    displayCategory,
+    latePenaltyDue,
+    totalTuitionDue,
+    totalDue,
+    tuitionAllocRows,
+    latePenaltyPaid,
+    hasAllocation: tuitionAllocRows.length > 0 || latePenaltyPaid > 0,
+  };
+}
+
+/**
+ * Shared 10.4 x 14.5 cm (9.44 x 11.36 cm box) Fee Receipt Slip used by both
+ * Cash & OTP Counter and Reports reprint.
+ */
+export function FeeReceiptSlip({ receipt, fallbackStudent = null, id = 'printable-receipt' }) {
+  if (!receipt) return null;
+
+  const hasCashDetails = receipt.payment_mode !== 'ONLINE' && Boolean(receipt.cash_denominations);
+  const rcpDisplay = buildFeeReceiptDisplay(receipt, fallbackStudent);
+
+  return (
+    <PrintQuarterSheet
+      id={id}
+      schoolName={receipt.school_name || SCHOOL_NAME}
+      subtitle="OFFICIAL FEE RECEIPT (OTP VERIFIED)"
+      metaLeft={`Receipt No: ${receipt.receipt_number}`}
+      metaRight={`Date: ${receipt.date}`}
+    >
+      {/* Student & Payment */}
+      <div className="border-t border-slate-300 pt-[0.6mm] space-y-[0.35mm] text-[6.8pt] leading-[1.15]">
+        <div className="text-[7.2pt] font-bold uppercase text-slate-800 border-b border-slate-300 pb-[0.3mm]">
+          STUDENT &amp; PAYMENT
+        </div>
+        <div className="flex justify-between gap-2">
+          <span className="text-slate-600">Student</span>
+          <span className="font-bold text-black text-right">{receipt.student_name}</span>
+        </div>
+        <div className="flex justify-between gap-2">
+          <span className="text-slate-600">SR No</span>
+          <span className="font-mono font-bold text-black text-right break-words">{rcpDisplay.srNo}</span>
+        </div>
+        {receipt.whatsapp_number && (
+          <div className="flex justify-between gap-2">
+            <span className="text-slate-600">Mobile</span>
+            <span className="font-mono font-bold text-black text-right">{receipt.whatsapp_number}</span>
+          </div>
+        )}
+        <div className="flex justify-between gap-2">
+          <span className="text-slate-600">Class / Parent</span>
+          <span className="font-bold text-black text-right">
+            {receipt.class_name || '—'}{receipt.parent_name ? ` • ${receipt.parent_name}` : ''}
+          </span>
+        </div>
+        <div className="flex justify-between gap-2">
+          <span className="text-slate-600">Category</span>
+          <span className="font-bold text-black text-right">{rcpDisplay.displayCategory}</span>
+        </div>
+        <div className="flex justify-between gap-2">
+          <span className="text-slate-600">Payment Mode</span>
+          <span className="font-bold text-black text-right">
+            {receipt.payment_mode === 'ONLINE' ? 'Online / UPI' : 'Cash'}
+          </span>
+        </div>
+        {receipt.reference_number && (
+          <div className="flex justify-between gap-2">
+            <span className="text-slate-600">Reference / UTR</span>
+            <span className="font-mono font-bold text-black text-right">{receipt.reference_number}</span>
+          </div>
+        )}
+
+        {/* Highlighted AMOUNT PAID box */}
+        <div className="my-[0.5mm] px-[2mm] py-[0.5mm] bg-slate-100 border border-slate-700 rounded-xs flex items-center justify-between">
+          <span className="text-[7pt] font-bold uppercase text-black">AMOUNT PAID</span>
+          <span className="text-[9pt] font-black font-mono text-black">
+            ₹{Number(receipt.amount_paid || 0).toLocaleString('en-IN')}
+          </span>
+        </div>
+
+        {Number(receipt.discount_amount || 0) > 0 && (
+          <div className="flex justify-between text-[7pt] text-slate-700">
+            <span>10% Advance Discount</span>
+            <span className="font-mono font-semibold text-black">-₹{Number(receipt.discount_amount).toLocaleString('en-IN')}</span>
+          </div>
+        )}
+        <div className="flex justify-between text-[7pt] text-slate-700">
+          <span>Late Penalty Due</span>
+          <span className="font-mono font-semibold text-black">
+            {rcpDisplay.latePenaltyDue !== null ? `₹${rcpDisplay.latePenaltyDue.toLocaleString('en-IN')}` : '—'}
+          </span>
+        </div>
+        <div className="flex justify-between text-[7pt] text-slate-700">
+          <span>Total Tuition Due</span>
+          <span className="font-mono font-semibold text-black">
+            {rcpDisplay.totalTuitionDue !== null ? `₹${rcpDisplay.totalTuitionDue.toLocaleString('en-IN')}` : '—'}
+          </span>
+        </div>
+        <div className="flex justify-between text-[7pt] text-slate-800 pt-[0.4mm] border-t border-dotted border-slate-300">
+          <span className="font-bold">Total Due</span>
+          <span className="font-mono font-bold text-black">
+            {rcpDisplay.totalDue !== null ? `₹${rcpDisplay.totalDue.toLocaleString('en-IN')}` : '—'}
+          </span>
+        </div>
+        {rcpDisplay.hasAllocation && (
+          <div className="pt-[0.4mm] mt-[0.4mm] border-t border-dotted border-slate-300 space-y-[0.2mm] text-[6.5pt] leading-[1.15]">
+            <div className="font-bold uppercase text-slate-700">PAYMENT ALLOCATION</div>
+            {rcpDisplay.tuitionAllocRows.map((row, idx) => (
+              <div key={idx} className="flex justify-between text-slate-700">
+                <span>{row.label}</span>
+                <span className="font-mono font-semibold text-black">₹{Number(row.amount || 0).toLocaleString('en-IN')}</span>
+              </div>
+            ))}
+            {rcpDisplay.latePenaltyPaid > 0 && (
+              <div className="flex justify-between text-slate-700">
+                <span>Late Penalty Paid</span>
+                <span className="font-mono font-semibold text-black">
+                  ₹{rcpDisplay.latePenaltyPaid.toLocaleString('en-IN')}
+                </span>
+              </div>
+            )}
+          </div>
+        )}
+        {Number(receipt.activity_due || 0) > 0 && (
+          <div className="flex justify-between text-[7pt] text-slate-700">
+            <span>Activity Fee Due</span>
+            <span className="font-mono font-bold text-black">₹{Number(receipt.activity_due).toLocaleString('en-IN')}</span>
+          </div>
+        )}
+      </div>
+
+      {/* Cash Details */}
+      {hasCashDetails && (
+        <div className="pt-[0.6mm] mt-[0.6mm] border-t border-slate-300">
+          <CashDetailsTables receipt={receipt} variant="print" showSummary={false} />
+        </div>
+      )}
+
+      {/* Footer */}
+      <div className="pt-[0.6mm] mt-[0.6mm] space-y-[0.5mm] text-[6.5pt] leading-[1.1]" style={{ pageBreakInside: 'avoid', breakInside: 'avoid' }}>
+        {hasCashDetails && <CashDetailsSummary receipt={receipt} variant="print" />}
+
+        <div className="flex justify-between items-center text-slate-700 pt-[0.2mm]">
+          <span className="font-bold uppercase text-black">
+            MODE: {receipt.payment_mode === 'ONLINE' ? 'ONLINE / UPI (1020)' : 'CASH (1010)'}
+          </span>
+          <span>By: {receipt.collected_by || 'Counter'}</span>
+        </div>
+        {receipt.note && (
+          <div className="text-[6.5pt] text-black bg-slate-50 border border-slate-300 rounded-xs px-[1.5mm] py-[0.4mm] break-words">
+            <span className="font-bold">Note:</span> {receipt.note}
+          </div>
+        )}
+        <div className="pt-[1.8mm] flex justify-between items-end text-[6.5pt] text-black">
+          <div className="border-t border-slate-500 pt-[0.5mm] w-[26mm] text-center font-semibold">
+            Parent / Payer
+          </div>
+          <div className="border-t border-slate-500 pt-[0.5mm] w-[28mm] text-center font-semibold">
+            Authorised Cashier
+          </div>
+        </div>
+        <div className="text-center text-[6pt] text-slate-500">
+          This is a computer-generated receipt.
+        </div>
+      </div>
+    </PrintQuarterSheet>
+  );
+}

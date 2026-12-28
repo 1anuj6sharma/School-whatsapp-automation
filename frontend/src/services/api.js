@@ -937,6 +937,24 @@ export const api = {
     });
     return handleResponse(res);
   },
+
+  async getFeeReceipts(params = {}) {
+    const url = new URL(`${API_BASE}/api/fees/operator/receipts`, window.location.origin);
+    Object.keys(params).forEach((k) => {
+      if (params[k] !== undefined && params[k] !== null && params[k] !== '') {
+        url.searchParams.append(k, params[k]);
+      }
+    });
+    const res = await fetch(url.pathname + url.search, { headers: getAuthHeaders() });
+    return handleResponse(res);
+  },
+
+  async getFeeReceiptDetail(sessionId) {
+    const res = await fetch(`${API_BASE}/api/fees/operator/receipts/${encodeURIComponent(sessionId)}`, {
+      headers: getAuthHeaders(),
+    });
+    return handleResponse(res);
+  },
 };
 
 export default api;

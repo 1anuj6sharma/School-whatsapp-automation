@@ -19,15 +19,15 @@ function DenominationTable({ title, lines, totalAmount, isPrint, headerTone = 'e
   if (isPrint) {
     return (
       <div className="min-w-0" style={{ pageBreakInside: 'avoid', breakInside: 'avoid' }}>
-        <div className="text-[6.5pt] font-bold uppercase text-slate-700 mb-[0.5mm] leading-tight">
+        <div className="text-[6.2pt] font-bold uppercase text-slate-700 mb-[0.3mm] leading-tight">
           {title}
         </div>
-        <table className="w-full border-collapse border border-slate-400 text-[6.5pt] leading-[1.15] text-black bg-white tabular-nums">
+        <table className="w-full border-collapse border border-slate-400 text-[6.2pt] leading-[1.08] text-black bg-white tabular-nums">
           <thead>
             <tr className="bg-slate-100 border-b border-slate-400">
-              <th className="py-[0.35mm] px-[1.2mm] text-left font-bold whitespace-nowrap">Note / Coin</th>
-              <th className="py-[0.35mm] px-[1.2mm] text-center font-bold whitespace-nowrap">Count</th>
-              <th className="py-[0.35mm] px-[1.2mm] text-right font-bold whitespace-nowrap">Amount</th>
+              <th className="py-[0.2mm] px-[1mm] text-left font-bold whitespace-nowrap">Note / Coin</th>
+              <th className="py-[0.2mm] px-[1mm] text-center font-bold whitespace-nowrap">Count</th>
+              <th className="py-[0.2mm] px-[1mm] text-right font-bold whitespace-nowrap">Amount</th>
             </tr>
           </thead>
           <tbody>
@@ -36,17 +36,17 @@ function DenominationTable({ title, lines, totalAmount, isPrint, headerTone = 'e
                 key={row.denom}
                 className={`border-b border-slate-300 text-black ${row.count > 0 ? 'font-semibold' : ''}`}
               >
-                <td className="py-[0.25mm] px-[1.2mm] text-left whitespace-nowrap">₹{row.denom}</td>
-                <td className="py-[0.25mm] px-[1.2mm] text-center whitespace-nowrap">{row.count > 0 ? row.count : '—'}</td>
-                <td className="py-[0.25mm] px-[1.2mm] text-right whitespace-nowrap">
+                <td className="py-[0.1mm] px-[1mm] text-left whitespace-nowrap">₹{row.denom}</td>
+                <td className="py-[0.1mm] px-[1mm] text-center whitespace-nowrap">{row.count > 0 ? row.count : '—'}</td>
+                <td className="py-[0.1mm] px-[1mm] text-right whitespace-nowrap">
                   {row.count > 0 ? `₹${row.subtotal.toLocaleString('en-IN')}` : '—'}
                 </td>
               </tr>
             ))}
             <tr className="border-t border-slate-500 bg-slate-100 font-bold text-black">
-              <td className="py-[0.35mm] px-[1.2mm] text-left whitespace-nowrap">Total</td>
-              <td className="py-[0.35mm] px-[1.2mm] text-center whitespace-nowrap">{totalCount}</td>
-              <td className="py-[0.35mm] px-[1.2mm] text-right whitespace-nowrap">₹{Number(totalAmount || 0).toLocaleString('en-IN')}</td>
+              <td className="py-[0.2mm] px-[1mm] text-left whitespace-nowrap">Total</td>
+              <td className="py-[0.2mm] px-[1mm] text-center whitespace-nowrap">{totalCount}</td>
+              <td className="py-[0.2mm] px-[1mm] text-right whitespace-nowrap">₹{Number(totalAmount || 0).toLocaleString('en-IN')}</td>
             </tr>
           </tbody>
         </table>
@@ -115,7 +115,7 @@ export function CashDetailsSummary({ receipt, variant = 'modal' }) {
   if (variant === 'print') {
     return (
       <div
-        className="px-[2mm] py-[0.8mm] bg-slate-100 border border-slate-300 rounded-xs text-[6.8pt] leading-[1.25] font-semibold text-black text-center tabular-nums"
+        className="px-[1.5mm] py-[0.4mm] bg-slate-100 border border-slate-300 rounded-xs text-[6.3pt] leading-[1.1] font-semibold text-black text-center tabular-nums"
         style={{ pageBreakInside: 'avoid', breakInside: 'avoid' }}
       >
         {summaryText}
@@ -147,10 +147,10 @@ export function CashDetailsTables({ receipt, variant = 'modal', showSummary = tr
   if (variant === 'print') {
     return (
       <div
-        className="text-black bg-white space-y-[1mm]"
+        className="text-black bg-white space-y-[0.6mm]"
         style={{ pageBreakInside: 'avoid', breakInside: 'avoid' }}
       >
-        <div className="text-[7pt] font-bold uppercase text-slate-800 border-b border-slate-300 pb-[0.5mm] leading-tight">
+        <div className="text-[7pt] font-bold uppercase text-slate-800 border-b border-slate-300 pb-[0.3mm] leading-tight">
           CASH DETAILS
         </div>
         <div className={hasReturned ? 'grid grid-cols-2 gap-[2mm]' : 'w-full'}>

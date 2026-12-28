@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import { CheckCircle, IndianRupee, Printer, BookOpen, X } from 'lucide-react';
 import { CashDetailsTables, CashDetailsSummary } from '../CashDetailsTables';
 import { PrintQuarterSheet } from '../PrintQuarterSheet';
-import { getPrintPortalContainer, triggerPortalPrint } from '../../utils/printHelper';
+import { getPrintPortalContainer, triggerIsolatedReceiptPrint } from '../../utils/printHelper';
 
 export function MentorReceiptModal({ receipt, onClose, onOpenPassbook }) {
   if (!receipt) return null;
@@ -109,14 +109,14 @@ export function MentorReceiptModal({ receipt, onClose, onOpenPassbook }) {
               </div>
             )}
             <p className="text-[10px] text-slate-400 text-center">
-              Print tip: Set Margins to None &amp; Scale 100% for quarter-A4 fit.
+              Set paper size 10.4 x 14.5 cm, margins None, scale 100%.
             </p>
           </div>
 
           <div className="px-4 sm:px-5 py-3 border-t border-slate-100 bg-slate-50/70 flex flex-wrap items-center gap-2 shrink-0">
             <button
               type="button"
-              onClick={() => triggerPortalPrint()}
+              onClick={() => triggerIsolatedReceiptPrint('printable-receipt')}
               className="flex-1 min-h-[44px] sm:min-h-0 py-2 bg-slate-800 hover:bg-slate-900 text-white rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
             >
               <Printer className="w-4 h-4" />

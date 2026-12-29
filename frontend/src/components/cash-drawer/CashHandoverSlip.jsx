@@ -74,6 +74,7 @@ export function CashHandoverSlip({
       subtitle="CASH HANDOVER SLIP"
       metaLeft={`Date: ${selectedDate}`}
       metaRight={`Generated: ${generatedAt}`}
+      showBorder={false}
     >
       {/* Details Box */}
       <div

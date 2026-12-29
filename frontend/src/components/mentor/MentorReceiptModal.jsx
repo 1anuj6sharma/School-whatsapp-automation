@@ -150,6 +150,7 @@ export function MentorReceiptModal({ receipt, onClose, onOpenPassbook }) {
             subtitle="MENTOR PAYMENT RECEIPT"
             metaLeft={`Receipt No: ${receipt.receipt_number}`}
             metaRight={`Date: ${receipt.date || receipt.payment_date}`}
+            showBorder={false}
           >
             <div className="border-t border-slate-300 pt-[1.5mm] space-y-[0.8mm] text-[7pt] leading-[1.25]">
               <div className="text-[7.5pt] font-bold uppercase text-slate-800 border-b border-slate-300 pb-[0.5mm]">

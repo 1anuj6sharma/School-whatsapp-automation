@@ -105,7 +105,7 @@ export function ReportsPage({ showToast }) {
   };
 
   const handlePrintReceipt = () => {
-    triggerIsolatedReceiptPrint('#printable-receipt');
+    triggerIsolatedReceiptPrint('printable-receipt');
   };
 
   const handleResetFilters = () => {

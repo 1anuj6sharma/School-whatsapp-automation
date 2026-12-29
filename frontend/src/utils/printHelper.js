@@ -47,7 +47,8 @@ export function triggerIsolatedReceiptPrint(elementId = 'printable-receipt', con
 
   requestAnimationFrame(() => {
     requestAnimationFrame(() => {
-      const sourceEl = document.getElementById(elementId);
+      const cleanId = String(elementId || 'printable-receipt').replace(/^#/, '');
+      const sourceEl = document.getElementById(cleanId);
       if (!sourceEl) {
         triggerPortalPrint();
         return;
@@ -79,6 +80,28 @@ export function triggerIsolatedReceiptPrint(elementId = 'printable-receipt', con
         .map((node) => node.outerHTML)
         .join('\n');
 
+      const leftOffsetCss = config.RECEIPT_PRINT_LEFT_OFFSET_CM
+        ? `
+          @media print {
+            html, body {
+              width: auto !important;
+              min-width: ${config.PAPER_WIDTH_CM}cm !important;
+              overflow: visible !important;
+            }
+            .print-quarter-sheet {
+              width: auto !important;
+              min-width: ${config.PAPER_WIDTH_CM}cm !important;
+              justify-content: flex-start !important;
+              padding-left: ${config.RECEIPT_PRINT_LEFT_OFFSET_CM}cm !important;
+              overflow: visible !important;
+            }
+            .print-quarter-sheet [data-receipt-box="true"] {
+              flex-shrink: 0 !important;
+            }
+          }
+        `
+        : '';
+
       const pageCss = `
         <style>
           @page {
@@ -97,6 +120,7 @@ export function triggerIsolatedReceiptPrint(elementId = 'printable-receipt', con
           .print-quarter-sheet, .print-quarter-sheet * {
             box-shadow: none !important;
           }
+          ${leftOffsetCss}
         </style>
       `;
 
@@ -111,19 +135,69 @@ export function triggerIsolatedReceiptPrint(elementId = 'printable-receipt', con
         const win = iframe.contentWindow;
         if (!win) return;
 
-        // Auto-fit content inside the padded 9.44cm x 11.36cm receipt box (never below MIN_FIT_SCALE, never clip)
         const boxEl = doc.querySelector('[data-receipt-box="true"]');
         const contentEl = doc.querySelector('[data-receipt-content="true"]');
         if (boxEl && contentEl) {
           const cs = win.getComputedStyle(boxEl);
           const padV = (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0);
           const availH = boxEl.clientHeight - padV;
-          const actualH = contentEl.scrollHeight;
-          if (availH > 0 && actualH > availH) {
-            const scale = Math.max(config.MIN_FIT_SCALE, Math.min(1, availH / actualH));
-            contentEl.style.transformOrigin = 'top left';
-            contentEl.style.transform = `scale(${scale})`;
-            contentEl.style.width = `${100 / scale}%`;
+          const isOnlineReceipt = contentEl.getAttribute('data-online-receipt') === 'true';
+
+          if (availH > 0) {
+            if (isOnlineReceipt) {
+              // Step 1: Tighten row & section gaps if roomy defaults overflow
+              if (contentEl.scrollHeight > availH) {
+                contentEl.style.setProperty('--rcpt-row-gap', '0.07cm');
+                contentEl.style.setProperty('--rcpt-section-gap', '0.14cm');
+              }
+              if (contentEl.scrollHeight > availH) {
+                contentEl.style.setProperty('--rcpt-row-gap', '0.04cm');
+                contentEl.style.setProperty('--rcpt-section-gap', '0.10cm');
+              }
+
+              // Step 2: Shrink signing space from 2.2cm down to 1.5cm -> 1.0cm -> 0.6cm minimum
+              if (contentEl.scrollHeight > availH) {
+                contentEl.style.setProperty('--rcpt-sign-space', '1.5cm');
+              }
+              if (contentEl.scrollHeight > availH) {
+                contentEl.style.setProperty('--rcpt-sign-space', '1.0cm');
+              }
+              if (contentEl.scrollHeight > availH) {
+                contentEl.style.setProperty('--rcpt-sign-space', '0.6cm');
+              }
+
+              // Step 3: Proportional font-size reduction (never below 6.2pt)
+              if (contentEl.scrollHeight > availH) {
+                const minFontPx = (6.2 * 96) / 72;
+                const ratio = Math.max(0.88, availH / contentEl.scrollHeight);
+                const allNodes = [contentEl, ...contentEl.querySelectorAll('*')];
+                allNodes.forEach((node) => {
+                  const fs = parseFloat(win.getComputedStyle(node).fontSize);
+                  if (fs > minFontPx) {
+                    node.style.fontSize = `${Math.max(minFontPx, fs * ratio).toFixed(2)}px`;
+                  }
+                });
+              }
+
+              // Step 4: Scale down proportionally if still needed (never below MIN_FIT_SCALE)
+              const actualH = contentEl.scrollHeight;
+              if (actualH > availH) {
+                const scale = Math.max(config.MIN_FIT_SCALE, Math.min(1, availH / actualH));
+                contentEl.style.transformOrigin = 'top left';
+                contentEl.style.transform = `scale(${scale})`;
+                contentEl.style.width = `${100 / scale}%`;
+                contentEl.style.height = `${100 / scale}%`;
+              }
+            } else {
+              // Cash at Counter & other slips: exact original auto-fit behavior
+              const actualH = contentEl.scrollHeight;
+              if (actualH > availH) {
+                const scale = Math.max(config.MIN_FIT_SCALE, Math.min(1, availH / actualH));
+                contentEl.style.transformOrigin = 'top left';
+                contentEl.style.transform = `scale(${scale})`;
+                contentEl.style.width = `${100 / scale}%`;
+              }
+            }
           }
         }
 

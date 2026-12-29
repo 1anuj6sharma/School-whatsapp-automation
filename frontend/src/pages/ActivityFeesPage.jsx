@@ -24,10 +24,11 @@ import {
 } from 'lucide-react';
 import { api } from '../services/api';
 import { sortClassesAscending } from '../utils/classSort';
-import { ACADEMIC_YEARS, DEFAULT_ACADEMIC_YEAR, getLocalDateString } from '../utils/academicYears';
+import { getLocalDateString } from '../utils/academicYears';
+import { useAcademicSession } from '../context/AcademicSessionContext';
 
 export function ActivityFeesPage({ showToast }) {
-  const [academicYear, setAcademicYear] = useState(DEFAULT_ACADEMIC_YEAR);
+  const { academicYear } = useAcademicSession();
   const [activities, setActivities] = useState([]);
   const [classes, setClasses] = useState([]);
   const [allStudents, setAllStudents] = useState([]);
@@ -254,22 +255,6 @@ export function ActivityFeesPage({ showToast }) {
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
-          {/* Academic Year Dropdown */}
-          <div className="flex items-center gap-1.5 px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-700">
-            <Calendar className="w-3.5 h-3.5 text-slate-400" />
-            <select
-              value={academicYear}
-              onChange={(e) => setAcademicYear(e.target.value)}
-              className="bg-transparent outline-hidden cursor-pointer"
-            >
-              {ACADEMIC_YEARS.map((yr) => (
-                <option key={yr} value={yr}>
-                  {yr}
-                </option>
-              ))}
-            </select>
-          </div>
-
           <button
             onClick={() => loadData(true)}
             className="p-2 text-slate-500 hover:text-slate-800 bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded-xl transition-colors cursor-pointer"

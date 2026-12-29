@@ -209,9 +209,6 @@ export function FeeReceiptSlip({ receipt, fallbackStudent = null, id = 'printabl
             Authorised Cashier
           </div>
         </div>
-        <div className="text-center text-[6pt] text-slate-500">
-          This is a computer-generated receipt.
-        </div>
       </div>
     </PrintQuarterSheet>
   );

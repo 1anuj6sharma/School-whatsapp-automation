@@ -31,8 +31,8 @@ import {
   AlertCircle
 } from 'lucide-react';
 import { api } from '../services/api';
-import { ACADEMIC_YEARS } from '../utils/academicYears';
 import { OnlineNoteModal } from '../components/OnlineNoteModal';
+import { useAcademicSession } from '../context/AcademicSessionContext';
 
 // Module-level in-memory cache for Stale-While-Revalidate (persists across navigation)
 const coaMemoryCache = {
@@ -115,7 +115,7 @@ function sortFeeClassesList(list) {
 
 export const AccountsPage = ({ showToast, initialSubTab = 'COA', standaloneMode = false }) => {
   const [activeSubTab, setActiveSubTab] = useState(initialSubTab); // 'COA' | 'JOURNAL' | 'STUDENTS' | 'CLASSES'
-  const [academicYear, setAcademicYear] = useState('2026-2027');
+  const { academicYear } = useAcademicSession();
   const [searchQuery, setSearchQuery] = useState('');
   const [showOnlyStandard, setShowOnlyStandard] = useState(true);
 
@@ -706,22 +706,6 @@ export const AccountsPage = ({ showToast, initialSubTab = 'COA', standaloneMode 
         </div>
 
         <div className="flex items-center gap-2.5 w-full md:w-auto justify-center md:justify-end">
-          <div className="flex-1 md:flex-initial min-h-[44px] md:min-h-0 flex items-center gap-2 bg-slate-50 border border-slate-200 rounded-xl px-3 py-1.5 text-xs text-slate-600">
-            <Calendar className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-            <span className="font-semibold text-slate-700 shrink-0">FY:</span>
-            <select
-              value={academicYear}
-              onChange={(e) => setAcademicYear(e.target.value)}
-              className="w-full md:w-auto bg-transparent font-bold text-slate-800 border-none outline-hidden cursor-pointer"
-            >
-              {ACADEMIC_YEARS.map((yr) => (
-                <option key={yr} value={yr}>
-                  {yr}
-                </option>
-              ))}
-            </select>
-          </div>
-
           <button
             onClick={() => {
               if (api.clearFeeClassesCache) api.clearFeeClassesCache();

@@ -1,8 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import { Send, CheckCircle2, AlertCircle, RefreshCw, Menu, LogOut, UserCheck } from 'lucide-react';
 import { api } from '../services/api';
+import { SessionPicker } from './SessionPicker';
 
-export const Header = ({ title, subtitle, onQuickSendClick, onMenuToggle, currentUser, onLogout }) => {
+export const Header = ({ title, subtitle, onQuickSendClick, onMenuToggle, currentUser, onLogout, showSessionControl = false }) => {
   const [backendStatus, setBackendStatus] = useState('checking');
 
   const checkStatus = async () => {
@@ -25,7 +26,7 @@ export const Header = ({ title, subtitle, onQuickSendClick, onMenuToggle, curren
   }, []);
 
   return (
-    <header className="sticky top-0 z-10 bg-white/95 backdrop-blur-md border-b border-slate-200/90 px-4 py-3 sm:px-6 md:px-8 md:py-4 flex items-center justify-between gap-3 shadow-xs">
+    <header className="sticky top-0 z-10 bg-white/95 backdrop-blur-md border-b border-slate-200/90 px-4 py-3 sm:px-6 md:px-8 md:py-4 flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 sm:gap-3 shadow-xs">
       <div className="flex items-center gap-3 min-w-0">
         {onMenuToggle && (
           <button
@@ -42,7 +43,9 @@ export const Header = ({ title, subtitle, onQuickSendClick, onMenuToggle, curren
         </div>
       </div>
 
-      <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+      <div className="flex flex-wrap items-center justify-end gap-2 sm:gap-3 shrink-0 ml-auto">
+        {showSessionControl && <SessionPicker />}
+
         {/* Backend health status indicator */}
         <div
           className={`flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-full text-xs font-semibold border cursor-pointer transition-all ${

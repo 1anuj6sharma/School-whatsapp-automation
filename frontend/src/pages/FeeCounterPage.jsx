@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import {
   Search,
@@ -38,11 +38,10 @@ import { api } from '../services/api';
 import { validateReceiptNumber } from '../utils/receiptNumber';
 import { sortClassesAscending } from '../utils/classSort';
 import {
-  ACADEMIC_YEARS,
-  DEFAULT_ACADEMIC_YEAR,
   isAnnualDiscountOpen,
   getAnnualDiscountWindowMessage,
 } from '../utils/academicYears';
+import { useAcademicSession } from '../context/AcademicSessionContext';
 import { getPrintPortalContainer, triggerPortalPrint, triggerIsolatedReceiptPrint } from '../utils/printHelper';
 import { OnlineNoteModal } from '../components/OnlineNoteModal';
 import {
@@ -62,7 +61,7 @@ const defaultersMemoryCache = {
 export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMode = false, onNavigate }) {
   // Sub-tabs: 'counter' | 'defaulters' | 'passbook'
   const [activeTab, setActiveTab] = useState(initialTab);
-  const [academicYear, setAcademicYear] = useState(DEFAULT_ACADEMIC_YEAR);
+  const { academicYear, setSessionLock } = useAcademicSession();
   const isTransitionYear = academicYear === '2026-2027' || academicYear.startsWith('2026');
 
   const [searchQuery, setSearchQuery] = useState('');
@@ -888,6 +887,30 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
     }
   };
 
+  // Lock top-bar session switcher while an OTP payment is in progress
+  useEffect(() => {
+    setSessionLock(Boolean(otpSession), 'Finish or cancel the payment to change the session');
+    return () => setSessionLock(false, '');
+  }, [otpSession, setSessionLock]);
+
+  // Refetch active student / passbook / defaulters when shared session changes
+  const prevAcademicYearRef = useRef(academicYear);
+  useEffect(() => {
+    if (prevAcademicYearRef.current === academicYear) return;
+    prevAcademicYearRef.current = academicYear;
+    const nextIsTransition = academicYear === '2026-2027' || academicYear.startsWith('2026');
+    const nextQ = nextIsTransition ? 'Q3' : 'Q1';
+    setSelectedQuarter(nextQ);
+    setDefaulterQuarter('TILL_NOW');
+    defaultersMemoryCache.data = null;
+    if (selectedStudent) {
+      handleSelectStudent(selectedStudent, nextQ, waiveLatePenalty, '');
+    }
+    if (passbookStudent) {
+      api.getStudentPassbook(passbookStudent.id, { academic_year: academicYear }).then(setPassbookData).catch(() => { });
+    }
+  }, [academicYear]);
+
   // Section-Isolated Data Clear
   const handleClearCounterSection = async (sectionKey) => {
     const targetStudentId = sectionKey === 'passbook' ? passbookStudent?.id : undefined;
@@ -965,33 +988,6 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
         </div>
 
         <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2 w-full sm:w-auto">
-          <div className="w-full sm:w-auto flex items-center gap-1.5 px-3 py-1.5 min-h-[44px] sm:min-h-0 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold text-slate-700">
-            <Calendar className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-            <select
-              value={academicYear}
-              onChange={(e) => {
-                const nextYr = e.target.value;
-                setAcademicYear(nextYr);
-                const nextIsTransition = nextYr === '2026-2027' || nextYr.startsWith('2026');
-                const nextQ = nextIsTransition ? 'Q3' : 'Q1';
-                setSelectedQuarter(nextQ);
-                setDefaulterQuarter('TILL_NOW');
-                defaultersMemoryCache.data = null;
-                if (selectedStudent) {
-                  handleSelectStudent(selectedStudent, nextQ, waiveLatePenalty, '');
-                }
-                if (passbookStudent) {
-                  api.getStudentPassbook(passbookStudent.id, { academic_year: nextYr }).then(setPassbookData).catch(() => { });
-                }
-              }}
-              className="flex-1 sm:flex-initial bg-transparent outline-hidden cursor-pointer"
-              title="Select Academic Year"
-            >
-              {ACADEMIC_YEARS.map((y) => (
-                <option key={y} value={y}>{y}</option>
-              ))}
-            </select>
-          </div>
           {activeTab === 'counter' && (
             <div className="w-full sm:w-auto flex flex-col gap-1">
               <div className="flex items-center justify-between gap-2">

@@ -26,6 +26,21 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 import MentorPaymentPage from './pages/mentor/MentorPaymentPage';
 import MentorPassbookPage from './pages/mentor/MentorPassbookPage';
 import { ReportsPage } from './pages/ReportsPage';
+import { AcademicSessionProvider } from './context/AcademicSessionContext';
+
+const SESSION_ENABLED_TABS = new Set([
+  'fee-counter',
+  'quarter-due-list',
+  'student-passbook',
+  'accounts',
+  'fee-student-ledger',
+  'fee-classes',
+  'fee-students-mgmt',
+  'fee-management',
+  'activity-fees',
+  'post-active-fees',
+  'reports',
+]);
 
 const VALID_TABS = new Set([
   'dashboard',
@@ -335,6 +350,7 @@ export function App() {
   const { title, subtitle } = getPageTitle();
 
   return (
+    <AcademicSessionProvider showToast={addToast}>
     <div className="flex min-h-screen min-h-[100dvh] bg-slate-50 text-slate-900 selection:bg-emerald-500 selection:text-white font-sans">
       {/* Sidebar (Desktop Sticky + Mobile Drawer) */}
       <Sidebar
@@ -365,6 +381,7 @@ export function App() {
           onMenuToggle={() => setMobileMenuOpen((prev) => !prev)}
           currentUser={currentUser}
           onLogout={handleLogout}
+          showSessionControl={SESSION_ENABLED_TABS.has(activeTab)}
         />
 
         <main className="flex-1 p-3 sm:p-4 md:p-6 lg:p-8 max-w-7xl w-full mx-auto min-w-0">
@@ -475,6 +492,7 @@ export function App() {
       {/* Floating Notifications */}
       <ToastContainer toasts={toasts} onDismiss={removeToast} />
     </div>
+    </AcademicSessionProvider>
   );
 }
 

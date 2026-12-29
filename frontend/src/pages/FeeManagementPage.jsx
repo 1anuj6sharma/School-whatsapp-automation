@@ -32,9 +32,9 @@ import {
 } from "lucide-react";
 import { api } from "../services/api";
 import { sortClassesAscending } from "../utils/classSort";
-import { ACADEMIC_YEARS } from "../utils/academicYears";
 import { OnlineNoteModal } from "../components/OnlineNoteModal";
 import { invalidateCoaCache } from "./AccountsPage";
+import { useAcademicSession } from "../context/AcademicSessionContext";
 
 export function FeeManagementPage({
   showToast,
@@ -48,7 +48,7 @@ export function FeeManagementPage({
   const [slabs, setSlabs] = useState([]);
   const [classes, setClasses] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [academicYear, setAcademicYear] = useState("2026-2027");
+  const { academicYear } = useAcademicSession();
   const [clearingSection, setClearingSection] = useState(false);
 
   // Slab Modal State
@@ -836,21 +836,6 @@ export function FeeManagementPage({
               <span>Clear Posted Fees</span>
             </button>
           )}
-
-          <div className="flex items-center gap-1.5 px-3 py-2 bg-slate-50 rounded-xl border border-slate-200 text-xs font-bold text-slate-700">
-            <Calendar className="w-3.5 h-3.5 text-slate-500" />
-            <select
-              value={academicYear}
-              onChange={(e) => setAcademicYear(e.target.value)}
-              className="bg-transparent font-bold text-slate-800 outline-hidden cursor-pointer"
-            >
-              {ACADEMIC_YEARS.map((yr) => (
-                <option key={yr} value={yr}>
-                  {yr}
-                </option>
-              ))}
-            </select>
-          </div>
         </div>
       </div>
 

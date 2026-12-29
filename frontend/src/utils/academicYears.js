@@ -3,38 +3,9 @@
  * Supports dynamic rolling years as well as extensive past and future calendar years.
  */
 
-export const generateAcademicYears = () => {
-  const currentYear = new Date().getFullYear();
-  const start = Math.min(2023, currentYear - 2);
-  const end = Math.max(2035, currentYear + 8);
-  const list = [];
-  for (let y = start; y <= end; y++) {
-    list.push(`${y}-${y + 1}`);
-  }
-  return list;
-};
+export const SESSION_MIN_START_YEAR = 2020;
 
-export const getLocalDateString = (d = new Date()) => {
-  const year = d.getFullYear();
-  const month = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  return `${year}-${month}-${day}`;
-};
-
-export const getCurrentAcademicYear = (d = new Date()) => {
-  // Indian Academic Year: April (month 3) through March (month 2)
-  const y = d.getFullYear();
-  const startYear = d.getMonth() >= 3 ? y : y - 1;
-  return `${startYear}-${startYear + 1}`;
-};
-
-export const ACADEMIC_YEARS = generateAcademicYears();
-export const DEFAULT_ACADEMIC_YEAR = getCurrentAcademicYear();
-
-export const ANNUAL_DISCOUNT_WINDOW_START = { month: 4, day: 1 }; // 1 April
-export const ANNUAL_DISCOUNT_WINDOW_END = { month: 5, day: 9 };   // 9 May (inclusive)
-
-function getIstDateParts(d = new Date()) {
+export function getIstDateParts(d = new Date()) {
   const parts = new Intl.DateTimeFormat('en-CA', {
     timeZone: 'Asia/Kolkata',
     year: 'numeric',
@@ -48,6 +19,75 @@ function getIstDateParts(d = new Date()) {
     day: Number(map.day),
   };
 }
+
+export const sessionFromStartYear = (startYear) => {
+  const y = Number(startYear);
+  if (!Number.isInteger(y) || y < 1900 || y > 9998) return null;
+  return `${y}-${y + 1}`;
+};
+
+export const parseSession = (value) => {
+  const m = String(value || '').trim().match(/^(\d{4})-(\d{4})$/);
+  if (!m) return null;
+  const startYear = Number(m[1]);
+  const endYear = Number(m[2]);
+  if (endYear !== startYear + 1) return null;
+  return { startYear, endYear, label: `${startYear}-${endYear}` };
+};
+
+export const getCurrentSession = (now = new Date()) => {
+  // Indian Academic Session YYYY-(YYYY+1): 1 April YYYY 00:00 IST through 31 March YYYY+1 23:59:59 IST
+  const { year, month } = getIstDateParts(now);
+  const startYear = month >= 4 ? year : year - 1;
+  return `${startYear}-${startYear + 1}`;
+};
+
+export const getMaxSessionStartYear = (now = new Date()) => {
+  const cur = parseSession(getCurrentSession(now));
+  return (cur ? cur.startYear : 2026) + 10;
+};
+
+export const isValidSession = (value, now = new Date()) => {
+  const parsed = parseSession(value);
+  if (!parsed) return false;
+  return parsed.startYear >= SESSION_MIN_START_YEAR && parsed.startYear <= getMaxSessionStartYear(now);
+};
+
+export const getSessionRange = (session) => {
+  const parsed = parseSession(session);
+  if (!parsed) return null;
+  return {
+    startYear: parsed.startYear,
+    endYear: parsed.endYear,
+    startLabel: `1 Apr ${parsed.startYear}`,
+    endLabel: `31 Mar ${parsed.endYear}`,
+    rangeText: `1 Apr ${parsed.startYear} - 31 Mar ${parsed.endYear}`,
+  };
+};
+
+export const generateAcademicYears = () => {
+  const currentYear = getIstDateParts(new Date()).year;
+  const start = Math.min(2023, currentYear - 2);
+  const end = Math.max(2035, currentYear + 8);
+  const list = [];
+  for (let y = start; y <= end; y++) {
+    list.push(`${y}-${y + 1}`);
+  }
+  return list;
+};
+
+export const getLocalDateString = (d = new Date()) => {
+  const { year, month, day } = getIstDateParts(d);
+  return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+};
+
+export const getCurrentAcademicYear = (d = new Date()) => getCurrentSession(d);
+
+export const ACADEMIC_YEARS = generateAcademicYears();
+export const DEFAULT_ACADEMIC_YEAR = getCurrentSession();
+
+export const ANNUAL_DISCOUNT_WINDOW_START = { month: 4, day: 1 }; // 1 April
+export const ANNUAL_DISCOUNT_WINDOW_END = { month: 5, day: 9 };   // 9 May (inclusive)
 
 export const isAnnualDiscountOpen = (session, today = new Date()) => {
   const startYear = parseInt(String(session || '').slice(0, 4), 10);

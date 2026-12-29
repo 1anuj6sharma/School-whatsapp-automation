@@ -259,9 +259,6 @@ export function CashHandoverSlip({
             {isBank ? 'Bank Officer / Depositor' : 'Received By'}
           </div>
         </div>
-        <div className="text-center text-[6pt] text-slate-500">
-          This is a computer-generated slip.
-        </div>
       </div>
     </PrintQuarterSheet>,
     container

@@ -284,6 +284,12 @@ class FeePaymentSession(models.Model):
         blank=True,
         help_text="Frozen snapshot of the issued receipt payload at payment verification time",
     )
+    payer_name = models.CharField(
+        max_length=60,
+        null=True,
+        blank=True,
+        help_text="Optional name of the person paying the fee at the counter",
+    )
     journal_entry = models.ForeignKey(
         JournalEntry, on_delete=models.SET_NULL, null=True, blank=True, related_name="payment_session"
     )

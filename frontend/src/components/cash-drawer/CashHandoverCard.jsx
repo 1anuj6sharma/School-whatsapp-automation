@@ -253,9 +253,7 @@ export function CashHandoverCard({
           <Printer className="w-4 h-4" />
           <span>{printing ? 'Preparing Slip...' : 'Print Slip'}</span>
         </button>
-        <p className="text-[10px] text-slate-400 text-center">
-          Set paper size 10.4 x 14.5 cm, margins None, scale 100%.
-        </p>
+
       </div>
 
       <CashHandoverSlip

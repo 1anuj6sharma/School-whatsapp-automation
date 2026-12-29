@@ -50,7 +50,7 @@ import {
   computeDenominationTotal,
 } from '../components/CashDenominationGrid';
 import { CashDetailsTables, CashDetailsSummary } from '../components/CashDetailsTables';
-import { FeeReceiptSlip, buildFeeReceiptDisplay } from '../components/FeeReceiptSlip';
+import { FeeReceiptSlip, buildFeeReceiptDisplay, getValidFatherName, formatAllocationLabel } from '../components/FeeReceiptSlip';
 
 // Module-level in-memory cache for Quarter Due & Defaulters List (SWR)
 const defaultersMemoryCache = {
@@ -184,7 +184,29 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
   // OTP Verification Modal
   const [additionalMobile, setAdditionalMobile] = useState('');
   const [additionalMobileTouched, setAdditionalMobileTouched] = useState(false);
+  const [payerName, setPayerName] = useState('');
+  const [payerNameTouched, setPayerNameTouched] = useState(false);
   const [showOtpModal, setShowOtpModal] = useState(false);
+
+  const payerNameValidation = (() => {
+    const collapsed = payerName.trim().replace(/\s+/g, ' ');
+    if (!collapsed) return { valid: true, normalized: '', error: '' };
+    if (collapsed.length > 60) {
+      return {
+        valid: false,
+        normalized: '',
+        error: 'Payer name must be 60 characters or fewer.',
+      };
+    }
+    if (!/^[\p{L}\p{M}\s.\-'’]+$/u.test(collapsed)) {
+      return {
+        valid: false,
+        normalized: '',
+        error: "Use letters, spaces, dots, hyphens, or apostrophes only.",
+      };
+    }
+    return { valid: true, normalized: collapsed, error: '' };
+  })();
 
   const additionalMobileValidation = (() => {
     const trimmed = additionalMobile.trim();
@@ -536,6 +558,10 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
       setSelectedActivityFeeId('');
       setAdditionalMobile('');
       setAdditionalMobileTouched(false);
+      setPayerName('');
+      setPayerNameTouched(false);
+      setOtpSession(null);
+      setShowOtpModal(false);
     }
 
     setSelectedStudent(st);
@@ -730,6 +756,11 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
       showToast?.({ type: 'error', title: 'Invalid Mobile Number', message: additionalMobileValidation.error });
       return;
     }
+    if (!payerNameValidation.valid) {
+      setPayerNameTouched(true);
+      showToast?.({ type: 'error', title: 'Invalid Payer Name', message: payerNameValidation.error });
+      return;
+    }
     if (paymentMode === 'CASH' && !isCashDenomValid) {
       showToast?.({ type: 'error', title: 'Cash Count Mismatch', message: 'Please verify cash received and change returned denominations.' });
       return;
@@ -761,6 +792,7 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
         discount_amount: !isActivityMode && applyAnnualDiscount && annualDiscountInfo ? annualDiscountInfo.discount_amount : 0,
         gross_amount: !isActivityMode && applyAnnualDiscount && annualDiscountInfo ? (annualDiscountInfo.remaining_tuition || annualDiscountInfo.annual_tuition) : null,
         additional_mobile: additionalMobileValidation.normalized,
+        payer_name: payerNameValidation.normalized,
       });
 
       setOtpSession(res);
@@ -830,12 +862,16 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
         note: effectiveMode === 'ONLINE' ? paymentNote.trim() : '',
         cash_denominations: cashDenomPayload,
         additional_mobile: additionalMobileValidation.normalized,
+        payer_name: payerNameValidation.normalized,
       });
 
       setShowOtpModal(false);
+      setOtpSession(null);
       setPaymentNote('');
       setAdditionalMobile('');
       setAdditionalMobileTouched(false);
+      setPayerName('');
+      setPayerNameTouched(false);
       setReceivedDenoms(createEmptyDenomCounts());
       setReturnedDenoms(createEmptyDenomCounts());
       setVerifiedReceipt(res);
@@ -990,7 +1026,7 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
         <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2 w-full sm:w-auto">
           {activeTab === 'counter' && (
             <div className="w-full sm:w-auto flex flex-col gap-1">
-              <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center justify-start gap-2">
                 <label className="text-[11px] font-bold text-slate-700 flex items-center gap-1">
                   <Hash className="w-3 h-3 text-emerald-600" />
                   <span>Receipt Number</span>
@@ -1799,6 +1835,37 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
                       {additionalMobileTouched && !additionalMobileValidation.valid && (
                         <p className="text-[11px] text-rose-600 font-medium mt-1">
                           {additionalMobileValidation.error}
+                        </p>
+                      )}
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                        Payer
+                      </label>
+                      <div className="relative">
+                        <User className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                        <input
+                          type="text"
+                          maxLength={60}
+                          placeholder="Name of the person paying the fee"
+                          value={payerName}
+                          readOnly={Boolean(otpSession)}
+                          disabled={Boolean(otpSession)}
+                          onChange={(e) => {
+                            setPayerName(e.target.value);
+                            if (!payerNameTouched) setPayerNameTouched(true);
+                          }}
+                          onBlur={() => setPayerNameTouched(true)}
+                          className={`w-full pl-9 pr-3 py-2 min-h-[44px] sm:min-h-0 bg-white border rounded-xl text-base sm:text-xs font-bold text-slate-900 outline-hidden disabled:bg-slate-100 disabled:text-slate-500 disabled:cursor-not-allowed ${!payerNameValidation.valid
+                            ? 'border-rose-400'
+                            : 'border-slate-200'
+                            }`}
+                        />
+                      </div>
+                      {!payerNameValidation.valid && (
+                        <p className="text-[11px] text-rose-600 font-medium mt-1">
+                          {payerNameValidation.error}
                         </p>
                       )}
                     </div>
@@ -2623,7 +2690,10 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
                 </div>
               </div>
               <button
-                onClick={() => setShowOtpModal(false)}
+                onClick={() => {
+                  setShowOtpModal(false);
+                  setOtpSession(null);
+                }}
                 className="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100 cursor-pointer"
               >
                 <X className="w-4 h-4" />
@@ -2744,8 +2814,8 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
                       </div>
                     )}
                     <div className="flex justify-between gap-2">
-                      <span className="text-slate-500 shrink-0">Student:</span>
-                      <span className="font-bold text-slate-900 text-right">{verifiedReceipt.student_name} {verifiedReceipt.class_name ? `(${verifiedReceipt.class_name})` : ''}</span>
+                      <span className="text-slate-500 shrink-0">Student Name:</span>
+                      <span className="font-bold text-slate-900 text-right">{verifiedReceipt.student_name}</span>
                     </div>
                     <div className="flex justify-between gap-2">
                       <span className="text-slate-500 shrink-0">SR No:</span>
@@ -2753,8 +2823,22 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
                     </div>
                     {verifiedReceipt.whatsapp_number && (
                       <div className="flex justify-between gap-2">
-                        <span className="text-slate-500 shrink-0">Mobile:</span>
+                        <span className="text-slate-500 shrink-0">Mobile No:</span>
                         <span className="font-mono font-semibold text-slate-800 text-right">{verifiedReceipt.whatsapp_number}</span>
+                      </div>
+                    )}
+                    <div className="flex justify-between gap-2">
+                      <span className="text-slate-500 shrink-0">Class:</span>
+                      <span className="font-semibold text-slate-800 text-right">{verifiedReceipt.class_name || '—'}</span>
+                    </div>
+                    <div className="flex justify-between gap-2">
+                      <span className="text-slate-500 shrink-0">Father&apos;s Name:</span>
+                      <span className="font-semibold text-slate-800 text-right break-words">{getValidFatherName(verifiedReceipt)}</span>
+                    </div>
+                    {verifiedReceipt.payer_name && (
+                      <div className="flex justify-between gap-2">
+                        <span className="text-slate-500 shrink-0">Payer:</span>
+                        <span className="font-semibold text-slate-800 text-right break-words">{verifiedReceipt.payer_name}</span>
                       </div>
                     )}
                     <div className="flex justify-between gap-2">
@@ -2790,7 +2874,7 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
                       </div>
                     )}
                     <div className="flex justify-between text-[11px] text-slate-600">
-                      <span>Late Penalty Due:</span>
+                      <span>Late Payment Due:</span>
                       <span className="font-mono font-semibold text-slate-900">
                         {rcpDisplay.latePenaltyDue !== null ? `₹${rcpDisplay.latePenaltyDue.toLocaleString('en-IN')}` : '—'}
                       </span>
@@ -2814,13 +2898,13 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
                         </div>
                         {rcpDisplay.tuitionAllocRows.map((row, idx) => (
                           <div key={idx} className="flex justify-between text-slate-700">
-                            <span>{row.label}</span>
+                            <span>{formatAllocationLabel(row.label)}</span>
                             <span className="font-mono font-semibold text-slate-900">₹{Number(row.amount || 0).toLocaleString('en-IN')}</span>
                           </div>
                         ))}
                         {rcpDisplay.latePenaltyPaid > 0 && (
                           <div className="flex justify-between text-slate-700">
-                            <span>Late Penalty Paid</span>
+                            <span>Late Payment Paid</span>
                             <span className="font-mono font-semibold text-slate-900">
                               ₹{rcpDisplay.latePenaltyPaid.toLocaleString('en-IN')}
                             </span>
@@ -2854,9 +2938,6 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
 
                 <p className="text-[11px] text-emerald-700 font-medium">
                   Receipt confirmation has been pushed to the parent's WhatsApp!
-                </p>
-                <p className="text-[10px] text-slate-400">
-                  Set paper size 10.4 x 14.5 cm, margins None, scale 100%.
                 </p>
               </div>
 

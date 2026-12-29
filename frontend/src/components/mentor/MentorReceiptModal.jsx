@@ -108,9 +108,7 @@ export function MentorReceiptModal({ receipt, onClose, onOpenPassbook }) {
                 />
               </div>
             )}
-            <p className="text-[10px] text-slate-400 text-center">
-              Set paper size 10.4 x 14.5 cm, margins None, scale 100%.
-            </p>
+
           </div>
 
           <div className="px-4 sm:px-5 py-3 border-t border-slate-100 bg-slate-50/70 flex flex-wrap items-center gap-2 shrink-0">

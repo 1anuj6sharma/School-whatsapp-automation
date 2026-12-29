@@ -2,6 +2,19 @@ import React from 'react';
 import { CashDetailsTables, CashDetailsSummary } from './CashDetailsTables';
 import { PrintQuarterSheet, SCHOOL_NAME } from './PrintQuarterSheet';
 
+const FATHER_PLACEHOLDERS = new Set(['', 'N/A', 'NA', '-', '—', 'NONE', 'NULL']);
+
+export function getValidFatherName(receipt) {
+  if (!receipt || receipt.is_archived_fallback) return '';
+  const raw = String(receipt.parent_name || '').trim();
+  if (!raw || FATHER_PLACEHOLDERS.has(raw.toUpperCase())) return '';
+  return raw;
+}
+
+export function formatAllocationLabel(label) {
+  return String(label || '').replace(/penalty/gi, 'Payment');
+}
+
 export function buildFeeReceiptDisplay(receipt, fallbackStudent = null) {
   const srRaw = String(receipt?.admission_number || fallbackStudent?.admission_number || '').trim();
   const srNo = srRaw || '—';
@@ -63,10 +76,6 @@ export function buildFeeReceiptDisplay(receipt, fallbackStudent = null) {
 /**
  * Shared 10.4 x 14.5 cm (9.44 x 11.36 cm box) Fee Receipt Slip used by both
  * Cash & OTP Counter and Reports reprint.
- *
- * Online / UPI / Bank receipts use a balanced 3-zone flex layout with a 20-25mm
- * handwritten signature space. Cash at Counter receipts keep their exact original
- * compact layout unchanged.
  */
 export function FeeReceiptSlip({ receipt, fallbackStudent = null, id = 'printable-receipt' }) {
   if (!receipt) return null;
@@ -74,6 +83,8 @@ export function FeeReceiptSlip({ receipt, fallbackStudent = null, id = 'printabl
   const isOnline = receipt.payment_mode === 'ONLINE';
   const hasCashDetails = !isOnline && Boolean(receipt.cash_denominations);
   const rcpDisplay = buildFeeReceiptDisplay(receipt, fallbackStudent);
+  const fatherName = getValidFatherName(receipt);
+  const payerName = receipt.is_archived_fallback ? '' : String(receipt.payer_name || '').trim();
 
   if (isOnline) {
     return (
@@ -106,7 +117,7 @@ export function FeeReceiptSlip({ receipt, fallbackStudent = null, id = 'printabl
               STUDENT &amp; PAYMENT
             </div>
             <div className="flex justify-between items-start gap-2">
-              <span className="text-slate-600 shrink-0">Student</span>
+              <span className="text-slate-600 shrink-0">Student Name</span>
               <span className="font-bold text-black text-right min-w-0 break-words">{receipt.student_name}</span>
             </div>
             <div className="flex justify-between items-start gap-2">
@@ -115,15 +126,19 @@ export function FeeReceiptSlip({ receipt, fallbackStudent = null, id = 'printabl
             </div>
             {receipt.whatsapp_number && (
               <div className="flex justify-between items-start gap-2">
-                <span className="text-slate-600 shrink-0">Mobile</span>
+                <span className="text-slate-600 shrink-0">Mobile No</span>
                 <span className="font-mono font-bold text-black text-right min-w-0 break-words">{receipt.whatsapp_number}</span>
               </div>
             )}
             <div className="flex justify-between items-start gap-2">
-              <span className="text-slate-600 shrink-0">Class / Parent</span>
+              <span className="text-slate-600 shrink-0">Class</span>
               <span className="font-bold text-black text-right min-w-0 break-words">
-                {receipt.class_name || '—'}{receipt.parent_name ? ` • ${receipt.parent_name}` : ''}
+                {receipt.class_name || '—'}
               </span>
+            </div>
+            <div className="flex justify-between items-start gap-2">
+              <span className="text-slate-600 shrink-0">Father&apos;s Name</span>
+              <span className="font-bold text-black text-right min-w-0 break-words">{fatherName}</span>
             </div>
             <div className="flex justify-between items-start gap-2">
               <span className="text-slate-600 shrink-0">Category</span>
@@ -155,7 +170,7 @@ export function FeeReceiptSlip({ receipt, fallbackStudent = null, id = 'printabl
               </div>
             )}
             <div className="flex justify-between text-[7pt] text-slate-700">
-              <span>Late Penalty Due</span>
+              <span>Late Payment Due</span>
               <span className="font-mono font-semibold text-black">
                 {rcpDisplay.latePenaltyDue !== null ? `₹${rcpDisplay.latePenaltyDue.toLocaleString('en-IN')}` : '—'}
               </span>
@@ -184,13 +199,13 @@ export function FeeReceiptSlip({ receipt, fallbackStudent = null, id = 'printabl
                 <div className="font-bold uppercase text-slate-700 pb-[0.2mm]">PAYMENT ALLOCATION</div>
                 {rcpDisplay.tuitionAllocRows.map((row, idx) => (
                   <div key={idx} className="flex justify-between gap-2 text-slate-700">
-                    <span className="min-w-0 break-words">{row.label}</span>
+                    <span className="min-w-0 break-words">{formatAllocationLabel(row.label)}</span>
                     <span className="font-mono font-semibold text-black shrink-0">₹{Number(row.amount || 0).toLocaleString('en-IN')}</span>
                   </div>
                 ))}
                 {rcpDisplay.latePenaltyPaid > 0 && (
                   <div className="flex justify-between gap-2 text-slate-700">
-                    <span>Late Penalty Paid</span>
+                    <span>Late Payment Paid</span>
                     <span className="font-mono font-semibold text-black shrink-0">
                       ₹{rcpDisplay.latePenaltyPaid.toLocaleString('en-IN')}
                     </span>
@@ -210,7 +225,7 @@ export function FeeReceiptSlip({ receipt, fallbackStudent = null, id = 'printabl
         {/* MIDDLE ZONE: Flexible spacer */}
         <div style={{ flex: '1 1 auto', minHeight: '0.15cm' }} />
 
-        {/* BOTTOM ZONE: MODE / By, 20-25mm signing space, signature lines & footer text */}
+        {/* BOTTOM ZONE: MODE / By, 20-25mm signing space, signature lines */}
         <div
           className="shrink-0 space-y-[0.8mm] text-[6.5pt] leading-[1.2]"
           style={{ pageBreakInside: 'avoid', breakInside: 'avoid' }}
@@ -224,8 +239,29 @@ export function FeeReceiptSlip({ receipt, fallbackStudent = null, id = 'printabl
               <span className="font-bold">Note:</span> {receipt.note}
             </div>
           )}
-          {/* Reserved 20-25mm clear blank signing space above the signature lines */}
-          <div style={{ height: 'var(--rcpt-sign-space, 2.2cm)' }} aria-hidden="true" />
+          {/* Reserved 20-25mm clear blank signing space above the signature lines (payer name sits just above left line if entered) */}
+          <div
+            style={{
+              height: 'var(--rcpt-sign-space, 2.2cm)',
+              display: 'flex',
+              alignItems: 'flex-end',
+              justifyContent: 'flex-start',
+            }}
+          >
+            {payerName && (
+              <div
+                className="w-[26mm] text-center font-bold text-[6.2pt] text-black leading-[1.1] pb-[0.6mm] break-words"
+                style={{
+                  display: '-webkit-box',
+                  WebkitLineClamp: 2,
+                  WebkitBoxOrient: 'vertical',
+                  overflow: 'hidden',
+                }}
+              >
+                {payerName}
+              </div>
+            )}
+          </div>
           <div className="flex justify-between items-end text-[6.5pt] text-black">
             <div className="border-t border-slate-500 pt-[0.6mm] w-[26mm] text-center font-semibold">
               Parent / Payer
@@ -234,13 +270,12 @@ export function FeeReceiptSlip({ receipt, fallbackStudent = null, id = 'printabl
               Authorised Cashier
             </div>
           </div>
-
         </div>
       </PrintQuarterSheet>
     );
   }
 
-  // Cash at Counter (1010) — exact original layout unchanged
+  // Cash at Counter (1010) — exact original layout, updated labels & optional Father's Name / Payer
   return (
     <PrintQuarterSheet
       id={id}
@@ -256,7 +291,7 @@ export function FeeReceiptSlip({ receipt, fallbackStudent = null, id = 'printabl
           STUDENT &amp; PAYMENT
         </div>
         <div className="flex justify-between gap-2">
-          <span className="text-slate-600">Student</span>
+          <span className="text-slate-600">Student Name</span>
           <span className="font-bold text-black text-right">{receipt.student_name}</span>
         </div>
         <div className="flex justify-between gap-2">
@@ -265,15 +300,19 @@ export function FeeReceiptSlip({ receipt, fallbackStudent = null, id = 'printabl
         </div>
         {receipt.whatsapp_number && (
           <div className="flex justify-between gap-2">
-            <span className="text-slate-600">Mobile</span>
+            <span className="text-slate-600">Mobile No</span>
             <span className="font-mono font-bold text-black text-right">{receipt.whatsapp_number}</span>
           </div>
         )}
         <div className="flex justify-between gap-2">
-          <span className="text-slate-600">Class / Parent</span>
+          <span className="text-slate-600">Class</span>
           <span className="font-bold text-black text-right">
-            {receipt.class_name || '—'}{receipt.parent_name ? ` • ${receipt.parent_name}` : ''}
+            {receipt.class_name || '—'}
           </span>
+        </div>
+        <div className="flex justify-between gap-2">
+          <span className="text-slate-600">Father&apos;s Name</span>
+          <span className="font-bold text-black text-right break-words">{fatherName}</span>
         </div>
         <div className="flex justify-between gap-2">
           <span className="text-slate-600">Category</span>
@@ -305,7 +344,7 @@ export function FeeReceiptSlip({ receipt, fallbackStudent = null, id = 'printabl
           </div>
         )}
         <div className="flex justify-between text-[7pt] text-slate-700">
-          <span>Late Penalty Due</span>
+          <span>Late Payment Due</span>
           <span className="font-mono font-semibold text-black">
             {rcpDisplay.latePenaltyDue !== null ? `₹${rcpDisplay.latePenaltyDue.toLocaleString('en-IN')}` : '—'}
           </span>
@@ -327,13 +366,13 @@ export function FeeReceiptSlip({ receipt, fallbackStudent = null, id = 'printabl
             <div className="font-bold uppercase text-slate-700">PAYMENT ALLOCATION</div>
             {rcpDisplay.tuitionAllocRows.map((row, idx) => (
               <div key={idx} className="flex justify-between text-slate-700">
-                <span>{row.label}</span>
+                <span>{formatAllocationLabel(row.label)}</span>
                 <span className="font-mono font-semibold text-black">₹{Number(row.amount || 0).toLocaleString('en-IN')}</span>
               </div>
             ))}
             {rcpDisplay.latePenaltyPaid > 0 && (
               <div className="flex justify-between text-slate-700">
-                <span>Late Penalty Paid</span>
+                <span>Late Payment Paid</span>
                 <span className="font-mono font-semibold text-black">
                   ₹{rcpDisplay.latePenaltyPaid.toLocaleString('en-IN')}
                 </span>
@@ -370,8 +409,23 @@ export function FeeReceiptSlip({ receipt, fallbackStudent = null, id = 'printabl
           </div>
         )}
         <div className="pt-[1.8mm] flex justify-between items-end text-[6.5pt] text-black">
-          <div className="border-t border-slate-500 pt-[0.5mm] w-[26mm] text-center font-semibold">
-            Parent / Payer
+          <div className="flex flex-col items-center w-[26mm]">
+            {payerName && (
+              <div
+                className="w-full text-center font-bold text-[6.2pt] text-black leading-[1.1] pb-[0.5mm] break-words"
+                style={{
+                  display: '-webkit-box',
+                  WebkitLineClamp: 2,
+                  WebkitBoxOrient: 'vertical',
+                  overflow: 'hidden',
+                }}
+              >
+                {payerName}
+              </div>
+            )}
+            <div className="border-t border-slate-500 pt-[0.5mm] w-full text-center font-semibold">
+              Parent / Payer
+            </div>
           </div>
           <div className="border-t border-slate-500 pt-[0.5mm] w-[28mm] text-center font-semibold">
             Authorised Cashier

@@ -2335,6 +2335,34 @@ def _extract_additional_mobile(collected_by_str):
     return ""
 
 
+def _validate_and_normalize_payer_name(raw_value):
+    """
+    Validate and normalize optional Payer name:
+    - Trim and collapse repeated whitespace
+    - Maximum 60 characters
+    - Unicode letters + combining marks (English/Hindi), spaces, '.', '-', "'", '’' only
+    Returns (normalized_str, error_str_or_None).
+    """
+    import re
+    import unicodedata
+
+    if raw_value is None:
+        return "", None
+    collapsed = re.sub(r"\s+", " ", str(raw_value).strip())
+    if not collapsed:
+        return "", None
+    if len(collapsed) > 60:
+        return "", "Payer name must be 60 characters or fewer."
+    allowed_punct = {" ", ".", "-", "'", "\u2019"}
+    for ch in collapsed:
+        if ch in allowed_punct:
+            continue
+        cat = unicodedata.category(ch)
+        if not cat or cat[0] not in ("L", "M"):
+            return "", "Payer name may contain only letters, spaces, dots, hyphens, and apostrophes."
+    return collapsed, None
+
+
 class OperatorSendCashPaymentOTPView(APIView):
     """
     Operator API: Step 1 of Cash Collection.
@@ -2359,6 +2387,9 @@ class OperatorSendCashPaymentOTPView(APIView):
         note = request.data.get("note", "")
         cash_denominations = request.data.get("cash_denominations")
         additional_mobile_raw = (request.data.get("additional_mobile") or "").strip()
+        payer_name_norm, payer_err = _validate_and_normalize_payer_name(request.data.get("payer_name"))
+        if payer_err:
+            return Response({"error": payer_err}, status=status.HTTP_400_BAD_REQUEST)
 
         if additional_mobile_raw:
             if not validate_phone_number(additional_mobile_raw):
@@ -2396,6 +2427,7 @@ class OperatorSendCashPaymentOTPView(APIView):
                 note=note,
                 cash_denominations=cash_denominations,
                 additional_mobile=norm_additional,
+                payer_name=payer_name_norm,
             )
 
             # Local Indian Standard Time (IST) formatting
@@ -2511,6 +2543,11 @@ class OperatorVerifyPaymentOTPView(APIView):
                     )
             except FeePaymentSession.DoesNotExist:
                 return Response({"error": "Invalid OTP session."}, status=status.HTTP_404_NOT_FOUND)
+
+        if not validate_only and "payer_name" in request.data:
+            req_payer_norm, req_payer_err = _validate_and_normalize_payer_name(request.data.get("payer_name"))
+            if req_payer_err:
+                return Response({"error": req_payer_err}, status=status.HTTP_400_BAD_REQUEST)
 
         if validate_only:
             try:
@@ -2698,6 +2735,7 @@ class OperatorVerifyPaymentOTPView(APIView):
                 "new_due_balance": str(total_due_with_late_fees),
                 "total_due_with_late_fees": str(total_due_with_late_fees),
                 "collected_by": (session.collected_by or "Fee Counter Operator").split("|")[0],
+                "payer_name": session.payer_name or "",
                 "note": session.note or "",
                 "cash_denominations": session.cash_denominations if (session.payment_mode or "CASH") == "CASH" else None,
                 "date": receipt_date_str,
@@ -3712,6 +3750,7 @@ def _serialize_session_receipt(session, include_detail=False):
         "amount_paid": str(session.amount),
         "discount_amount": str(session.discount_amount or Decimal("0.00")),
         "collected_by": (session.collected_by or "Fee Counter Operator").split("|")[0],
+        "payer_name": getattr(session, "payer_name", None) or "",
         "note": session.note or "",
         "date": receipt_date_str,
         "created_at": ist_created.isoformat() if ist_created else None,

@@ -2146,7 +2146,7 @@ def generate_counter_payment_otp(
     student_id, amount, operator_name="Operator", quarter="Q1", academic_year="2026-2027",
     payment_date=None, waive_penalty=False, is_annual_advance=False, discount_amount=Decimal("0.00"),
     gross_amount=None, payment_mode="CASH", activity_fee_id=None, note="", cash_denominations=None,
-    additional_mobile=""
+    additional_mobile="", payer_name=""
 ):
     """
     Step 1 of Anti-Fraud Counter Collection:
@@ -2208,6 +2208,7 @@ def generate_counter_payment_otp(
         collected_by=collected_by_str,
         note=(note or "").strip(),
         cash_denominations=cash_denominations if (norm_mode == "CASH" and isinstance(cash_denominations, dict)) else None,
+        payer_name=(payer_name or "").strip() or None,
         status="PENDING",
     )
 

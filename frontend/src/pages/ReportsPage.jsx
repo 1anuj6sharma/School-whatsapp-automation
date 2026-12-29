@@ -18,7 +18,7 @@ import {
 import { api } from '../services/api';
 import { LoadingSpinner } from '../components/LoadingSpinner';
 import { CashDetailsTables, CashDetailsSummary } from '../components/CashDetailsTables';
-import { FeeReceiptSlip, buildFeeReceiptDisplay } from '../components/FeeReceiptSlip';
+import { FeeReceiptSlip, buildFeeReceiptDisplay, getValidFatherName, formatAllocationLabel } from '../components/FeeReceiptSlip';
 import { getPrintPortalContainer, triggerIsolatedReceiptPrint } from '../utils/printHelper';
 import { useAcademicSession } from '../context/AcademicSessionContext';
 
@@ -408,9 +408,13 @@ export function ReportsPage({ showToast }) {
 
               {/* Modal Body */}
               <div className="p-5 space-y-4 max-h-[70vh] overflow-y-auto text-xs">
+                {(() => {
+                  const fatherName = getValidFatherName(selectedReceipt);
+                  const payerName = selectedReceipt.is_archived_fallback ? '' : String(selectedReceipt.payer_name || '').trim();
+                  return (
                 <div className="grid grid-cols-2 gap-3 bg-slate-50 p-3.5 rounded-xl border border-slate-200">
                   <div>
-                    <span className="text-[10px] font-bold uppercase text-slate-400">Student</span>
+                    <span className="text-[10px] font-bold uppercase text-slate-400">Student Name</span>
                     <p className="font-bold text-slate-900">{selectedReceipt.student_name}</p>
                   </div>
                   <div>
@@ -418,15 +422,16 @@ export function ReportsPage({ showToast }) {
                     <p className="font-mono font-bold text-slate-900">{rcpDisplay.srNo}</p>
                   </div>
                   <div>
-                    <span className="text-[10px] font-bold uppercase text-slate-400">Class / Parent</span>
-                    <p className="font-semibold text-slate-800">
-                      {selectedReceipt.class_name || '—'}
-                      {selectedReceipt.parent_name ? ` • ${selectedReceipt.parent_name}` : ''}
-                    </p>
+                    <span className="text-[10px] font-bold uppercase text-slate-400">Mobile No</span>
+                    <p className="font-mono font-semibold text-slate-800">{selectedReceipt.whatsapp_number || '—'}</p>
                   </div>
                   <div>
-                    <span className="text-[10px] font-bold uppercase text-slate-400">Mobile</span>
-                    <p className="font-mono font-semibold text-slate-800">{selectedReceipt.whatsapp_number || '—'}</p>
+                    <span className="text-[10px] font-bold uppercase text-slate-400">Class</span>
+                    <p className="font-semibold text-slate-800">{selectedReceipt.class_name || '—'}</p>
+                  </div>
+                  <div>
+                    <span className="text-[10px] font-bold uppercase text-slate-400">Father&apos;s Name</span>
+                    <p className="font-semibold text-slate-800">{fatherName}</p>
                   </div>
                   <div>
                     <span className="text-[10px] font-bold uppercase text-slate-400">Category</span>
@@ -436,7 +441,15 @@ export function ReportsPage({ showToast }) {
                     <span className="text-[10px] font-bold uppercase text-slate-400">Collected By</span>
                     <p className="font-semibold text-slate-800">{selectedReceipt.collected_by || '—'}</p>
                   </div>
+                  {payerName && (
+                    <div>
+                      <span className="text-[10px] font-bold uppercase text-slate-400">Payer</span>
+                      <p className="font-semibold text-slate-800">{payerName}</p>
+                    </div>
+                  )}
                 </div>
+                  );
+                })()}
 
                 {/* Amount Paid & Due Summary */}
                 <div className="rounded-xl border border-slate-200 overflow-hidden">
@@ -456,7 +469,7 @@ export function ReportsPage({ showToast }) {
                       </div>
                     )}
                     <div className="flex justify-between text-slate-600">
-                      <span>Late Penalty Due</span>
+                      <span>Late Payment Due</span>
                       <span className="font-mono font-semibold text-slate-900">
                         {rcpDisplay.latePenaltyDue !== null ? `₹${rcpDisplay.latePenaltyDue.toLocaleString('en-IN')}` : '—'}
                       </span>
@@ -482,7 +495,7 @@ export function ReportsPage({ showToast }) {
                     <div className="text-[11px] font-bold uppercase text-slate-500">Payment Allocation</div>
                     {rcpDisplay.tuitionAllocRows.map((row, idx) => (
                       <div key={idx} className="flex justify-between text-slate-700">
-                        <span>{row.label}</span>
+                        <span>{formatAllocationLabel(row.label)}</span>
                         <span className="font-mono font-semibold text-slate-900">
                           ₹{Number(row.amount || 0).toLocaleString('en-IN')}
                         </span>
@@ -490,7 +503,7 @@ export function ReportsPage({ showToast }) {
                     ))}
                     {rcpDisplay.latePenaltyPaid > 0 && (
                       <div className="flex justify-between text-slate-700">
-                        <span>Late Penalty Paid</span>
+                        <span>Late Payment Paid</span>
                         <span className="font-mono font-semibold text-slate-900">
                           ₹{rcpDisplay.latePenaltyPaid.toLocaleString('en-IN')}
                         </span>

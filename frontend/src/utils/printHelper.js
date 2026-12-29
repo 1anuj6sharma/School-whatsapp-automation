@@ -76,23 +76,47 @@ export function triggerIsolatedReceiptPrint(elementId = 'printable-receipt', con
         return;
       }
 
-      const headNodes = Array.from(document.querySelectorAll('link[rel="stylesheet"], style'))
-        .map((node) => node.outerHTML)
-        .join('\n');
+      const inlineStyleChunks = [];
+      const externalLinkNodes = [];
+      Array.from(document.styleSheets).forEach((sheet) => {
+        try {
+          const rules = Array.from(sheet.cssRules || [])
+            .map((rule) => rule.cssText)
+            .join('\n');
+          if (rules) {
+            inlineStyleChunks.push(`<style>${rules}</style>`);
+          }
+        } catch {
+          if (sheet.href) {
+            externalLinkNodes.push(`<link rel="stylesheet" href="${sheet.href}" />`);
+          }
+        }
+      });
+      const headNodes = [...externalLinkNodes, ...inlineStyleChunks].join('\n');
 
-      const leftOffsetCss = config.RECEIPT_PRINT_LEFT_OFFSET_CM
+      const useA4CenteredA6 = Boolean(config.RECEIPT_PRINT_LEFT_OFFSET_CM);
+      const pageSizeCss = useA4CenteredA6
+        ? 'A4 portrait'
+        : `${config.PAPER_WIDTH_CM}cm ${config.PAPER_HEIGHT_CM}cm`;
+
+      const leftOffsetCss = useA4CenteredA6
         ? `
           @media print {
             html, body {
-              width: auto !important;
-              min-width: ${config.PAPER_WIDTH_CM}cm !important;
-              overflow: visible !important;
+              width: 21cm !important;
+              height: 29.7cm !important;
+              margin: 0 !important;
+              padding: 0 !important;
+              overflow: hidden !important;
             }
             .print-quarter-sheet {
-              width: auto !important;
-              min-width: ${config.PAPER_WIDTH_CM}cm !important;
-              justify-content: flex-start !important;
-              padding-left: ${config.RECEIPT_PRINT_LEFT_OFFSET_CM}cm !important;
+              width: 21cm !important;
+              height: ${config.PAPER_HEIGHT_CM}cm !important;
+              display: flex !important;
+              justify-content: center !important;
+              align-items: center !important;
+              padding: 0 !important;
+              margin: 0 !important;
               overflow: visible !important;
             }
             .print-quarter-sheet [data-receipt-box="true"] {
@@ -105,12 +129,12 @@ export function triggerIsolatedReceiptPrint(elementId = 'printable-receipt', con
       const pageCss = `
         <style>
           @page {
-            size: ${config.PAPER_WIDTH_CM}cm ${config.PAPER_HEIGHT_CM}cm;
+            size: ${pageSizeCss};
             margin: 0;
           }
           html, body {
-            width: ${config.PAPER_WIDTH_CM}cm !important;
-            height: ${config.PAPER_HEIGHT_CM}cm !important;
+            width: ${useA4CenteredA6 ? '21cm' : `${config.PAPER_WIDTH_CM}cm`} !important;
+            height: ${useA4CenteredA6 ? '29.7cm' : `${config.PAPER_HEIGHT_CM}cm`} !important;
             margin: 0 !important;
             padding: 0 !important;
             background: #ffffff !important;
@@ -214,12 +238,22 @@ export function triggerIsolatedReceiptPrint(elementId = 'printable-receipt', con
         setTimeout(cleanup, 60000);
       };
 
-      // Wait briefly for cloned stylesheets to apply
-      setTimeout(() => {
+      // Wait for inline styles + fonts to settle before measuring & printing
+      const triggerWhenReady = () => {
         requestAnimationFrame(() => {
           requestAnimationFrame(runPrint);
         });
-      }, 60);
+      };
+
+      const fontReady = doc.fonts?.ready;
+      if (fontReady && typeof fontReady.then === 'function') {
+        Promise.race([
+          fontReady,
+          new Promise((resolve) => setTimeout(resolve, 250)),
+        ]).then(triggerWhenReady);
+      } else {
+        setTimeout(triggerWhenReady, 60);
+      }
     });
   });
 }

@@ -4,6 +4,49 @@ import { PrintQuarterSheet, SCHOOL_NAME } from './PrintQuarterSheet';
 
 const FATHER_PLACEHOLDERS = new Set(['', 'N/A', 'NA', '-', '—', 'NONE', 'NULL']);
 
+export const RECEIPT_SCHOOL_NAMES = {
+  DEFAULT: 'WONDER WORLD SCHOOL, FIROZABAD',
+  ACADEMY: 'WONDER WORLD SCHOOL ACADEMY, FIROZABAD',
+};
+
+export function getReceiptSchoolName(receiptOrClass) {
+  if (receiptOrClass && typeof receiptOrClass === 'object') {
+    if (receiptOrClass.is_archived_fallback) {
+      return RECEIPT_SCHOOL_NAMES.DEFAULT;
+    }
+    const savedName = String(receiptOrClass.school_name || '').trim().toUpperCase();
+    if (savedName === RECEIPT_SCHOOL_NAMES.ACADEMY) {
+      return RECEIPT_SCHOOL_NAMES.ACADEMY;
+    }
+    const cls = String(receiptOrClass.class_only || receiptOrClass.class_name || '').trim();
+    if (!cls) return RECEIPT_SCHOOL_NAMES.DEFAULT;
+    return getReceiptSchoolName(cls);
+  }
+
+  const raw = String(receiptOrClass || '').trim();
+  if (!raw) return RECEIPT_SCHOOL_NAMES.DEFAULT;
+  const upper = raw.toUpperCase();
+  if (
+    upper === 'GENERAL' ||
+    ['PLAY', 'NURSERY', 'NURSURY', 'LKG', 'UKG', 'KG', 'PREP'].some((k) => upper.includes(k))
+  ) {
+    return RECEIPT_SCHOOL_NAMES.DEFAULT;
+  }
+
+  const mNum = upper.match(/\b([1-9]\d*)(?:ST|ND|RD|TH)?\b/);
+  if (mNum) {
+    const grade = parseInt(mNum[1], 10);
+    return grade >= 9 && grade <= 12 ? RECEIPT_SCHOOL_NAMES.ACADEMY : RECEIPT_SCHOOL_NAMES.DEFAULT;
+  }
+
+  const mRom = upper.match(/\b(XII|XI|IX|X|VIII|VII|VI|IV|V|III|II|I)\b/);
+  if (mRom && ['IX', 'X', 'XI', 'XII'].includes(mRom[1])) {
+    return RECEIPT_SCHOOL_NAMES.ACADEMY;
+  }
+
+  return RECEIPT_SCHOOL_NAMES.DEFAULT;
+}
+
 export function getValidFatherName(receipt) {
   if (!receipt || receipt.is_archived_fallback) return '';
   const raw = String(receipt.parent_name || '').trim();
@@ -13,6 +56,22 @@ export function getValidFatherName(receipt) {
 
 export function formatAllocationLabel(label) {
   return String(label || '').replace(/penalty/gi, 'Payment');
+}
+
+export function getClassOnlyDisplay(receipt) {
+  if (!receipt) return '—';
+  const classOnly = String(receipt.class_only || '').trim();
+  if (classOnly) return classOnly;
+  const raw = String(receipt.class_name || '').trim();
+  if (!raw) return '—';
+  const sec = String(receipt.class_section || '').trim();
+  if (sec) {
+    const suffix = ` (${sec})`;
+    if (raw.endsWith(suffix)) {
+      return raw.slice(0, -suffix.length).trim() || '—';
+    }
+  }
+  return raw;
 }
 
 export function buildFeeReceiptDisplay(receipt, fallbackStudent = null) {
@@ -84,13 +143,15 @@ export function FeeReceiptSlip({ receipt, fallbackStudent = null, id = 'printabl
   const hasCashDetails = !isOnline && Boolean(receipt.cash_denominations);
   const rcpDisplay = buildFeeReceiptDisplay(receipt, fallbackStudent);
   const fatherName = getValidFatherName(receipt);
+  const classOnlyDisplay = getClassOnlyDisplay(receipt);
+  const resolvedSchoolName = getReceiptSchoolName(receipt);
   const payerName = receipt.is_archived_fallback ? '' : String(receipt.payer_name || '').trim();
 
   if (isOnline) {
     return (
       <PrintQuarterSheet
         id={id}
-        schoolName={receipt.school_name || SCHOOL_NAME}
+        schoolName={resolvedSchoolName}
         subtitle="OFFICIAL FEE RECEIPT (OTP VERIFIED)"
         metaLeft={`Receipt No: ${receipt.receipt_number}`}
         metaRight={`Date: ${receipt.date}`}
@@ -133,7 +194,7 @@ export function FeeReceiptSlip({ receipt, fallbackStudent = null, id = 'printabl
             <div className="flex justify-between items-start gap-2">
               <span className="text-slate-600 shrink-0">Class</span>
               <span className="font-bold text-black text-right min-w-0 break-words">
-                {receipt.class_name || '—'}
+                {classOnlyDisplay}
               </span>
             </div>
             <div className="flex justify-between items-start gap-2">
@@ -169,24 +230,6 @@ export function FeeReceiptSlip({ receipt, fallbackStudent = null, id = 'printabl
                 <span className="font-mono font-semibold text-black">-₹{Number(receipt.discount_amount).toLocaleString('en-IN')}</span>
               </div>
             )}
-            <div className="flex justify-between text-[7pt] text-slate-700">
-              <span>Late Payment Due</span>
-              <span className="font-mono font-semibold text-black">
-                {rcpDisplay.latePenaltyDue !== null ? `₹${rcpDisplay.latePenaltyDue.toLocaleString('en-IN')}` : '—'}
-              </span>
-            </div>
-            <div className="flex justify-between text-[7pt] text-slate-700">
-              <span>Total Tuition Due</span>
-              <span className="font-mono font-semibold text-black">
-                {rcpDisplay.totalTuitionDue !== null ? `₹${rcpDisplay.totalTuitionDue.toLocaleString('en-IN')}` : '—'}
-              </span>
-            </div>
-            <div className="flex justify-between text-[7pt] text-slate-800 pt-[0.6mm] border-t border-dotted border-slate-300">
-              <span className="font-bold">Total Due</span>
-              <span className="font-mono font-bold text-black">
-                {rcpDisplay.totalDue !== null ? `₹${rcpDisplay.totalDue.toLocaleString('en-IN')}` : '—'}
-              </span>
-            </div>
             {rcpDisplay.hasAllocation && (
               <div
                 className="pt-[0.9mm] mt-[0.5mm] border-t border-dotted border-slate-300 text-[6.5pt] leading-[1.25]"
@@ -213,6 +256,24 @@ export function FeeReceiptSlip({ receipt, fallbackStudent = null, id = 'printabl
                 )}
               </div>
             )}
+            <div className="flex justify-between text-[7pt] text-slate-700 pt-[0.6mm] border-t border-dotted border-slate-300">
+              <span>Late Payment Due</span>
+              <span className="font-mono font-semibold text-black">
+                {rcpDisplay.latePenaltyDue !== null ? `₹${rcpDisplay.latePenaltyDue.toLocaleString('en-IN')}` : '—'}
+              </span>
+            </div>
+            <div className="flex justify-between text-[7pt] text-slate-700">
+              <span>Total Tuition Due</span>
+              <span className="font-mono font-semibold text-black">
+                {rcpDisplay.totalTuitionDue !== null ? `₹${rcpDisplay.totalTuitionDue.toLocaleString('en-IN')}` : '—'}
+              </span>
+            </div>
+            <div className="flex justify-between text-[7pt] text-slate-800 pt-[0.6mm] border-t border-dotted border-slate-300">
+              <span className="font-bold">Total Due</span>
+              <span className="font-mono font-bold text-black">
+                {rcpDisplay.totalDue !== null ? `₹${rcpDisplay.totalDue.toLocaleString('en-IN')}` : '—'}
+              </span>
+            </div>
             {Number(receipt.activity_due || 0) > 0 && (
               <div className="flex justify-between text-[7pt] text-slate-700">
                 <span>Activity Fee Due</span>
@@ -236,7 +297,7 @@ export function FeeReceiptSlip({ receipt, fallbackStudent = null, id = 'printabl
           </div>
           {receipt.note && (
             <div className="text-[6.5pt] text-black bg-slate-50 border border-slate-300 rounded-xs px-[1.5mm] py-[0.5mm] break-words">
-              <span className="font-bold">Note:</span> {receipt.note}
+              <span className="font-bold whitespace-nowrap">Add Reference:</span> {receipt.note}
             </div>
           )}
           {/* Reserved 20-25mm clear blank signing space above the signature lines (payer name sits just above left line if entered) */}
@@ -279,7 +340,7 @@ export function FeeReceiptSlip({ receipt, fallbackStudent = null, id = 'printabl
   return (
     <PrintQuarterSheet
       id={id}
-      schoolName={receipt.school_name || SCHOOL_NAME}
+      schoolName={resolvedSchoolName}
       subtitle="OFFICIAL FEE RECEIPT (OTP VERIFIED)"
       metaLeft={`Receipt No: ${receipt.receipt_number}`}
       metaRight={`Date: ${receipt.date}`}
@@ -307,7 +368,7 @@ export function FeeReceiptSlip({ receipt, fallbackStudent = null, id = 'printabl
         <div className="flex justify-between gap-2">
           <span className="text-slate-600">Class</span>
           <span className="font-bold text-black text-right">
-            {receipt.class_name || '—'}
+            {classOnlyDisplay}
           </span>
         </div>
         <div className="flex justify-between gap-2">
@@ -343,24 +404,6 @@ export function FeeReceiptSlip({ receipt, fallbackStudent = null, id = 'printabl
             <span className="font-mono font-semibold text-black">-₹{Number(receipt.discount_amount).toLocaleString('en-IN')}</span>
           </div>
         )}
-        <div className="flex justify-between text-[7pt] text-slate-700">
-          <span>Late Payment Due</span>
-          <span className="font-mono font-semibold text-black">
-            {rcpDisplay.latePenaltyDue !== null ? `₹${rcpDisplay.latePenaltyDue.toLocaleString('en-IN')}` : '—'}
-          </span>
-        </div>
-        <div className="flex justify-between text-[7pt] text-slate-700">
-          <span>Total Tuition Due</span>
-          <span className="font-mono font-semibold text-black">
-            {rcpDisplay.totalTuitionDue !== null ? `₹${rcpDisplay.totalTuitionDue.toLocaleString('en-IN')}` : '—'}
-          </span>
-        </div>
-        <div className="flex justify-between text-[7pt] text-slate-800 pt-[0.4mm] border-t border-dotted border-slate-300">
-          <span className="font-bold">Total Due</span>
-          <span className="font-mono font-bold text-black">
-            {rcpDisplay.totalDue !== null ? `₹${rcpDisplay.totalDue.toLocaleString('en-IN')}` : '—'}
-          </span>
-        </div>
         {rcpDisplay.hasAllocation && (
           <div className="pt-[0.4mm] mt-[0.4mm] border-t border-dotted border-slate-300 space-y-[0.2mm] text-[6.5pt] leading-[1.15]">
             <div className="font-bold uppercase text-slate-700">PAYMENT ALLOCATION</div>
@@ -380,6 +423,24 @@ export function FeeReceiptSlip({ receipt, fallbackStudent = null, id = 'printabl
             )}
           </div>
         )}
+        <div className="flex justify-between text-[7pt] text-slate-700 pt-[0.4mm] border-t border-dotted border-slate-300">
+          <span>Late Payment Due</span>
+          <span className="font-mono font-semibold text-black">
+            {rcpDisplay.latePenaltyDue !== null ? `₹${rcpDisplay.latePenaltyDue.toLocaleString('en-IN')}` : '—'}
+          </span>
+        </div>
+        <div className="flex justify-between text-[7pt] text-slate-700">
+          <span>Total Tuition Due</span>
+          <span className="font-mono font-semibold text-black">
+            {rcpDisplay.totalTuitionDue !== null ? `₹${rcpDisplay.totalTuitionDue.toLocaleString('en-IN')}` : '—'}
+          </span>
+        </div>
+        <div className="flex justify-between text-[7pt] text-slate-800 pt-[0.4mm] border-t border-dotted border-slate-300">
+          <span className="font-bold">Total Due</span>
+          <span className="font-mono font-bold text-black">
+            {rcpDisplay.totalDue !== null ? `₹${rcpDisplay.totalDue.toLocaleString('en-IN')}` : '—'}
+          </span>
+        </div>
         {Number(receipt.activity_due || 0) > 0 && (
           <div className="flex justify-between text-[7pt] text-slate-700">
             <span>Activity Fee Due</span>
@@ -405,7 +466,7 @@ export function FeeReceiptSlip({ receipt, fallbackStudent = null, id = 'printabl
         </div>
         {receipt.note && (
           <div className="text-[6.5pt] text-black bg-slate-50 border border-slate-300 rounded-xs px-[1.5mm] py-[0.4mm] break-words">
-            <span className="font-bold">Note:</span> {receipt.note}
+            <span className="font-bold whitespace-nowrap">Add Reference:</span> {receipt.note}
           </div>
         )}
         <div className="pt-[1.8mm] flex justify-between items-end text-[6.5pt] text-black">

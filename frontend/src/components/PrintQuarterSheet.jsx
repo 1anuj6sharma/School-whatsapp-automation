@@ -89,7 +89,9 @@ export function PrintQuarterSheet({
             }}
           >
             <div
-              className={`text-[10pt] font-black uppercase text-black leading-tight border-b border-slate-400 ${
+              className={`${
+                String(schoolName || '').length > 32 ? 'text-[8.6pt] whitespace-nowrap' : 'text-[10pt]'
+              } font-black uppercase text-black leading-tight border-b border-slate-400 ${
                 isOnline ? 'pb-[1mm]' : 'pb-[0.5mm]'
               }`}
             >

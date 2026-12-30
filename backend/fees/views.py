@@ -2363,6 +2363,88 @@ def _validate_and_normalize_payer_name(raw_value):
     return collapsed, None
 
 
+def _validate_counter_payment_date(raw_value, academic_year="2026-2027"):
+    """
+    Validate optional payment_date (YYYY-MM-DD):
+    - Must be a valid calendar date
+    - Must not be in the future (IST)
+    - Must fall inside the selected academic_year (1 Apr YYYY to 31 Mar YYYY+1)
+    Returns (date_obj_or_None, error_str_or_None).
+    """
+    import re
+    from datetime import datetime, date as dt_date
+
+    if raw_value is None or str(raw_value).strip() == "":
+        return None, None
+    s = str(raw_value).strip()
+    if not re.match(r"^\d{4}-\d{2}-\d{2}$", s):
+        return None, "Invalid payment date format. Use YYYY-MM-DD."
+    try:
+        parsed_date = datetime.strptime(s, "%Y-%m-%d").date()
+    except ValueError:
+        return None, "Invalid calendar date."
+
+    today_ist = timezone.localtime(timezone.now()).date()
+    if parsed_date > today_ist:
+        return None, "Payment date cannot be in the future."
+
+    try:
+        start_yr = int(str(academic_year or "2026-2027").split("-")[0])
+    except (ValueError, IndexError):
+        start_yr = today_ist.year if today_ist.month >= 4 else today_ist.year - 1
+    fy_start = dt_date(start_yr, 4, 1)
+    fy_end = dt_date(start_yr + 1, 3, 31)
+    if parsed_date < fy_start or parsed_date > fy_end:
+        return None, f"Payment date must be within session {start_yr}-{start_yr + 1} (1 Apr {start_yr} to 31 Mar {start_yr + 1})."
+
+    return parsed_date, None
+
+
+def _extract_payment_date_from_collected_by(collected_by):
+    """Extract optional DATE:YYYY-MM-DD stored in FeePaymentSession.collected_by."""
+    if not collected_by or "|" not in collected_by:
+        return None
+    from datetime import datetime
+    for part in str(collected_by).split("|")[1:]:
+        if part.startswith("DATE:"):
+            try:
+                return datetime.strptime(part[5:].strip()[:10], "%Y-%m-%d").date()
+            except ValueError:
+                return None
+    return None
+
+
+RECEIPT_SCHOOL_DEFAULT = "WONDER WORLD SCHOOL, FIROZABAD"
+RECEIPT_SCHOOL_ACADEMY = "WONDER WORLD SCHOOL ACADEMY, FIROZABAD"
+
+
+def get_receipt_school_name(class_name):
+    """
+    Resolve receipt header school name from the student's real class name:
+    - Grade 9, 10, 11, 12 -> WONDER WORLD SCHOOL ACADEMY, FIROZABAD
+    - Playway / Nursery / LKG / UKG / Prep / Grades 1-8 / unrecognized / >12 -> WONDER WORLD SCHOOL, FIROZABAD
+    """
+    import re
+    raw = str(class_name or "").strip()
+    if not raw:
+        return RECEIPT_SCHOOL_DEFAULT
+    upper = raw.upper()
+    if upper == "GENERAL" or any(k in upper for k in ("PLAY", "NURSERY", "NURSURY", "LKG", "UKG", "KG", "PREP")):
+        return RECEIPT_SCHOOL_DEFAULT
+
+    m_num = re.search(r"\b([1-9]\d*)(?:ST|ND|RD|TH)?\b", upper)
+    if m_num:
+        grade = int(m_num.group(1))
+        return RECEIPT_SCHOOL_ACADEMY if grade in (9, 10, 11, 12) else RECEIPT_SCHOOL_DEFAULT
+
+    roman_map = {"IX": 9, "X": 10, "XI": 11, "XII": 12}
+    m_rom = re.search(r"\b(XII|XI|IX|X|VIII|VII|VI|IV|V|III|II|I)\b", upper)
+    if m_rom and m_rom.group(1) in roman_map:
+        return RECEIPT_SCHOOL_ACADEMY
+
+    return RECEIPT_SCHOOL_DEFAULT
+
+
 class OperatorSendCashPaymentOTPView(APIView):
     """
     Operator API: Step 1 of Cash Collection.
@@ -2390,6 +2472,10 @@ class OperatorSendCashPaymentOTPView(APIView):
         payer_name_norm, payer_err = _validate_and_normalize_payer_name(request.data.get("payer_name"))
         if payer_err:
             return Response({"error": payer_err}, status=status.HTTP_400_BAD_REQUEST)
+        payment_date_obj, payment_date_err = _validate_counter_payment_date(payment_date, academic_year=academic_year)
+        if payment_date_err:
+            return Response({"error": payment_date_err}, status=status.HTTP_400_BAD_REQUEST)
+        payment_date = payment_date_obj.strftime("%Y-%m-%d") if payment_date_obj else None
 
         if additional_mobile_raw:
             if not validate_phone_number(additional_mobile_raw):
@@ -2549,6 +2635,15 @@ class OperatorVerifyPaymentOTPView(APIView):
             if req_payer_err:
                 return Response({"error": req_payer_err}, status=status.HTTP_400_BAD_REQUEST)
 
+        if not validate_only and payment_date:
+            try:
+                sess_for_fy = FeePaymentSession.objects.only("academic_year").get(session_id=session_id)
+                _, req_date_err = _validate_counter_payment_date(payment_date, academic_year=sess_for_fy.academic_year)
+                if req_date_err:
+                    return Response({"error": req_date_err}, status=status.HTTP_400_BAD_REQUEST)
+            except FeePaymentSession.DoesNotExist:
+                return Response({"error": "Invalid OTP session."}, status=status.HTTP_404_NOT_FOUND)
+
         if validate_only:
             try:
                 session = FeePaymentSession.objects.get(session_id=session_id)
@@ -2583,20 +2678,18 @@ class OperatorVerifyPaymentOTPView(APIView):
             )
 
             student = session.student
-            date_obj = None
-            if payment_date:
+            entered_date_obj = _extract_payment_date_from_collected_by(session.collected_by)
+            if not entered_date_obj and payment_date:
                 try:
                     from datetime import datetime
-                    date_obj = datetime.strptime(str(payment_date).strip()[:10], "%Y-%m-%d").date()
+                    entered_date_obj = datetime.strptime(str(payment_date).strip()[:10], "%Y-%m-%d").date()
                 except Exception:
                     pass
-            elif session.journal_entry and session.journal_entry.date:
-                date_obj = session.journal_entry.date
 
             breakdown = get_student_quarterly_fee_breakdown(
                 student.id,
                 academic_year=session.academic_year,
-                as_of_date=date_obj
+                as_of_date=None
             )
             q_item = next((item for item in breakdown["quarters"] if item["quarter"] == session.quarter), None)
             quarter_due = q_item["due"] if q_item else Decimal("0.00")
@@ -2620,7 +2713,12 @@ class OperatorVerifyPaymentOTPView(APIView):
             FeeStudent.objects.filter(id=student.id).update(fees_due=breakdown["due_till_now"])
 
             ist_now = timezone.localtime(timezone.now())
-            receipt_date_str = session.journal_entry.date.strftime("%d-%b-%Y") if (session.journal_entry and session.journal_entry.date) else ist_now.strftime("%d-%b-%Y %I:%M %p")
+            if entered_date_obj:
+                receipt_date_str = entered_date_obj.strftime("%d-%b-%Y")
+            elif session.journal_entry and session.journal_entry.date:
+                receipt_date_str = session.journal_entry.date.strftime("%d-%b-%Y")
+            else:
+                receipt_date_str = ist_now.strftime("%d-%b-%Y %I:%M %p")
 
             session_additional_mobile = _extract_additional_mobile(session.collected_by)
             try:
@@ -2713,6 +2811,7 @@ class OperatorVerifyPaymentOTPView(APIView):
                         payment_allocation.append({"quarter": qk, "label": f"{qk} Late Penalty", "amount": str(pv)})
 
             cls_str = f"{student.fee_class.name} ({student.fee_class.section})" if (student.fee_class and student.fee_class.section) else (student.fee_class.name if student.fee_class else "General")
+            resolved_school_name = get_receipt_school_name(student.fee_class.name if student.fee_class else "")
             receipt_payload = {
                 "receipt_number": receipt_number,
                 "student_id": student.id,
@@ -2720,6 +2819,9 @@ class OperatorVerifyPaymentOTPView(APIView):
                 "admission_number": student.admission_number or "",
                 "parent_name": student.parent_name or "",
                 "class_name": cls_str,
+                "class_only": student.fee_class.name if student.fee_class else "",
+                "class_section": student.fee_class.section if student.fee_class else "",
+                "school_name": resolved_school_name,
                 "whatsapp_number": session_additional_mobile if session_additional_mobile else (student.whatsapp_number or ""),
                 "quarter": session.quarter,
                 "fee_category": (f"Activity: {session.activity_fee.title}" if session.activity_fee else ("Activity Fee" if session.quarter == "ACTIVITY" else f"Tuition Fee ({session.quarter})")),
@@ -2744,7 +2846,7 @@ class OperatorVerifyPaymentOTPView(APIView):
             try:
                 session.receipt_snapshot = {
                     **receipt_payload,
-                    "school_name": "Wonder World School, Firozabad",
+                    "school_name": resolved_school_name,
                 }
                 session.save(update_fields=["receipt_snapshot"])
             except Exception as snap_err:
@@ -2973,6 +3075,12 @@ class OperatorStudentPassbookView(APIView):
             settled_penalty_sum = Decimal("0.00")
             for sess in sessions:
                 ist_time = timezone.localtime(sess.created_at)
+                entered_date = _extract_payment_date_from_collected_by(sess.collected_by)
+                display_dt = (
+                    ist_time.replace(year=entered_date.year, month=entered_date.month, day=entered_date.day)
+                    if entered_date
+                    else ist_time
+                )
                 is_online_sess = (
                     str(getattr(sess, "payment_mode", "") or "").upper() in ("ONLINE", "BANK", "UPI")
                     or (sess.journal_entry and sess.journal_entry.reference_type == "BANK_RECEIPT")
@@ -2994,8 +3102,8 @@ class OperatorStudentPassbookView(APIView):
                 if pen_credit > 0:
                     settled_penalty_sum += pen_credit
                     events.append({
-                        "sort_key": ist_time - timezone.timedelta(seconds=2),
-                        "date": ist_time.strftime("%d-%b-%Y"),
+                        "sort_key": display_dt - timezone.timedelta(seconds=2),
+                        "date": display_dt.strftime("%d-%b-%Y"),
                         "time": ist_time.strftime("%I:%M %p"),
                         "quarter": sess.quarter,
                         "particulars": f"Late Fee Penalty Settled ({sess.quarter})",
@@ -3010,8 +3118,8 @@ class OperatorStudentPassbookView(APIView):
 
                 if sess.amount and sess.amount > Decimal("0.00"):
                     events.append({
-                        "sort_key": ist_time,
-                        "date": ist_time.strftime("%d-%b-%Y"),
+                        "sort_key": display_dt,
+                        "date": display_dt.strftime("%d-%b-%Y"),
                         "time": ist_time.strftime("%I:%M %p"),
                         "quarter": sess.quarter,
                         "particulars": part_str,
@@ -3706,8 +3814,16 @@ def _serialize_session_receipt(session, include_detail=False):
     """
     snap = session.receipt_snapshot if isinstance(session.receipt_snapshot, dict) else None
     if snap:
+        student = session.student
+        snap_school = snap.get("school_name")
+        if snap_school not in (RECEIPT_SCHOOL_DEFAULT, RECEIPT_SCHOOL_ACADEMY):
+            snap_class = snap.get("class_only") or snap.get("class_name") or ""
+            snap_school = get_receipt_school_name(snap_class) if snap_class else RECEIPT_SCHOOL_DEFAULT
         base = {
             **snap,
+            "school_name": snap_school,
+            "class_only": snap.get("class_only") or (student.fee_class.name if (student and student.fee_class) else ""),
+            "class_section": snap.get("class_section") or (student.fee_class.section if (student and student.fee_class) else ""),
             "session_id": str(session.session_id),
             "created_at": timezone.localtime(session.created_at).isoformat() if session.created_at else None,
             "has_snapshot": True,
@@ -3743,6 +3859,8 @@ def _serialize_session_receipt(session, include_detail=False):
         "admission_number": (student.admission_number or "") if student else "",
         "parent_name": (student.parent_name or "") if student else "",
         "class_name": cls_str,
+        "class_only": student.fee_class.name if (student and student.fee_class) else "",
+        "class_section": student.fee_class.section if (student and student.fee_class) else "",
         "whatsapp_number": add_mob or (student.whatsapp_number if student else "") or "",
         "quarter": session.quarter,
         "fee_category": fee_category,
@@ -3761,7 +3879,7 @@ def _serialize_session_receipt(session, include_detail=False):
     if include_detail:
         narr = session.journal_entry.narration if session.journal_entry else ""
         payload.update({
-            "school_name": "Wonder World School, Firozabad",
+            "school_name": RECEIPT_SCHOOL_DEFAULT,
             "base_due": None,
             "late_penalty": None,
             "remaining_penalty_balance": None,

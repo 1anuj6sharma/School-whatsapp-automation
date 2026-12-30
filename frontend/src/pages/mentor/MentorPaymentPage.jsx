@@ -162,7 +162,7 @@ export default function MentorPaymentPage({ onNavigate }) {
         amount: parsedAmount,
         payment_mode: paymentMode,
         payment_date: paymentDate,
-        note: note.trim(),
+        note: paymentMode === 'ONLINE' ? note.trim() : '',
       };
       if (paymentMode === 'ONLINE') {
         payload.reference_number = referenceNumber.trim();
@@ -368,10 +368,11 @@ export default function MentorPaymentPage({ onNavigate }) {
             </div>
           )}
 
-          {/* Note */}
+          {/* Add Reference (Online only) */}
+          {paymentMode === 'ONLINE' && (
           <div>
             <label className="block text-xs font-bold text-slate-700 mb-1.5">
-              Note / Remarks (Optional)
+              Add Reference
             </label>
             <div className="relative">
               <FileText className="w-4 h-4 text-slate-400 absolute left-3.5 top-3 pointer-events-none" />
@@ -384,6 +385,7 @@ export default function MentorPaymentPage({ onNavigate }) {
               />
             </div>
           </div>
+          )}
 
           {/* Submit Button */}
           <div className="pt-2">

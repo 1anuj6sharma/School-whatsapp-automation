@@ -40,6 +40,7 @@ import { sortClassesAscending } from '../utils/classSort';
 import {
   isAnnualDiscountOpen,
   getAnnualDiscountWindowMessage,
+  getLocalDateString,
 } from '../utils/academicYears';
 import { useAcademicSession } from '../context/AcademicSessionContext';
 import { getPrintPortalContainer, triggerPortalPrint, triggerIsolatedReceiptPrint } from '../utils/printHelper';
@@ -50,7 +51,7 @@ import {
   computeDenominationTotal,
 } from '../components/CashDenominationGrid';
 import { CashDetailsTables, CashDetailsSummary } from '../components/CashDetailsTables';
-import { FeeReceiptSlip, buildFeeReceiptDisplay, getValidFatherName, formatAllocationLabel } from '../components/FeeReceiptSlip';
+import { FeeReceiptSlip, buildFeeReceiptDisplay, getValidFatherName, formatAllocationLabel, getClassOnlyDisplay, getReceiptSchoolName } from '../components/FeeReceiptSlip';
 
 // Module-level in-memory cache for Quarter Due & Defaulters List (SWR)
 const defaultersMemoryCache = {
@@ -186,6 +187,7 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
   const [additionalMobileTouched, setAdditionalMobileTouched] = useState(false);
   const [payerName, setPayerName] = useState('');
   const [payerNameTouched, setPayerNameTouched] = useState(false);
+  const [paymentDate, setPaymentDate] = useState('');
   const [showOtpModal, setShowOtpModal] = useState(false);
 
   const payerNameValidation = (() => {
@@ -560,6 +562,7 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
       setAdditionalMobileTouched(false);
       setPayerName('');
       setPayerNameTouched(false);
+      setPaymentDate('');
       setOtpSession(null);
       setShowOtpModal(false);
     }
@@ -793,6 +796,7 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
         gross_amount: !isActivityMode && applyAnnualDiscount && annualDiscountInfo ? (annualDiscountInfo.remaining_tuition || annualDiscountInfo.annual_tuition) : null,
         additional_mobile: additionalMobileValidation.normalized,
         payer_name: payerNameValidation.normalized,
+        payment_date: paymentDate || null,
       });
 
       setOtpSession(res);
@@ -863,6 +867,7 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
         cash_denominations: cashDenomPayload,
         additional_mobile: additionalMobileValidation.normalized,
         payer_name: payerNameValidation.normalized,
+        payment_date: paymentDate || null,
       });
 
       setShowOtpModal(false);
@@ -872,6 +877,7 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
       setAdditionalMobileTouched(false);
       setPayerName('');
       setPayerNameTouched(false);
+      setPaymentDate('');
       setReceivedDenoms(createEmptyDenomCounts());
       setReturnedDenoms(createEmptyDenomCounts());
       setVerifiedReceipt(res);
@@ -1739,7 +1745,7 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
                     </div>
                     {paymentMode === 'ONLINE' && (
                       <div className="flex items-start gap-3 mt-2.5">
-                        <label className="text-[11px] font-semibold text-slate-700 pt-2 shrink-0">Note</label>
+                        <label className="text-[11px] font-semibold text-slate-700 pt-2 shrink-0 whitespace-nowrap">Add Reference</label>
                         <textarea
                           rows={2}
                           value={paymentNote}
@@ -1868,6 +1874,31 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
                           {payerNameValidation.error}
                         </p>
                       )}
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                        Date
+                      </label>
+                      <div className="relative">
+                        <Calendar className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                        <input
+                          type="date"
+                          value={paymentDate}
+                          min={`${(academicYear || '2026-2027').slice(0, 4)}-04-01`}
+                          max={(() => {
+                            const todayIst = getLocalDateString();
+                            const startYr = parseInt((academicYear || '2026-2027').slice(0, 4), 10) || 2026;
+                            const fyEnd = `${startYr + 1}-03-31`;
+                            return todayIst < fyEnd ? todayIst : fyEnd;
+                          })()}
+                          title="Optional: leave empty to use today's date"
+                          readOnly={Boolean(otpSession)}
+                          disabled={Boolean(otpSession)}
+                          onChange={(e) => setPaymentDate(e.target.value)}
+                          className="w-full pl-9 pr-3 py-2 min-h-[44px] sm:min-h-0 bg-white border border-slate-200 rounded-xl text-base sm:text-xs font-bold text-slate-900 outline-hidden disabled:bg-slate-100 disabled:text-slate-500 disabled:cursor-not-allowed"
+                        />
+                      </div>
                     </div>
                   </div>
                   {livePaymentSplitText && (
@@ -2800,7 +2831,9 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
                     <IndianRupee className="w-5 h-5" />
                   </div>
                   <div className="text-left">
-                    <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block leading-tight">Official Receipt Number</span>
+                    <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block leading-tight">
+                      {getReceiptSchoolName(verifiedReceipt)}
+                    </span>
                     <h2 className="text-base font-black text-slate-900 font-mono leading-tight">{verifiedReceipt.receipt_number}</h2>
                   </div>
                 </div>
@@ -2829,7 +2862,7 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
                     )}
                     <div className="flex justify-between gap-2">
                       <span className="text-slate-500 shrink-0">Class:</span>
-                      <span className="font-semibold text-slate-800 text-right">{verifiedReceipt.class_name || '—'}</span>
+                      <span className="font-semibold text-slate-800 text-right">{getClassOnlyDisplay(verifiedReceipt)}</span>
                     </div>
                     <div className="flex justify-between gap-2">
                       <span className="text-slate-500 shrink-0">Father&apos;s Name:</span>
@@ -2873,24 +2906,6 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
                         <span className="font-bold font-mono">-₹{Number(verifiedReceipt.discount_amount).toLocaleString('en-IN')}</span>
                       </div>
                     )}
-                    <div className="flex justify-between text-[11px] text-slate-600">
-                      <span>Late Payment Due:</span>
-                      <span className="font-mono font-semibold text-slate-900">
-                        {rcpDisplay.latePenaltyDue !== null ? `₹${rcpDisplay.latePenaltyDue.toLocaleString('en-IN')}` : '—'}
-                      </span>
-                    </div>
-                    <div className="flex justify-between text-[11px] text-slate-600">
-                      <span>Total Tuition Due:</span>
-                      <span className="font-mono font-semibold text-slate-900">
-                        {rcpDisplay.totalTuitionDue !== null ? `₹${rcpDisplay.totalTuitionDue.toLocaleString('en-IN')}` : '—'}
-                      </span>
-                    </div>
-                    <div className="flex justify-between text-[11px] pt-1 border-t border-slate-200/80">
-                      <span className="font-bold text-slate-800">Total Due:</span>
-                      <span className="font-bold font-mono text-slate-900">
-                        {rcpDisplay.totalDue !== null ? `₹${rcpDisplay.totalDue.toLocaleString('en-IN')}` : '—'}
-                      </span>
-                    </div>
                     {rcpDisplay.hasAllocation && (
                       <div className="pt-1.5 mt-1 border-t border-slate-200 space-y-1 text-[11px]">
                         <div className="text-[10px] font-bold uppercase tracking-wider text-slate-600">
@@ -2912,6 +2927,24 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
                         )}
                       </div>
                     )}
+                    <div className="flex justify-between text-[11px] text-slate-600 pt-1 border-t border-slate-200/80">
+                      <span>Late Payment Due:</span>
+                      <span className="font-mono font-semibold text-slate-900">
+                        {rcpDisplay.latePenaltyDue !== null ? `₹${rcpDisplay.latePenaltyDue.toLocaleString('en-IN')}` : '—'}
+                      </span>
+                    </div>
+                    <div className="flex justify-between text-[11px] text-slate-600">
+                      <span>Total Tuition Due:</span>
+                      <span className="font-mono font-semibold text-slate-900">
+                        {rcpDisplay.totalTuitionDue !== null ? `₹${rcpDisplay.totalTuitionDue.toLocaleString('en-IN')}` : '—'}
+                      </span>
+                    </div>
+                    <div className="flex justify-between text-[11px] pt-1 border-t border-slate-200/80">
+                      <span className="font-bold text-slate-800">Total Due:</span>
+                      <span className="font-bold font-mono text-slate-900">
+                        {rcpDisplay.totalDue !== null ? `₹${rcpDisplay.totalDue.toLocaleString('en-IN')}` : '—'}
+                      </span>
+                    </div>
                     {Number(verifiedReceipt.activity_due || 0) > 0 && (
                       <div className="flex justify-between text-[11px] text-purple-800">
                         <span className="font-semibold">Activity Fee Due (Separate):</span>
@@ -2920,7 +2953,7 @@ export function FeeCounterPage({ showToast, initialTab = 'counter', standaloneMo
                     )}
                     {verifiedReceipt.note && (
                       <div className="flex justify-between gap-3 pt-1 border-t border-slate-200/70 text-[11px]">
-                        <span className="text-slate-500 shrink-0">Note:</span>
+                        <span className="text-slate-500 shrink-0 whitespace-nowrap">Add Reference:</span>
                         <span className="font-semibold text-slate-800 text-right break-words">{verifiedReceipt.note}</span>
                       </div>
                     )}

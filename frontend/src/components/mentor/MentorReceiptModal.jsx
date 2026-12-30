@@ -91,7 +91,7 @@ export function MentorReceiptModal({ receipt, onClose, onOpenPassbook }) {
               )}
               {receipt.note && (
                 <div className="flex justify-between gap-3 pt-1 border-t border-slate-200/70 text-[11px]">
-                  <span className="text-slate-500 shrink-0">Note / Purpose:</span>
+                  <span className="text-slate-500 shrink-0 whitespace-nowrap">Add Reference:</span>
                   <span className="font-semibold text-slate-800 text-right break-words">
                     {receipt.note}
                   </span>
@@ -184,7 +184,7 @@ export function MentorReceiptModal({ receipt, onClose, onOpenPassbook }) {
               </div>
               {receipt.note && (
                 <div className="text-[6.5pt] text-black bg-slate-50 border border-slate-300 rounded-xs px-[1.5mm] py-[0.8mm] break-words">
-                  <span className="font-bold">Note:</span> {receipt.note}
+                  <span className="font-bold whitespace-nowrap">Add Reference:</span> {receipt.note}
                 </div>
               )}
             </div>

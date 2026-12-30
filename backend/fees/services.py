@@ -2321,17 +2321,17 @@ def verify_counter_payment_otp_and_commit(session_id, input_otp, operator_name="
         breakdown = get_student_quarterly_fee_breakdown(
             student.id,
             academic_year=session.academic_year,
-            as_of_date=effective_date_obj
+            as_of_date=None
         )
         base_due, late_penalty = _resolve_target_due_and_penalty(
             breakdown, session.quarter, waive_penalty=effective_waive
         )
 
         if session.is_annual_advance:
-            if not is_annual_discount_open(session.academic_year, as_of_date=effective_date_obj):
+            if not is_annual_discount_open(session.academic_year, as_of_date=None):
                 raise ValueError("10% Annual Advance Discount is only available from 1 April to 9 May of the academic session.")
             annual_qs = get_annual_quarters_summary(
-                student.id, academic_year=session.academic_year, as_of_date=effective_date_obj, breakdown=breakdown, strict=True
+                student.id, academic_year=session.academic_year, as_of_date=None, breakdown=breakdown, strict=True
             )
             total_credit_target = session.amount + (session.discount_amount or Decimal("0.00"))
             receivable_portion, penalty_portion, per_q_pen_map, per_q_fee_map = _allocate_payment_sequentially_detailed(
@@ -2341,7 +2341,7 @@ def verify_counter_payment_otp_and_commit(session_id, input_otp, operator_name="
             annual_qs = None
             if str(session.quarter or "").upper() in ("ANNUAL", "ALL", "ALL_YEAR", "FULL_YEAR"):
                 annual_qs = get_annual_quarters_summary(
-                    student.id, academic_year=session.academic_year, as_of_date=effective_date_obj, breakdown=breakdown, strict=True
+                    student.id, academic_year=session.academic_year, as_of_date=None, breakdown=breakdown, strict=True
                 )
             receivable_portion, penalty_portion, per_q_pen_map, per_q_fee_map = _allocate_payment_sequentially_detailed(
                 breakdown, session.amount, target_quarter=session.quarter, waive_penalty=effective_waive, annual_quarters=annual_qs
@@ -2403,7 +2403,8 @@ def verify_counter_payment_otp_and_commit(session_id, input_otp, operator_name="
             if fee_tags:
                 narration += f" [FEE:{fee_tags}]"
 
-        entry_date = effective_date_obj if effective_date_obj else timezone.now().date()
+        # Always keep JournalEntry.date as today's system date so Day-End Drawer Closing is never shifted
+        entry_date = timezone.localtime(timezone.now()).date()
 
         entry = post_journal_entry(
             date_val=entry_date,

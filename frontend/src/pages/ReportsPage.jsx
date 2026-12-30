@@ -18,7 +18,7 @@ import {
 import { api } from '../services/api';
 import { LoadingSpinner } from '../components/LoadingSpinner';
 import { CashDetailsTables, CashDetailsSummary } from '../components/CashDetailsTables';
-import { FeeReceiptSlip, buildFeeReceiptDisplay, getValidFatherName, formatAllocationLabel } from '../components/FeeReceiptSlip';
+import { FeeReceiptSlip, buildFeeReceiptDisplay, getValidFatherName, formatAllocationLabel, getClassOnlyDisplay, getReceiptSchoolName } from '../components/FeeReceiptSlip';
 import { getPrintPortalContainer, triggerIsolatedReceiptPrint } from '../utils/printHelper';
 import { useAcademicSession } from '../context/AcademicSessionContext';
 
@@ -260,7 +260,7 @@ export function ReportsPage({ showToast }) {
                 <th className="py-3 px-4">Receipt No</th>
                 <th className="py-3 px-4">Date</th>
                 <th className="py-3 px-4">Student &amp; SR No</th>
-                <th className="py-3 px-4">Class / Parent</th>
+                <th className="py-3 px-4">Class</th>
                 <th className="py-3 px-4">Category</th>
                 <th className="py-3 px-4">Mode</th>
                 <th className="py-3 px-4 text-right">Amount Paid</th>
@@ -382,6 +382,9 @@ export function ReportsPage({ showToast }) {
                 <div className="flex items-center gap-2.5">
                   <CheckCircle2 className="w-5 h-5 text-emerald-400" />
                   <div>
+                    <p className="text-[10px] font-bold uppercase tracking-wider text-emerald-300">
+                      {getReceiptSchoolName(selectedReceipt)}
+                    </p>
                     <h3 className="text-sm font-bold">
                       Receipt #{selectedReceipt.receipt_number}
                     </h3>
@@ -427,7 +430,7 @@ export function ReportsPage({ showToast }) {
                   </div>
                   <div>
                     <span className="text-[10px] font-bold uppercase text-slate-400">Class</span>
-                    <p className="font-semibold text-slate-800">{selectedReceipt.class_name || '—'}</p>
+                    <p className="font-semibold text-slate-800">{getClassOnlyDisplay(selectedReceipt)}</p>
                   </div>
                   <div>
                     <span className="text-[10px] font-bold uppercase text-slate-400">Father&apos;s Name</span>
@@ -451,41 +454,13 @@ export function ReportsPage({ showToast }) {
                   );
                 })()}
 
-                {/* Amount Paid & Due Summary */}
+                {/* Amount Paid */}
                 <div className="rounded-xl border border-slate-200 overflow-hidden">
-                  <div className="bg-emerald-50 px-4 py-3 flex items-center justify-between border-b border-emerald-200">
+                  <div className="bg-emerald-50 px-4 py-3 flex items-center justify-between">
                     <span className="font-bold text-emerald-900 uppercase">Amount Paid</span>
                     <span className="text-lg font-black font-mono text-emerald-800">
                       ₹{Number(selectedReceipt.amount_paid || 0).toLocaleString('en-IN')}
                     </span>
-                  </div>
-                  <div className="p-3.5 space-y-1.5 bg-white">
-                    {Number(selectedReceipt.discount_amount || 0) > 0 && (
-                      <div className="flex justify-between text-slate-600">
-                        <span>10% Advance Discount</span>
-                        <span className="font-mono font-semibold text-slate-900">
-                          -₹{Number(selectedReceipt.discount_amount).toLocaleString('en-IN')}
-                        </span>
-                      </div>
-                    )}
-                    <div className="flex justify-between text-slate-600">
-                      <span>Late Payment Due</span>
-                      <span className="font-mono font-semibold text-slate-900">
-                        {rcpDisplay.latePenaltyDue !== null ? `₹${rcpDisplay.latePenaltyDue.toLocaleString('en-IN')}` : '—'}
-                      </span>
-                    </div>
-                    <div className="flex justify-between text-slate-600">
-                      <span>Total Tuition Due</span>
-                      <span className="font-mono font-semibold text-slate-900">
-                        {rcpDisplay.totalTuitionDue !== null ? `₹${rcpDisplay.totalTuitionDue.toLocaleString('en-IN')}` : '—'}
-                      </span>
-                    </div>
-                    <div className="flex justify-between font-bold text-slate-900 pt-1.5 border-t border-slate-200">
-                      <span>Total Due</span>
-                      <span className="font-mono">
-                        {rcpDisplay.totalDue !== null ? `₹${rcpDisplay.totalDue.toLocaleString('en-IN')}` : '—'}
-                      </span>
-                    </div>
                   </div>
                 </div>
 
@@ -512,6 +487,36 @@ export function ReportsPage({ showToast }) {
                   </div>
                 )}
 
+                {/* Due Summary */}
+                <div className="rounded-xl border border-slate-200 p-3.5 space-y-1.5 bg-white">
+                  {Number(selectedReceipt.discount_amount || 0) > 0 && (
+                    <div className="flex justify-between text-slate-600">
+                      <span>10% Advance Discount</span>
+                      <span className="font-mono font-semibold text-slate-900">
+                        -₹{Number(selectedReceipt.discount_amount).toLocaleString('en-IN')}
+                      </span>
+                    </div>
+                  )}
+                  <div className="flex justify-between text-slate-600">
+                    <span>Late Payment Due</span>
+                    <span className="font-mono font-semibold text-slate-900">
+                      {rcpDisplay.latePenaltyDue !== null ? `₹${rcpDisplay.latePenaltyDue.toLocaleString('en-IN')}` : '—'}
+                    </span>
+                  </div>
+                  <div className="flex justify-between text-slate-600">
+                    <span>Total Tuition Due</span>
+                    <span className="font-mono font-semibold text-slate-900">
+                      {rcpDisplay.totalTuitionDue !== null ? `₹${rcpDisplay.totalTuitionDue.toLocaleString('en-IN')}` : '—'}
+                    </span>
+                  </div>
+                  <div className="flex justify-between font-bold text-slate-900 pt-1.5 border-t border-slate-200">
+                    <span>Total Due</span>
+                    <span className="font-mono">
+                      {rcpDisplay.totalDue !== null ? `₹${rcpDisplay.totalDue.toLocaleString('en-IN')}` : '—'}
+                    </span>
+                  </div>
+                </div>
+
                 {/* Cash Denominations */}
                 {hasCash && (
                   <div className="rounded-xl border border-slate-200 p-3.5 space-y-2">
@@ -522,7 +527,7 @@ export function ReportsPage({ showToast }) {
 
                 {selectedReceipt.note && (
                   <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 text-slate-700">
-                    <span className="font-bold">Note:</span> {selectedReceipt.note}
+                    <span className="font-bold whitespace-nowrap">Add Reference:</span> {selectedReceipt.note}
                   </div>
                 )}
               </div>

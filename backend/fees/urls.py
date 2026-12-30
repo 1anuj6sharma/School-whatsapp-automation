@@ -35,6 +35,7 @@ from .views import (
     ActivityParticipantsExcelExportView,
     AnnualAdvanceDiscountCalculationView,
     CashDrawerSummaryView,
+    CashDrawerBankDepositConfigView,
     CashDrawerCloseView,
     CashDrawerSignView,
     CashDrawerHistoryView,
@@ -118,6 +119,8 @@ urlpatterns = [
     # ── Phase 2: Day-End Cash Drawer Closing Report ──
     path("cash-drawer/summary", CashDrawerSummaryView.as_view(), name="cash-drawer-summary"),
     path("cash-drawer/summary/", CashDrawerSummaryView.as_view(), name="cash-drawer-summary-slash"),
+    path("cash-drawer/bank-deposit-config", CashDrawerBankDepositConfigView.as_view(), name="cash-drawer-bank-deposit-config"),
+    path("cash-drawer/bank-deposit-config/", CashDrawerBankDepositConfigView.as_view(), name="cash-drawer-bank-deposit-config-slash"),
     path("cash-drawer/close", CashDrawerCloseView.as_view(), name="cash-drawer-close"),
     path("cash-drawer/close/", CashDrawerCloseView.as_view(), name="cash-drawer-close-slash"),
     path("cash-drawer/<int:pk>/sign", CashDrawerSignView.as_view(), name="cash-drawer-sign"),

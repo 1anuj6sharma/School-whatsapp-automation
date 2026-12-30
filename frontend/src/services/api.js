@@ -908,6 +908,13 @@ export const api = {
     return handleResponse(res);
   },
 
+  async getBankDepositSlipConfig() {
+    const res = await fetch(`${API_BASE}/api/fees/cash-drawer/bank-deposit-config`, {
+      headers: getAuthHeaders(),
+    });
+    return handleResponse(res);
+  },
+
   async submitCashDrawerClosing(data) {
     const res = await fetch(`${API_BASE}/api/fees/cash-drawer/close`, {
       method: 'POST',

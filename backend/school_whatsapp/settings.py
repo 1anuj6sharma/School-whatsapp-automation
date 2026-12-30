@@ -200,3 +200,8 @@ EMAIL_HOST_PASSWORD = os.getenv("EMAIL_HOST_PASSWORD", "").strip()
 DEFAULT_FROM_EMAIL = os.getenv("DEFAULT_FROM_EMAIL", "").strip() or EMAIL_HOST_USER or ADMIN_EMAIL
 EMAIL_TIMEOUT = int(os.getenv("EMAIL_TIMEOUT", "15"))
 
+# Bank Cash Deposit Slip Configuration (from .env, preserved as strings)
+BANK_ACCOUNT_NUMBER = os.getenv("BANK_ACCOUNT_NUMBER", "").strip()
+BANK_ACCOUNT_HOLDER_NAME = os.getenv("BANK_ACCOUNT_HOLDER_NAME", "").strip()
+BANK_CONTACT_NUMBER = os.getenv("BANK_CONTACT_NUMBER", "").strip()
+

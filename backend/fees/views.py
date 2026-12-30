@@ -3353,6 +3353,57 @@ class CashDrawerSummaryView(APIView):
             return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
 
 
+class CashDrawerBankDepositConfigView(APIView):
+    """
+    Authenticated API returning fixed Bank Cash Deposit Slip details from backend environment config.
+    Never logs or caches sensitive account numbers; preserves leading zeros as strings.
+    """
+    def get(self, request):
+        from django.conf import settings as django_settings
+        from api.views import _verify_admin_auth_token
+
+        auth_header = request.headers.get("Authorization", "")
+        token = auth_header.replace("Bearer ", "").strip() if "Bearer " in auth_header else auth_header.strip()
+        if not _verify_admin_auth_token(token):
+            msg = "Authentication required to load bank deposit slip configuration."
+            return Response(
+                {"error": msg, "detail": msg},
+                status=status.HTTP_401_UNAUTHORIZED,
+            )
+
+        acct_no = str(getattr(django_settings, "BANK_ACCOUNT_NUMBER", "") or "").strip()
+        holder_name = str(getattr(django_settings, "BANK_ACCOUNT_HOLDER_NAME", "") or "").strip()
+        contact_no = str(getattr(django_settings, "BANK_CONTACT_NUMBER", "") or "").strip()
+
+        missing = []
+        if not acct_no:
+            missing.append("BANK_ACCOUNT_NUMBER")
+        if not holder_name:
+            missing.append("BANK_ACCOUNT_HOLDER_NAME")
+        if not contact_no:
+            missing.append("BANK_CONTACT_NUMBER")
+
+        if missing:
+            msg = f"Missing required bank configuration in .env: {', '.join(missing)}"
+            return Response(
+                {
+                    "error": msg,
+                    "detail": msg,
+                    "missing": missing,
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        return Response(
+            {
+                "account_number": acct_no,
+                "account_holder_name": holder_name,
+                "contact_number": contact_no,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
 class CashDrawerCloseView(APIView):
     """
     Operator API: Submits or updates the day-end cash drawer closing report.

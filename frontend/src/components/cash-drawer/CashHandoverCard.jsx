@@ -1,10 +1,9 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Home, Building2, Printer, AlertTriangle, Wallet } from 'lucide-react';
-import { triggerIsolatedReceiptPrint } from '../../utils/printHelper';
+import { api } from '../../services/api';
+import { triggerIsolatedReceiptPrint, triggerIsolatedCustomSlipPrint } from '../../utils/printHelper';
 import { CashHandoverSlip } from './CashHandoverSlip';
-
-const IFSC_REGEX = /^[A-Z]{4}0[A-Z0-9]{6}$/;
-const CUSTOMER_ID_REGEX = /^[A-Za-z0-9-/]+$/;
+import { HdfcBankDepositSlip } from './HdfcBankDepositSlip';
 
 const formatINR = (val) => {
   const num = Number(val) || 0;
@@ -28,58 +27,59 @@ export function CashHandoverCard({
   mentorOnline = 0,
 }) {
   const [handoverTarget, setHandoverTarget] = useState('HOME'); // 'HOME' | 'BANK'
-  const [bankName, setBankName] = useState('');
-  const [ifscCode, setIfscCode] = useState('');
-  const [customerId, setCustomerId] = useState('');
-  const [touched, setTouched] = useState({ bankName: false, ifscCode: false, customerId: false });
-  const [attemptedSubmit, setAttemptedSubmit] = useState(false);
-
   const [printing, setPrinting] = useState(false);
   const [slipOpen, setSlipOpen] = useState(false);
+  const [bankSlipOpen, setBankSlipOpen] = useState(false);
+  const [bankConfig, setBankConfig] = useState(null);
+  const [bankConfigError, setBankConfigError] = useState('');
   const [generatedAt, setGeneratedAt] = useState('');
 
-  // Reset Bank fields when page date changes
   useEffect(() => {
-    setBankName('');
-    setIfscCode('');
-    setCustomerId('');
-    setTouched({ bankName: false, ifscCode: false, customerId: false });
-    setAttemptedSubmit(false);
-  }, [selectedDate]);
+    setBankConfigError('');
+  }, [selectedDate, handoverTarget]);
 
-  const trimmedBankName = bankName.trim();
-  const normalizedIfsc = ifscCode.trim().toUpperCase();
-  const trimmedCustomerId = customerId.trim();
-
-  const bankErrors = useMemo(() => {
-    const errors = {};
-    if (!trimmedBankName) {
-      errors.bankName = 'Bank Name is required.';
-    }
-    if (!normalizedIfsc) {
-      errors.ifscCode = 'IFSC Code is required.';
-    } else if (!IFSC_REGEX.test(normalizedIfsc)) {
-      errors.ifscCode = 'Enter a valid 11-character IFSC (e.g. SBIN0001234).';
-    }
-    if (!trimmedCustomerId) {
-      errors.customerId = 'Customer ID is required.';
-    } else if (!CUSTOMER_ID_REGEX.test(trimmedCustomerId)) {
-      errors.customerId = 'Use only letters, digits, hyphen (-), or slash (/).';
-    }
-    return errors;
-  }, [trimmedBankName, normalizedIfsc, trimmedCustomerId]);
-
-  const isBankValid = Object.keys(bankErrors).length === 0;
   const hasCash = Number(countedFromNotes) > 0;
-  const canPrint = hasCash && (handoverTarget === 'HOME' || isBankValid) && !printing;
+  const canPrint = hasCash && !printing;
 
-  const handlePrintSlip = () => {
-    if (handoverTarget === 'BANK' && !isBankValid) {
-      setAttemptedSubmit(true);
-      return;
-    }
+  const handlePrintSlip = async () => {
     if (!hasCash || printing) return;
 
+    if (handoverTarget === 'BANK') {
+      setPrinting(true);
+      setBankConfigError('');
+      try {
+        const cfg = await api.getBankDepositSlipConfig();
+        setBankConfig(cfg);
+        setSlipOpen(false);
+        setBankSlipOpen(true);
+
+        const prevTitle = document.title;
+        document.title = `HDFC-Cash-Deposit-Slip-${selectedDate}`;
+
+        const restore = () => {
+          document.title = prevTitle;
+          setPrinting(false);
+          window.removeEventListener('afterprint', restore);
+        };
+        window.addEventListener('afterprint', restore);
+
+        triggerIsolatedCustomSlipPrint('printable-bank-deposit-slip', {
+          width: '29.7cm',
+          height: '21cm',
+        });
+
+        setTimeout(() => {
+          document.title = prevTitle;
+          setPrinting(false);
+        }, 1800);
+      } catch (err) {
+        setBankConfigError(err.message || 'Could not load bank configuration.');
+        setPrinting(false);
+      }
+      return;
+    }
+
+    // Home option — exact existing flow unchanged
     setPrinting(true);
     const nowStr = new Date().toLocaleTimeString('en-IN', {
       hour: '2-digit',
@@ -87,11 +87,11 @@ export function CashHandoverCard({
       hour12: true,
     });
     setGeneratedAt(nowStr);
+    setBankSlipOpen(false);
     setSlipOpen(true);
 
     const prevTitle = document.title;
-    const targetLabel = handoverTarget === 'BANK' ? 'Bank' : 'Home';
-    document.title = `Cash-Handover-${selectedDate}-${targetLabel}`;
+    document.title = `Cash-Handover-${selectedDate}-Home`;
 
     const restore = () => {
       document.title = prevTitle;
@@ -165,69 +165,11 @@ export function CashHandoverCard({
           </div>
         </div>
 
-        {/* Bank Fields */}
-        {handoverTarget === 'BANK' && (
-          <div className="space-y-3 pt-1">
-            <div>
-              <label className="block text-[11px] font-bold text-slate-700 mb-1">
-                Bank Name <span className="text-rose-500">*</span>
-              </label>
-              <input
-                type="text"
-                value={bankName}
-                onChange={(e) => {
-                  setBankName(e.target.value);
-                  if (!touched.bankName) setTouched((t) => ({ ...t, bankName: true }));
-                }}
-                onBlur={() => setTouched((t) => ({ ...t, bankName: true }))}
-                placeholder="e.g. State Bank of India"
-                className="w-full min-h-[44px] px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 focus:bg-white focus:border-emerald-500 text-base sm:text-xs text-slate-900 outline-none transition-all"
-              />
-              {(touched.bankName || attemptedSubmit) && bankErrors.bankName && (
-                <p className="text-[11px] text-rose-600 font-medium mt-1">{bankErrors.bankName}</p>
-              )}
-            </div>
-
-            <div>
-              <label className="block text-[11px] font-bold text-slate-700 mb-1">
-                IFSC Code <span className="text-rose-500">*</span>
-              </label>
-              <input
-                type="text"
-                maxLength={11}
-                value={ifscCode}
-                onChange={(e) => {
-                  setIfscCode(e.target.value.toUpperCase());
-                  if (!touched.ifscCode) setTouched((t) => ({ ...t, ifscCode: true }));
-                }}
-                onBlur={() => setTouched((t) => ({ ...t, ifscCode: true }))}
-                placeholder="e.g. SBIN0001234"
-                className="w-full min-h-[44px] px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 focus:bg-white focus:border-emerald-500 text-base sm:text-xs font-mono uppercase text-slate-900 outline-none transition-all"
-              />
-              {(touched.ifscCode || attemptedSubmit) && bankErrors.ifscCode && (
-                <p className="text-[11px] text-rose-600 font-medium mt-1">{bankErrors.ifscCode}</p>
-              )}
-            </div>
-
-            <div>
-              <label className="block text-[11px] font-bold text-slate-700 mb-1">
-                Customer ID <span className="text-rose-500">*</span>
-              </label>
-              <input
-                type="text"
-                value={customerId}
-                onChange={(e) => {
-                  setCustomerId(e.target.value);
-                  if (!touched.customerId) setTouched((t) => ({ ...t, customerId: true }));
-                }}
-                onBlur={() => setTouched((t) => ({ ...t, customerId: true }))}
-                placeholder="e.g. CUST-10293"
-                className="w-full min-h-[44px] px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 focus:bg-white focus:border-emerald-500 text-base sm:text-xs font-mono text-slate-900 outline-none transition-all"
-              />
-              {(touched.customerId || attemptedSubmit) && bankErrors.customerId && (
-                <p className="text-[11px] text-rose-600 font-medium mt-1">{bankErrors.customerId}</p>
-              )}
-            </div>
+        {/* Missing Bank Env Config Error */}
+        {handoverTarget === 'BANK' && bankConfigError && (
+          <div className="flex items-start gap-1.5 text-[11px] font-semibold text-rose-700 bg-rose-50 p-2.5 rounded-xl border border-rose-200">
+            <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+            <span>{bankConfigError}</span>
           </div>
         )}
 
@@ -253,21 +195,17 @@ export function CashHandoverCard({
           <Printer className="w-4 h-4" />
           <span>{printing ? 'Preparing Slip...' : 'Print Slip'}</span>
         </button>
-
       </div>
 
+      {/* Home Handover Slip */}
       <CashHandoverSlip
         isOpen={slipOpen}
         selectedDate={selectedDate}
         generatedAt={generatedAt}
         operatorName={operatorName}
         operatorNotes={operatorNotes}
-        handoverTarget={handoverTarget}
-        bankDetails={{
-          bankName: trimmedBankName,
-          ifscCode: normalizedIfsc,
-          customerId: trimmedCustomerId,
-        }}
+        handoverTarget="HOME"
+        bankDetails={{}}
         denominationCounts={denominationCounts}
         coinsTotal={coinsTotal}
         cashTotal={countedFromNotes}
@@ -276,6 +214,16 @@ export function CashHandoverCard({
         mentorCash={mentorCash}
         studentOnline={studentOnline}
         mentorOnline={mentorOnline}
+      />
+
+      {/* Pre-filled HDFC Bank Cash Deposit Slip */}
+      <HdfcBankDepositSlip
+        isOpen={bankSlipOpen}
+        selectedDate={selectedDate}
+        bankConfig={bankConfig}
+        denominationCounts={denominationCounts}
+        coinsTotal={coinsTotal}
+        cashTotal={countedFromNotes}
       />
     </>
   );

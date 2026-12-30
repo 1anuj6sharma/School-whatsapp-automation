@@ -257,3 +257,89 @@ export function triggerIsolatedReceiptPrint(elementId = 'printable-receipt', con
     });
   });
 }
+
+/**
+ * Prints a custom-sized slip (e.g. HDFC Bank Cash Deposit Slip 9.6in x 3.6in)
+ * in an isolated hidden <iframe> without touching any existing receipt CSS.
+ */
+export function triggerIsolatedCustomSlipPrint(elementId, { width = '9.6in', height = '3.6in' } = {}) {
+  if (typeof window === 'undefined' || typeof document === 'undefined') return;
+
+  requestAnimationFrame(() => {
+    requestAnimationFrame(() => {
+      const cleanId = String(elementId || '').replace(/^#/, '');
+      const sourceEl = document.getElementById(cleanId);
+      if (!sourceEl) return;
+
+      const prevFrame = document.getElementById('isolated-custom-slip-frame');
+      if (prevFrame) prevFrame.remove();
+
+      const iframe = document.createElement('iframe');
+      iframe.id = 'isolated-custom-slip-frame';
+      iframe.style.position = 'fixed';
+      iframe.style.right = '0';
+      iframe.style.bottom = '0';
+      iframe.style.width = width;
+      iframe.style.height = height;
+      iframe.style.border = '0';
+      iframe.style.opacity = '0';
+      iframe.style.pointerEvents = 'none';
+      document.body.appendChild(iframe);
+
+      const doc = iframe.contentDocument || iframe.contentWindow?.document;
+      if (!doc) {
+        iframe.remove();
+        return;
+      }
+
+      const headNodes = Array.from(document.querySelectorAll('link[rel="stylesheet"], style'))
+        .map((node) => node.outerHTML)
+        .join('\n');
+
+      const pageCss = `
+        <style>
+          @page {
+            size: ${width} ${height};
+            margin: 0;
+          }
+          html, body {
+            width: ${width} !important;
+            margin: 0 !important;
+            padding: 0 !important;
+            background: #ffffff !important;
+            -webkit-print-color-adjust: exact !important;
+            print-color-adjust: exact !important;
+          }
+        </style>
+      `;
+
+      doc.open();
+      doc.write(`<!DOCTYPE html><html><head><meta charset="utf-8" />${headNodes}${pageCss}</head><body></body></html>`);
+      doc.close();
+
+      const cloned = doc.importNode(sourceEl, true);
+      doc.body.appendChild(cloned);
+
+      const runPrint = () => {
+        const win = iframe.contentWindow;
+        if (!win) return;
+        const cleanup = () => {
+          win.removeEventListener('afterprint', cleanup);
+          setTimeout(() => {
+            if (iframe.parentNode) iframe.remove();
+          }, 300);
+        };
+        win.addEventListener('afterprint', cleanup);
+        win.focus();
+        win.print();
+        setTimeout(cleanup, 60000);
+      };
+
+      setTimeout(() => {
+        requestAnimationFrame(() => {
+          requestAnimationFrame(runPrint);
+        });
+      }, 100);
+    });
+  });
+}

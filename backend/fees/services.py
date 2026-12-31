@@ -16,9 +16,9 @@ from django.db import transaction
 from django.db.models import Sum, Count, Q
 from .models import (
     Account, JournalEntry, JournalItem, FeeSlab, FeePaymentSession,
-    FeeStudent, FeeClass, ActivityFee, CashDrawerClosing, FeeReceiptCounter, CoaState
+    FeeStudent, FeeClass, ActivityFee, CashDrawerClosing, CashHandover, FeeReceiptCounter, CoaState
 )
-from .receipt_counter import validate_receipt_number, is_receipt_number_used
+from .receipt_counter import validate_receipt_number, is_receipt_number_used, allocate_next_system_receipt_number
 # Alias dedicated models for full isolation from marketing Student/Class
 Student = FeeStudent
 Class = FeeClass
@@ -2306,16 +2306,8 @@ def verify_counter_payment_otp_and_commit(session_id, input_otp, operator_name="
         student = session.student
         student_rec_acc = get_or_create_student_receivable_account(student)
 
-        receipt_number, receipt_err = validate_receipt_number(receipt_number)
-        if receipt_err:
-            raise ValueError(receipt_err)
-
-        counter, _ = FeeReceiptCounter.objects.select_for_update().get_or_create(
-            key="fee_receipt_counter",
-            defaults={"last_used_number": ""},
-        )
-        if is_receipt_number_used(receipt_number):
-            raise ValueError("Receipt number already used")
+        # Always assign system receipt number server-side atomically (ignore any client-sent value)
+        receipt_number = allocate_next_system_receipt_number()
 
         late_fee_income_acc = accounts.get("4030")
         breakdown = get_student_quarterly_fee_breakdown(
@@ -2427,9 +2419,6 @@ def verify_counter_payment_otp_and_commit(session_id, input_otp, operator_name="
         elif isinstance(cash_denominations, dict):
             session.cash_denominations = cash_denominations
         session.save()
-
-        counter.last_used_number = receipt_number
-        counter.save(update_fields=["last_used_number", "updated_at"])
 
     return session, receipt_number
 
@@ -3357,3 +3346,164 @@ def get_coa_summary_metrics(academic_year="2026-2027"):
         "activity_items": activity_items,
         "penalty_students": penalty_students,
     }
+
+
+HANDOVER_DENOMINATIONS = (500, 200, 100, 50, 20, 10, 5, 2, 1)
+
+
+def session_for_date(check_date):
+    """Return academic session string 'YYYY-YYYY+1' for a calendar date (1 Apr - 31 Mar)."""
+    start_year = check_date.year if check_date.month >= 4 else check_date.year - 1
+    return f"{start_year}-{start_year + 1}"
+
+
+def _parse_closing_date_and_session(date_val, academic_year=None):
+    from datetime import datetime, date as dt_date
+    if not date_val:
+        raise ValueError("closing_date is required.")
+    if isinstance(date_val, dt_date) and not isinstance(date_val, datetime):
+        check_date = date_val
+    else:
+        s = str(date_val).strip()[:10]
+        try:
+            check_date = datetime.strptime(s, "%Y-%m-%d").date()
+        except ValueError:
+            raise ValueError("Invalid closing_date format. Use YYYY-MM-DD.")
+    derived_session = session_for_date(check_date)
+    if academic_year is not None and str(academic_year).strip() != "":
+        if str(academic_year).strip() != derived_session:
+            raise ValueError(
+                f"academic_year '{academic_year}' does not match closing_date session '{derived_session}'."
+            )
+    return check_date, derived_session
+
+
+def _normalize_handover_denominations(raw_denoms):
+    if not isinstance(raw_denoms, dict):
+        raise ValueError("denominations must be an object mapping denomination to count.")
+    allowed_keys = {str(d) for d in HANDOVER_DENOMINATIONS}
+    for k in raw_denoms.keys():
+        if str(k) not in allowed_keys:
+            raise ValueError(f"Unsupported denomination key: {k}.")
+    clean = {}
+    total = Decimal("0.00")
+    for d in HANDOVER_DENOMINATIONS:
+        raw_val = raw_denoms.get(str(d), raw_denoms.get(d, 0))
+        if raw_val in (None, ""):
+            cnt = 0
+        elif isinstance(raw_val, bool):
+            raise ValueError(f"Invalid count for ₹{d}.")
+        elif isinstance(raw_val, int):
+            cnt = raw_val
+        elif isinstance(raw_val, str) and raw_val.strip().isdigit():
+            cnt = int(raw_val.strip())
+        else:
+            raise ValueError(f"Count for ₹{d} must be a whole non-negative integer.")
+        if cnt < 0:
+            raise ValueError(f"Count for ₹{d} cannot be negative.")
+        clean[str(d)] = cnt
+        total += Decimal(d * cnt)
+    return clean, total
+
+
+def _is_closing_signed(closing):
+    return bool(
+        closing
+        and (closing.principal_signed_by or "").strip()
+        and closing.status in ("APPROVED", "FLAGGED")
+    )
+
+
+def get_cash_handovers_for_date(date_val, academic_year=None):
+    check_date, derived_session = _parse_closing_date_and_session(date_val, academic_year=academic_year)
+    return list(
+        CashHandover.objects.filter(closing_date=check_date, academic_year=derived_session).order_by("destination")
+    )
+
+
+def save_cash_handover(
+    date_val,
+    destination,
+    denominations,
+    academic_year=None,
+    bank_details=None,
+    created_by="Admin",
+):
+    check_date, derived_session = _parse_closing_date_and_session(date_val, academic_year=academic_year)
+    dest = str(destination or "").strip().upper()
+    if dest not in ("HOME", "BANK"):
+        raise ValueError("destination must be HOME or BANK.")
+
+    clean_denoms, total_amount = _normalize_handover_denominations(denominations)
+    if total_amount <= Decimal("0.00"):
+        raise ValueError("Total handover amount must be greater than ₹0.")
+
+    other_dest = "BANK" if dest == "HOME" else "HOME"
+    actor = (created_by or "").strip() or "Admin"
+
+    with transaction.atomic():
+        closing = (
+            CashDrawerClosing.objects.select_for_update()
+            .filter(date=check_date, academic_year=derived_session)
+            .first()
+        )
+        if not closing:
+            raise ValueError("Submit the drawer closing and obtain Principal sign-off before printing a handover slip.")
+        if not _is_closing_signed(closing):
+            raise ValueError("Print Slip is available after the Principal signs off the closing.")
+
+        existing_rows = list(
+            CashHandover.objects.select_for_update().filter(
+                closing_date=check_date, academic_year=derived_session
+            )
+        )
+        other_row = next((r for r in existing_rows if r.destination == other_dest), None)
+        other_denoms = (other_row.denominations or {}) if other_row else {}
+        counted_denoms = closing.denominations or {}
+
+        for d in HANDOVER_DENOMINATIONS:
+            key = str(d)
+            counted = int(counted_denoms.get(key, 0) or 0)
+            other_used = int(other_denoms.get(key, 0) or 0)
+            available = max(0, counted - other_used)
+            requested = clean_denoms[key]
+            if requested > available:
+                raise ValueError(
+                    f"Only {available} of ₹{d} available (counted {counted}, handed to {other_dest.title()}: {other_used})."
+                )
+
+        handover, _ = CashHandover.objects.update_or_create(
+            closing_date=check_date,
+            academic_year=derived_session,
+            destination=dest,
+            defaults={
+                "denominations": clean_denoms,
+                "total_amount": total_amount.quantize(Decimal("0.01")),
+                "bank_details": bank_details if bank_details else None,
+                "created_by": actor,
+            },
+        )
+    return handover
+
+
+def delete_cash_handover(date_val, destination, academic_year=None):
+    check_date, derived_session = _parse_closing_date_and_session(date_val, academic_year=academic_year)
+    dest = str(destination or "").strip().upper()
+    if dest not in ("HOME", "BANK"):
+        raise ValueError("destination must be HOME or BANK.")
+
+    with transaction.atomic():
+        closing = (
+            CashDrawerClosing.objects.select_for_update()
+            .filter(date=check_date, academic_year=derived_session)
+            .first()
+        )
+        if not _is_closing_signed(closing):
+            raise ValueError("Handover can only be modified after the Principal signs off the closing.")
+
+        deleted_count, _ = CashHandover.objects.select_for_update().filter(
+            closing_date=check_date,
+            academic_year=derived_session,
+            destination=dest,
+        ).delete()
+    return deleted_count > 0

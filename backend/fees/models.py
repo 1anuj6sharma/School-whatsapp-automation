@@ -459,3 +459,32 @@ class CoaState(models.Model):
 
     def __str__(self):
         return f"{self.academic_year}: cleared={self.is_cleared}"
+
+
+class CashHandover(models.Model):
+    """
+    Stores per-destination (HOME / BANK) physical cash handover denominations
+    and total for a signed Day-End Cash Drawer Closing.
+    """
+    DESTINATION_CHOICES = [
+        ("HOME", "Home"),
+        ("BANK", "Bank"),
+    ]
+
+    closing_date = models.DateField(db_index=True)
+    academic_year = models.CharField(max_length=20)
+    destination = models.CharField(max_length=10, choices=DESTINATION_CHOICES)
+    denominations = models.JSONField(default=dict, blank=True)
+    total_amount = models.DecimalField(max_digits=12, decimal_places=2, default=0.00)
+    bank_details = models.JSONField(null=True, blank=True)
+    created_by = models.CharField(max_length=150, blank=True, default="Admin")
+    created_at = models.DateTimeField(default=timezone.now)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "fee_cash_handovers"
+        ordering = ["closing_date", "destination"]
+        unique_together = ("closing_date", "academic_year", "destination")
+
+    def __str__(self):
+        return f"CashHandover {self.closing_date} ({self.destination}): ₹{self.total_amount}"

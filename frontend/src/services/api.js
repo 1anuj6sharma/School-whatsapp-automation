@@ -915,6 +915,37 @@ export const api = {
     return handleResponse(res);
   },
 
+  async getCashHandovers({ date, academic_year }) {
+    const params = new URLSearchParams();
+    if (date) params.set('date', date);
+    if (academic_year) params.set('academic_year', academic_year);
+    const res = await fetch(`${API_BASE}/api/fees/cash-drawer/handovers?${params.toString()}`, {
+      headers: getAuthHeaders(),
+    });
+    return handleResponse(res);
+  },
+
+  async saveCashHandover({ closing_date, academic_year, destination, denominations }) {
+    const res = await fetch(`${API_BASE}/api/fees/cash-drawer/handovers`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
+      body: JSON.stringify({ closing_date, academic_year, destination, denominations }),
+    });
+    return handleResponse(res);
+  },
+
+  async deleteCashHandover({ date, academic_year, destination }) {
+    const params = new URLSearchParams();
+    if (date) params.set('date', date);
+    if (academic_year) params.set('academic_year', academic_year);
+    if (destination) params.set('destination', destination);
+    const res = await fetch(`${API_BASE}/api/fees/cash-drawer/handovers?${params.toString()}`, {
+      method: 'DELETE',
+      headers: getAuthHeaders(),
+    });
+    return handleResponse(res);
+  },
+
   async submitCashDrawerClosing(data) {
     const res = await fetch(`${API_BASE}/api/fees/cash-drawer/close`, {
       method: 'POST',

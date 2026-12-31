@@ -40,6 +40,7 @@ from .views import (
     CashDrawerSignView,
     CashDrawerHistoryView,
     CashDrawerDetailView,
+    CashHandoverView,
 )
 
 urlpatterns = [
@@ -129,4 +130,6 @@ urlpatterns = [
     path("cash-drawer/history/", CashDrawerHistoryView.as_view(), name="cash-drawer-history-slash"),
     path("cash-drawer/<int:pk>", CashDrawerDetailView.as_view(), name="cash-drawer-detail"),
     path("cash-drawer/<int:pk>/", CashDrawerDetailView.as_view(), name="cash-drawer-detail-slash"),
+    path("cash-drawer/handovers", CashHandoverView.as_view(), name="cash-drawer-handovers"),
+    path("cash-drawer/handovers/", CashHandoverView.as_view(), name="cash-drawer-handovers-slash"),
 ]

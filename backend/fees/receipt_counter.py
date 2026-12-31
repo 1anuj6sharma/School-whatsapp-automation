@@ -42,6 +42,31 @@ def get_next_receipt_number(last_used):
     return candidate
 
 
+def allocate_next_system_receipt_number():
+    """
+    Atomically allocate the next plain-integer system receipt number (1, 2, 3, ...),
+    starting at 1 and skipping any number already used in FeePaymentSession or JournalEntry.
+    Must be called inside transaction.atomic().
+    """
+    from .models import FeeReceiptCounter
+
+    counter, _ = FeeReceiptCounter.objects.select_for_update().get_or_create(
+        key="fee_receipt_counter",
+        defaults={"last_used_number": ""},
+    )
+    used_sess = FeePaymentSession.objects.exclude(receipt_number__isnull=True).exclude(receipt_number="").values_list("receipt_number", flat=True)
+    used_je = JournalEntry.objects.exclude(receipt_number__isnull=True).exclude(receipt_number="").values_list("receipt_number", flat=True)
+    used_lower = {str(x).strip().lower() for x in list(used_sess) + list(used_je)}
+
+    n = 1
+    while str(n) in used_lower:
+        n += 1
+    assigned = str(n)
+    counter.last_used_number = assigned
+    counter.save(update_fields=["last_used_number", "updated_at"])
+    return assigned
+
+
 def is_receipt_number_used(receipt_number):
     """
     Case-insensitive duplicate check across FeePaymentSession and JournalEntry.
@@ -71,3 +96,28 @@ def resolve_next_free_receipt_number(last_used):
             return ""
         candidate = nxt
     return candidate
+
+
+def allocate_next_system_receipt_number():
+    """
+    Atomically allocate the next plain-integer system receipt number (1, 2, 3, ...),
+    starting at 1 and skipping any number already used in FeePaymentSession or JournalEntry.
+    Must be called inside transaction.atomic().
+    """
+    from .models import FeeReceiptCounter
+
+    counter, _ = FeeReceiptCounter.objects.select_for_update().get_or_create(
+        key="fee_receipt_counter",
+        defaults={"last_used_number": ""},
+    )
+    used_sess = FeePaymentSession.objects.exclude(receipt_number__isnull=True).exclude(receipt_number="").values_list("receipt_number", flat=True)
+    used_je = JournalEntry.objects.exclude(receipt_number__isnull=True).exclude(receipt_number="").values_list("receipt_number", flat=True)
+    used_lower = {str(x).strip().lower() for x in list(used_sess) + list(used_je)}
+
+    n = 1
+    while str(n) in used_lower:
+        n += 1
+    assigned = str(n)
+    counter.last_used_number = assigned
+    counter.save(update_fields=["last_used_number", "updated_at"])
+    return assigned

@@ -19,6 +19,7 @@ import { api } from '../services/api';
 import { LoadingSpinner } from '../components/LoadingSpinner';
 import { CashDetailsTables, CashDetailsSummary } from '../components/CashDetailsTables';
 import { FeeReceiptSlip, buildFeeReceiptDisplay, getValidFatherName, formatAllocationLabel, getClassOnlyDisplay, getReceiptSchoolName } from '../components/FeeReceiptSlip';
+import { PrintReceiptNumberDialog } from '../components/PrintReceiptNumberDialog';
 import { getPrintPortalContainer, triggerIsolatedReceiptPrint } from '../utils/printHelper';
 import { useAcademicSession } from '../context/AcademicSessionContext';
 
@@ -46,6 +47,8 @@ export function ReportsPage({ showToast }) {
 
   const [selectedReceipt, setSelectedReceipt] = useState(null);
   const [loadingDetail, setLoadingDetail] = useState(false);
+  const [showPrintNumDialog, setShowPrintNumDialog] = useState(false);
+  const [printReceiptNumber, setPrintReceiptNumber] = useState('');
 
   // Debounce search input
   useEffect(() => {
@@ -105,7 +108,23 @@ export function ReportsPage({ showToast }) {
   };
 
   const handlePrintReceipt = () => {
-    triggerIsolatedReceiptPrint('printable-receipt');
+    setShowPrintNumDialog(true);
+  };
+
+  const handleConfirmPrint = (typedNo) => {
+    setPrintReceiptNumber(typedNo);
+    setShowPrintNumDialog(false);
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        const clearAfter = () => {
+          setPrintReceiptNumber('');
+          window.removeEventListener('afterprint', clearAfter);
+        };
+        window.addEventListener('afterprint', clearAfter);
+        triggerIsolatedReceiptPrint('printable-receipt');
+        setTimeout(() => setPrintReceiptNumber(''), 3000);
+      });
+    });
   };
 
   const handleResetFilters = () => {
@@ -386,7 +405,7 @@ export function ReportsPage({ showToast }) {
                       {getReceiptSchoolName(selectedReceipt)}
                     </p>
                     <h3 className="text-sm font-bold">
-                      Receipt #{selectedReceipt.receipt_number}
+                      System Receipt #{selectedReceipt.receipt_number}
                     </h3>
                     <p className="text-[11px] text-slate-300">
                       {selectedReceipt.date} • {selectedReceipt.payment_mode === 'ONLINE' ? 'Online / UPI' : 'Cash'}
@@ -555,9 +574,17 @@ export function ReportsPage({ showToast }) {
         );
       })()}
 
+      {/* Print Receipt Number Prompt (ephemeral, never stored) */}
+      <PrintReceiptNumberDialog
+        isOpen={showPrintNumDialog}
+        systemReceiptNumber={selectedReceipt?.receipt_number}
+        onCancel={() => setShowPrintNumDialog(false)}
+        onConfirm={handleConfirmPrint}
+      />
+
       {/* Isolated 10.4 x 14.5 cm Slip Print Portal */}
       {getPrintPortalContainer() && selectedReceipt && createPortal(
-        <FeeReceiptSlip receipt={selectedReceipt} id="printable-receipt" />,
+        <FeeReceiptSlip receipt={selectedReceipt} id="printable-receipt" printReceiptNumber={printReceiptNumber} />,
         getPrintPortalContainer()
       )}
     </div>

@@ -136,7 +136,7 @@ export function buildFeeReceiptDisplay(receipt, fallbackStudent = null) {
  * Shared 10.4 x 14.5 cm (9.44 x 11.36 cm box) Fee Receipt Slip used by both
  * Cash & OTP Counter and Reports reprint.
  */
-export function FeeReceiptSlip({ receipt, fallbackStudent = null, id = 'printable-receipt' }) {
+export function FeeReceiptSlip({ receipt, fallbackStudent = null, id = 'printable-receipt', printReceiptNumber = '' }) {
   if (!receipt) return null;
 
   const isOnline = receipt.payment_mode === 'ONLINE';
@@ -146,6 +146,11 @@ export function FeeReceiptSlip({ receipt, fallbackStudent = null, id = 'printabl
   const classOnlyDisplay = getClassOnlyDisplay(receipt);
   const resolvedSchoolName = getReceiptSchoolName(receipt);
   const payerName = receipt.is_archived_fallback ? '' : String(receipt.payer_name || '').trim();
+  const cleanPrintNo = String(printReceiptNumber || '').trim();
+  const sysNo = receipt.receipt_number;
+  const metaLeftText = cleanPrintNo
+    ? `Sys Rec no: ${sysNo}, Receipt No: ${cleanPrintNo}`
+    : `Sys Rec no: ${sysNo}`;
 
   if (isOnline) {
     return (
@@ -153,7 +158,7 @@ export function FeeReceiptSlip({ receipt, fallbackStudent = null, id = 'printabl
         id={id}
         schoolName={resolvedSchoolName}
         subtitle="OFFICIAL FEE RECEIPT (OTP VERIFIED)"
-        metaLeft={`Receipt No: ${receipt.receipt_number}`}
+        metaLeft={metaLeftText}
         metaRight={`Date: ${receipt.date}`}
         isOnline={true}
         isFeeReceipt={true}
@@ -232,7 +237,7 @@ export function FeeReceiptSlip({ receipt, fallbackStudent = null, id = 'printabl
             )}
             {rcpDisplay.hasAllocation && (
               <div
-                className="pt-[0.9mm] mt-[0.5mm] border-t border-dotted border-slate-300 text-[6.5pt] leading-[1.25]"
+                className="pt-[1.1mm] mt-[1.0mm] border-t border-dotted border-slate-300 text-[6.5pt] leading-[1.25]"
                 style={{
                   display: 'flex',
                   flexDirection: 'column',
@@ -256,7 +261,7 @@ export function FeeReceiptSlip({ receipt, fallbackStudent = null, id = 'printabl
                 )}
               </div>
             )}
-            <div className="flex justify-between text-[7pt] text-slate-700 pt-[0.6mm] border-t border-dotted border-slate-300">
+            <div className="flex justify-between text-[7pt] text-slate-700 pt-[1.0mm] mt-[0.6mm] border-t border-dotted border-slate-300">
               <span>Late Payment Due</span>
               <span className="font-mono font-semibold text-black">
                 {rcpDisplay.latePenaltyDue !== null ? `₹${rcpDisplay.latePenaltyDue.toLocaleString('en-IN')}` : '—'}
@@ -342,12 +347,12 @@ export function FeeReceiptSlip({ receipt, fallbackStudent = null, id = 'printabl
       id={id}
       schoolName={resolvedSchoolName}
       subtitle="OFFICIAL FEE RECEIPT (OTP VERIFIED)"
-      metaLeft={`Receipt No: ${receipt.receipt_number}`}
+      metaLeft={metaLeftText}
       metaRight={`Date: ${receipt.date}`}
       isFeeReceipt={true}
     >
       {/* Student & Payment */}
-      <div className="border-t border-slate-300 pt-[0.6mm] space-y-[0.35mm] text-[6.8pt] leading-[1.15]">
+      <div className="border-t border-slate-300 pt-[0.9mm] mt-[0.8mm] space-y-[0.35mm] text-[6.8pt] leading-[1.15]">
         <div className="text-[7.2pt] font-bold uppercase text-slate-800 border-b border-slate-300 pb-[0.3mm]">
           STUDENT &amp; PAYMENT
         </div>
@@ -391,7 +396,7 @@ export function FeeReceiptSlip({ receipt, fallbackStudent = null, id = 'printabl
         )}
 
         {/* Highlighted AMOUNT PAID box */}
-        <div className="my-[0.5mm] px-[2mm] py-[0.5mm] bg-slate-100 border border-slate-700 rounded-xs flex items-center justify-between">
+        <div className="my-[1.2mm] px-[2mm] py-[0.5mm] bg-slate-100 border border-slate-700 rounded-xs flex items-center justify-between">
           <span className="text-[7pt] font-bold uppercase text-black">AMOUNT PAID</span>
           <span className="text-[9pt] font-black font-mono text-black">
             ₹{Number(receipt.amount_paid || 0).toLocaleString('en-IN')}
@@ -405,7 +410,7 @@ export function FeeReceiptSlip({ receipt, fallbackStudent = null, id = 'printabl
           </div>
         )}
         {rcpDisplay.hasAllocation && (
-          <div className="pt-[0.4mm] mt-[0.4mm] border-t border-dotted border-slate-300 space-y-[0.2mm] text-[6.5pt] leading-[1.15]">
+          <div className="pt-[1.2mm] mt-[1.3mm] border-t border-dotted border-slate-300 space-y-[0.25mm] text-[6.5pt] leading-[1.15]">
             <div className="font-bold uppercase text-slate-700">PAYMENT ALLOCATION</div>
             {rcpDisplay.tuitionAllocRows.map((row, idx) => (
               <div key={idx} className="flex justify-between text-slate-700">
@@ -423,7 +428,7 @@ export function FeeReceiptSlip({ receipt, fallbackStudent = null, id = 'printabl
             )}
           </div>
         )}
-        <div className="flex justify-between text-[7pt] text-slate-700 pt-[0.4mm] border-t border-dotted border-slate-300">
+        <div className="flex justify-between text-[7pt] text-slate-700 pt-[1.1mm] mt-[1.1mm] border-t border-dotted border-slate-300">
           <span>Late Payment Due</span>
           <span className="font-mono font-semibold text-black">
             {rcpDisplay.latePenaltyDue !== null ? `₹${rcpDisplay.latePenaltyDue.toLocaleString('en-IN')}` : '—'}
@@ -451,13 +456,13 @@ export function FeeReceiptSlip({ receipt, fallbackStudent = null, id = 'printabl
 
       {/* Cash Details */}
       {hasCashDetails && (
-        <div className="pt-[0.6mm] mt-[0.6mm] border-t border-slate-300">
+        <div className="pt-[1.1mm] mt-[1.1mm] border-t border-slate-300">
           <CashDetailsTables receipt={receipt} variant="print" showSummary={false} />
         </div>
       )}
 
       {/* Footer */}
-      <div className="pt-[0.6mm] mt-[0.6mm] space-y-[0.5mm] text-[6.5pt] leading-[1.1]" style={{ pageBreakInside: 'avoid', breakInside: 'avoid' }}>
+      <div className="pt-[1.0mm] mt-[1.0mm] space-y-[0.5mm] text-[6.5pt] leading-[1.1]" style={{ pageBreakInside: 'avoid', breakInside: 'avoid' }}>
         {hasCashDetails && <CashDetailsSummary receipt={receipt} variant="print" />}
 
         <div className="flex justify-between items-center text-slate-700 pt-[0.2mm]">

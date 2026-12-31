@@ -14,7 +14,7 @@ from decimal import Decimal
 
 from .models import (
     FeeClass, FeeStudent, FeeSlab, Account, JournalEntry, JournalItem,
-    FeePaymentSession, ActivityFee, CashDrawerClosing, FeeStudentImportAudit,
+    FeePaymentSession, ActivityFee, CashDrawerClosing, CashHandover, FeeStudentImportAudit,
     FeeReceiptCounter, CoaState
 )
 from .receipt_counter import (
@@ -25,7 +25,7 @@ from .receipt_counter import (
 from .serializers import (
     FeeClassSerializer, FeeStudentSerializer, FeeSlabSerializer, AccountSerializer,
     JournalEntrySerializer, JournalItemSerializer, FeePaymentSessionSerializer,
-    ActivityFeeSerializer, CashDrawerClosingSerializer
+    ActivityFeeSerializer, CashDrawerClosingSerializer, CashHandoverSerializer
 )
 from .services import (
     ensure_default_accounts,
@@ -45,6 +45,9 @@ from .services import (
     get_cash_drawer_day_summary,
     record_cash_drawer_closing,
     principal_sign_cash_drawer,
+    get_cash_handovers_for_date,
+    save_cash_handover,
+    delete_cash_handover,
     sync_students_fees_due,
     delete_fee_students_safely,
     get_coa_summary_metrics,
@@ -2659,11 +2662,6 @@ class OperatorVerifyPaymentOTPView(APIView):
             except FeePaymentSession.DoesNotExist:
                 return Response({"error": "Invalid OTP session."}, status=status.HTTP_404_NOT_FOUND)
 
-        cleaned_rcp, rcp_err = validate_receipt_number(receipt_number)
-        if rcp_err:
-            return Response({"error": rcp_err}, status=status.HTTP_400_BAD_REQUEST)
-        receipt_number = cleaned_rcp
-
         try:
             session, receipt_number = verify_counter_payment_otp_and_commit(
                 session_id=session_id,
@@ -2673,7 +2671,7 @@ class OperatorVerifyPaymentOTPView(APIView):
                 waive_penalty=waive_penalty,
                 payment_mode=payment_mode,
                 note=note,
-                receipt_number=receipt_number,
+                receipt_number=None,
                 cash_denominations=cash_denominations,
             )
 
@@ -2855,7 +2853,6 @@ class OperatorVerifyPaymentOTPView(APIView):
             return Response({
                 "message": "Payment verified and recorded in Double-Entry Ledger successfully!",
                 **receipt_payload,
-                "next_receipt_number": resolve_next_free_receipt_number(receipt_number),
             })
 
         except ValueError as val_err:
@@ -3485,6 +3482,84 @@ class CashDrawerDetailView(APIView):
             "success": True,
             "message": f"Deleted Cash Drawer Closing report for {dt_str}."
         }, status=status.HTTP_200_OK)
+
+
+class CashHandoverView(APIView):
+    """
+    Admin-only API for per-destination (HOME / BANK) physical cash handover records.
+    """
+    def _authenticate(self, request):
+        from api.views import _verify_admin_auth_token
+        auth_header = request.headers.get("Authorization", "")
+        token = auth_header.replace("Bearer ", "").strip() if "Bearer " in auth_header else auth_header.strip()
+        payload = _verify_admin_auth_token(token)
+        if not payload:
+            return None, None
+        user = getattr(request, "user", None)
+        if user and getattr(user, "is_authenticated", False):
+            actor = (
+                (user.get_full_name() or "").strip()
+                or getattr(user, "username", "")
+                or getattr(user, "email", "")
+            )
+        else:
+            actor = ""
+        if not actor:
+            actor = (payload.get("name") or payload.get("email") or "").strip() or "Admin"
+        return payload, actor
+
+    def get(self, request):
+        payload, _ = self._authenticate(request)
+        if not payload:
+            return Response({"error": "Authentication required."}, status=status.HTTP_401_UNAUTHORIZED)
+        date_val = request.query_params.get("date")
+        academic_year = request.query_params.get("academic_year")
+        try:
+            rows = get_cash_handovers_for_date(date_val, academic_year=academic_year)
+            return Response({"handovers": CashHandoverSerializer(rows, many=True).data}, status=status.HTTP_200_OK)
+        except ValueError as e:
+            return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+    def post(self, request):
+        payload, actor = self._authenticate(request)
+        if not payload:
+            return Response({"error": "Authentication required."}, status=status.HTTP_401_UNAUTHORIZED)
+        date_val = request.data.get("closing_date") or request.data.get("date")
+        academic_year = request.data.get("academic_year")
+        destination = request.data.get("destination")
+        denominations = request.data.get("denominations")
+        try:
+            handover = save_cash_handover(
+                date_val=date_val,
+                destination=destination,
+                denominations=denominations,
+                academic_year=academic_year,
+                created_by=actor,
+            )
+            all_rows = get_cash_handovers_for_date(date_val, academic_year=handover.academic_year)
+            return Response({
+                "handover": CashHandoverSerializer(handover).data,
+                "handovers": CashHandoverSerializer(all_rows, many=True).data,
+            }, status=status.HTTP_200_OK)
+        except ValueError as e:
+            return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+    def delete(self, request):
+        payload, _ = self._authenticate(request)
+        if not payload:
+            return Response({"error": "Authentication required."}, status=status.HTTP_401_UNAUTHORIZED)
+        date_val = request.query_params.get("date") or request.data.get("closing_date") or request.data.get("date")
+        academic_year = request.query_params.get("academic_year") or request.data.get("academic_year")
+        destination = request.query_params.get("destination") or request.data.get("destination")
+        try:
+            removed = delete_cash_handover(date_val, destination, academic_year=academic_year)
+            all_rows = get_cash_handovers_for_date(date_val, academic_year=academic_year)
+            return Response({
+                "removed": removed,
+                "handovers": CashHandoverSerializer(all_rows, many=True).data,
+            }, status=status.HTTP_200_OK)
+        except ValueError as e:
+            return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
 
 
 class ManagementClearSectionView(APIView):

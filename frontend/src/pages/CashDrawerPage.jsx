@@ -73,17 +73,28 @@ export function CashDrawerPage({ showToast }) {
   const [showPrintSlip, setShowPrintSlip] = useState(false);
   const [clearingDrawer, setClearingDrawer] = useState(false);
 
+  // Cash Handover (Home / Bank)
+  const [handovers, setHandovers] = useState([]);
+  const [handoverModalDest, setHandoverModalDest] = useState(null);
+
   // Fetch Day Summary
   const loadDaySummary = async (silent = false) => {
     if (!silent) setLoading(true);
     else setRefreshing(true);
 
     try {
-      const data = await api.getCashDrawerSummary({
-        date: selectedDate,
-        academic_year: academicYear,
-      });
+      const [data, handoverRes] = await Promise.all([
+        api.getCashDrawerSummary({
+          date: selectedDate,
+          academic_year: academicYear,
+        }),
+        api.getCashHandovers({
+          date: selectedDate,
+          academic_year: academicYear,
+        }).catch(() => ({ handovers: [] })),
+      ]);
       setSummaryData(data);
+      setHandovers(Array.isArray(handoverRes?.handovers) ? handoverRes.handovers : []);
 
       // If existing closing exists, initialize denominations
       if (data.closing?.denominations) {
@@ -527,6 +538,105 @@ export function CashDrawerPage({ showToast }) {
                   </button>
                 </div>
               </form>
+
+              {/* Cash Handover Summary (visible only when >= 1 handover saved for selected date) */}
+              {handovers.length > 0 && (() => {
+                const homeEntry = handovers.find((h) => h.destination === 'HOME');
+                const bankEntry = handovers.find((h) => h.destination === 'BANK');
+                const closingDenoms = summaryData?.closing?.denominations;
+                const baseDenoms =
+                  closingDenoms && Object.keys(closingDenoms).length > 0
+                    ? closingDenoms
+                    : denominationCounts;
+                const countedCashTotal =
+                  DENOMINATION_DEFS.reduce(
+                    (sum, den) => sum + (Number(baseDenoms?.[den.key] || 0) * den.value),
+                    0
+                  ) + Number(baseDenoms?.coins ?? coinsTotal ?? 0);
+                const homeAmt = Number(homeEntry?.total_amount || 0);
+                const bankAmt = Number(bankEntry?.total_amount || 0);
+                const remainingAmt = Math.max(0, countedCashTotal - homeAmt - bankAmt);
+                const remainingLines = DENOMINATION_DEFS.map((den) => {
+                  const totalCount = Number(baseDenoms?.[den.key] || 0);
+                  const usedCount =
+                    Number(homeEntry?.denominations?.[den.key] || 0) +
+                    Number(bankEntry?.denominations?.[den.key] || 0);
+                  const rem = Math.max(0, totalCount - usedCount);
+                  return rem > 0 ? `₹${den.value} x ${rem}` : null;
+                }).filter(Boolean);
+
+                return (
+                  <div
+                    className="mt-4 pt-4 border-t border-slate-200 space-y-3"
+                    style={{ fontVariantNumeric: 'tabular-nums' }}
+                  >
+                    <h4 className="text-xs font-bold text-slate-900 uppercase tracking-wider">
+                      Cash Handover Summary
+                    </h4>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 text-xs">
+                      <div className="bg-slate-50 border border-slate-200 rounded-xl p-3">
+                        <span className="text-[11px] text-slate-500 block">Cash counted</span>
+                        <span className="font-bold text-slate-900 font-mono text-sm">
+                          ₹{countedCashTotal.toLocaleString('en-IN')}
+                        </span>
+                      </div>
+
+                      <div className="bg-slate-50 border border-slate-200 rounded-xl p-2.5 flex items-start justify-between gap-1.5">
+                        <div className="min-w-0">
+                          <span className="text-[11px] text-slate-500 block whitespace-nowrap">Handed to Home</span>
+                          <span className="font-bold text-slate-900 font-mono text-sm">
+                            ₹{homeAmt.toLocaleString('en-IN')}
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setHandoverModalDest('HOME')}
+                          className="text-[11px] font-semibold text-emerald-700 hover:text-emerald-800 underline cursor-pointer shrink-0 whitespace-nowrap"
+                        >
+                          Edit / Reprint
+                        </button>
+                      </div>
+
+                      <div className="bg-slate-50 border border-slate-200 rounded-xl p-2.5 flex items-start justify-between gap-1.5">
+                        <div className="min-w-0">
+                          <span className="text-[11px] text-slate-500 block whitespace-nowrap">Handed to Bank</span>
+                          <span className="font-bold text-slate-900 font-mono text-sm">
+                            ₹{bankAmt.toLocaleString('en-IN')}
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setHandoverModalDest('BANK')}
+                          className="text-[11px] font-semibold text-emerald-700 hover:text-emerald-800 underline cursor-pointer shrink-0 whitespace-nowrap"
+                        >
+                          Edit / Reprint
+                        </button>
+                      </div>
+
+                      <div className="bg-slate-50 border border-slate-200 rounded-xl p-3">
+                        <span className="text-[11px] text-slate-500 block">Remaining in drawer</span>
+                        <span className="font-bold text-slate-900 font-mono text-sm">
+                          ₹{remainingAmt.toLocaleString('en-IN')}
+                        </span>
+                        {remainingLines.length > 0 && (
+                          <span className="text-[10px] text-slate-500 block mt-0.5 leading-snug">
+                            {remainingLines.join(', ')}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    {remainingAmt === 0 ? (
+                      <p className="text-xs font-semibold text-emerald-700">All cash handed over</p>
+                    ) : (
+                      <p className="text-xs font-medium text-amber-700">
+                        ₹{remainingAmt.toLocaleString('en-IN')} still in drawer
+                      </p>
+                    )}
+                  </div>
+                );
+              })()}
             </div>
 
             {/* Right 1 Col: Reconciliation & Sign-off Status Card */}
@@ -654,6 +764,7 @@ export function CashDrawerPage({ showToast }) {
               {/* Cash Handover Details Card */}
               <CashHandoverCard
                 selectedDate={selectedDate}
+                academicYear={academicYear}
                 operatorName={operatorName}
                 operatorNotes={operatorNotes}
                 denominationCounts={denominationCounts}
@@ -664,6 +775,12 @@ export function CashDrawerPage({ showToast }) {
                 mentorCash={mentorCash}
                 studentOnline={studentOnline}
                 mentorOnline={mentorOnline}
+                closing={summaryData?.closing || null}
+                handovers={handovers}
+                onHandoversChanged={setHandovers}
+                modalDestination={handoverModalDest}
+                onOpenModal={setHandoverModalDest}
+                onCloseModal={() => setHandoverModalDest(null)}
               />
             </div>
           </div>

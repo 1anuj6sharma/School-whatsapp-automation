@@ -2,7 +2,7 @@ from django.utils import timezone
 from rest_framework import serializers
 from .models import (
     FeeClass, FeeStudent, FeeSlab, Account, JournalEntry, JournalItem,
-    FeePaymentSession, ActivityFee, CashDrawerClosing
+    FeePaymentSession, ActivityFee, CashDrawerClosing, CashHandover
 )
 
 
@@ -228,3 +228,14 @@ class CashDrawerClosingSerializer(serializers.ModelSerializer):
             "signed_at", "created_at", "updated_at"
         ]
         read_only_fields = ["created_at", "updated_at"]
+
+
+class CashHandoverSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = CashHandover
+        fields = [
+            "id", "closing_date", "academic_year", "destination",
+            "denominations", "total_amount", "bank_details",
+            "created_by", "created_at", "updated_at",
+        ]
+        read_only_fields = ["total_amount", "created_by", "created_at", "updated_at"]

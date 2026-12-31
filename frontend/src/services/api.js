@@ -946,6 +946,71 @@ export const api = {
     return handleResponse(res);
   },
 
+  // ── Database Backup (Superadmin Authorized, In-Memory Token Only) ──
+  async verifyBackupSuperadmin(email, password) {
+    const res = await fetch(`${API_BASE}/api/backup/auth/verify`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
+      body: JSON.stringify({ email, password }),
+    });
+    if (!res.ok) {
+      let msg = 'Invalid Superadmin credentials.';
+      try {
+        const errJson = await res.json();
+        msg = errJson.error || errJson.detail || msg;
+      } catch {
+        // ignore parse errors
+      }
+      const err = new Error(msg);
+      err.status = res.status;
+      throw err;
+    }
+    return res.json();
+  },
+
+  async lockBackupAccess(backupToken) {
+    const headers = getAuthHeaders();
+    if (backupToken) {
+      headers['X-Backup-Authorization'] = `Bearer ${backupToken}`;
+    }
+    const res = await fetch(`${API_BASE}/api/backup/auth/lock`, {
+      method: 'POST',
+      headers,
+    });
+    return handleResponse(res);
+  },
+
+  async getBackupStatus(backupToken) {
+    const res = await fetch(`${API_BASE}/api/backup/status`, {
+      headers: {
+        ...getAuthHeaders(),
+        'X-Backup-Authorization': `Bearer ${backupToken || ''}`,
+      },
+    });
+    if (res.status === 401) {
+      const err = new Error('Superadmin verification required or expired.');
+      err.status = 401;
+      throw err;
+    }
+    return handleResponse(res);
+  },
+
+  async createDatabaseBackup(backupToken) {
+    const res = await fetch(`${API_BASE}/api/backup/create`, {
+      method: 'POST',
+      headers: {
+        ...getAuthHeaders(),
+        'X-Backup-Authorization': `Bearer ${backupToken || ''}`,
+      },
+    });
+    if (res.status === 401) {
+      const err = new Error('Superadmin verification required or expired.');
+      err.status = 401;
+      throw err;
+    }
+    return handleResponse(res);
+  },
+
   async submitCashDrawerClosing(data) {
     const res = await fetch(`${API_BASE}/api/fees/cash-drawer/close`, {
       method: 'POST',

@@ -26,6 +26,7 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 import MentorPaymentPage from './pages/mentor/MentorPaymentPage';
 import MentorPassbookPage from './pages/mentor/MentorPassbookPage';
 import { ReportsPage } from './pages/ReportsPage';
+import { DatabaseBackupPage } from './pages/DatabaseBackupPage';
 import { AcademicSessionProvider } from './context/AcademicSessionContext';
 
 const SESSION_ENABLED_TABS = new Set([
@@ -68,6 +69,7 @@ const VALID_TABS = new Set([
   'post-active-fees',
   'mentor-payment',
   'mentor-passbook',
+  'database-backup',
 ]);
 
 function parseRouteFromLocation() {
@@ -114,6 +116,7 @@ export function App() {
   const [sendClassIds, setSendClassIds] = useState(null);
   const [logsMountKey, setLogsMountKey] = useState(0);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [backupToken, setBackupToken] = useState('');
   const { toasts, addToast, removeToast } = useNotification();
 
   // Verify stored token on initial mount
@@ -220,6 +223,10 @@ export function App() {
   };
 
   const handleLogout = async () => {
+    if (backupToken) {
+      await api.lockBackupAccess(backupToken).catch(() => {});
+      setBackupToken('');
+    }
     await api.logout();
     setIsAuthenticated(false);
     setCurrentUser(null);
@@ -304,6 +311,8 @@ export function App() {
         return { title: 'Fee Classes Directory', subtitle: 'Official academic class sections and fee mappings' };
       case 'reports':
         return { title: 'Fee Receipt Reports', subtitle: 'Search, view & reprint saved student fee receipts' };
+      case 'database-backup':
+        return { title: 'Database Backup', subtitle: 'Superadmin-protected PostgreSQL backup management' };
       case 'fee-students-mgmt':
         return { title: 'Fee Students', subtitle: 'Manage fee students, Excel/CSV bulk import & sub-ledger accounts' };
       case 'fee-management':
@@ -374,7 +383,7 @@ export function App() {
           title={title}
           subtitle={subtitle}
           onQuickSendClick={
-            !['accounts', 'fee-counter', 'cash-drawer', 'quarter-due-list', 'student-passbook', 'fee-student-ledger', 'fee-classes', 'reports', 'fee-students-mgmt', 'fee-management', 'activity-fees', 'post-active-fees'].includes(activeTab) && activeTab !== 'send-message'
+            !['accounts', 'fee-counter', 'cash-drawer', 'quarter-due-list', 'student-passbook', 'fee-student-ledger', 'fee-classes', 'reports', 'fee-students-mgmt', 'fee-management', 'activity-fees', 'post-active-fees', 'database-backup'].includes(activeTab) && activeTab !== 'send-message'
               ? () => setActiveTab('send-message')
               : undefined
           }
@@ -429,6 +438,13 @@ export function App() {
             {activeTab === 'reports' && <ReportsPage showToast={addToast} />}
             {activeTab === 'mentor-payment' && <MentorPaymentPage onNavigate={handleNavigate} />}
             {activeTab === 'mentor-passbook' && <MentorPassbookPage />}
+            {activeTab === 'database-backup' && (
+              <DatabaseBackupPage
+                showToast={addToast}
+                backupToken={backupToken}
+                setBackupToken={setBackupToken}
+              />
+            )}
             {activeTab === 'send-message' && (
               <SendMessagePage
                 key={`${sendWorkflow}-${(sendStudentIds || []).join(',')}-${(sendClassIds || []).join(',')}`}

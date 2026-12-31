@@ -13,5 +13,7 @@ urlpatterns = [
     path('api/fees', include('fees.urls')),
     path('api/mentor/', include('mentor.urls')),
     path('api/mentor', include('mentor.urls')),
+    path('api/backup/', include('school_whatsapp.backup.urls')),
+    path('api/backup', include('school_whatsapp.backup.urls')),
     path('', include('api.urls')),
 ]

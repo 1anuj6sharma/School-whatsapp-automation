@@ -22,6 +22,7 @@ import {
   Sparkles,
   Banknote,
   FileText,
+  Database,
 } from 'lucide-react';
 
 const ACCOUNTING_TABS = [
@@ -39,6 +40,7 @@ const ACCOUNTING_TABS = [
   'post-active-fees',
   'mentor-payment',
   'mentor-passbook',
+  'database-backup',
 ];
 
 export const Sidebar = ({ activeTab, setActiveTab, isOpen, onClose, currentUser, onLogout }) => {
@@ -95,6 +97,10 @@ export const Sidebar = ({ activeTab, setActiveTab, isOpen, onClose, currentUser,
   const mentorNavItems = [
     { id: 'mentor-payment', label: 'Mentor Payment', icon: Banknote },
     { id: 'mentor-passbook', label: 'Mentor Passbook', icon: BookOpen },
+  ];
+
+  const backupNavItems = [
+    { id: 'database-backup', label: 'Database Backup', icon: Database },
   ];
 
   // Shared System Navigation
@@ -304,6 +310,11 @@ export const Sidebar = ({ activeTab, setActiveTab, isOpen, onClose, currentUser,
               {/* Mentor */}
               <div className="pt-2 border-t border-slate-100">
                 {renderNavGroup('Mentor', mentorNavItems)}
+              </div>
+
+              {/* Backup */}
+              <div className="pt-2 border-t border-slate-100">
+                {renderNavGroup('Backup', backupNavItems)}
               </div>
             </>
           )}

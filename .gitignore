@@ -44,6 +44,9 @@ dist-ssr/
 *.sqlite
 *.sqlite3
 *.db
+*.dump
+*.partial
+backend/backups/
 
 # Logs
 *.log

@@ -15,6 +15,7 @@ services:
     volumes:
       - ./backend:/app
       - ./backend/data:/app/data
+      - ${DATABASE_BACKUP_HOST_PATH:-./backend/backups}:/app/backups
     extra_hosts:
       - "host.docker.internal:host-gateway"
     dns:
